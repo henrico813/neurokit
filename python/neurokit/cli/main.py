@@ -92,6 +92,7 @@ class FlagSet:
                         raise FlagError(f"flag needs an argument: -{name}")
                     given, rest = rest[1], rest[2:]
                 else:
+                    given = value
                     rest = rest[1:]
                 self._call(target, name, given, True)
                 continue

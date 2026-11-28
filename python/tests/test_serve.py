@@ -443,6 +443,28 @@ class TestServeCommand:
         assert printed.startswith("neurokit serve: ")
         assert printed.count("\n") == 1
 
+    def test_serve_listen_flag_accepts_equals_form(self, tmp_path, capsys):
+        """serve parses --listen=addr and -listen=addr as one argument.
+
+        Go's flag package accepts both forms, so scripts written for the
+        Go binary keep working.
+        """
+
+        for dashes in ("--", "-"):
+            with socket.socket() as taken:
+                taken.bind(("127.0.0.1", 0))
+                taken.listen(1)
+                port = taken.getsockname()[1]
+                manifest_path = write_tool(tmp_path, TEST_MANIFEST, "")
+                code = run_serve_command(
+                    [f"{dashes}listen=127.0.0.1:{port}", str(manifest_path)]
+                )
+            printed = capsys.readouterr().err
+
+            assert code == 1
+            assert printed.startswith("neurokit serve: ")
+            assert printed.count("\n") == 1
+
     def test_serve_stops_cleanly_on_sigterm(self, tmp_path):
         """A real SIGTERM ends serve with code 0 and one stop log line.
 
