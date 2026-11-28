@@ -1,0 +1,5 @@
+{
+ "exit_code": 2,
+ "stdout": "{\"error\":{\"code\":\"invalid-request\",\"message\":\"greeter has no command \\\"greet2\\\"\"}}\n",
+ "stderr": "neurokit call: invalid-request: greeter has no command \"greet2\"\nusage: neurokit call <manifest> <command> <json>\n"
+}

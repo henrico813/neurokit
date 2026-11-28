@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -43,7 +44,9 @@ def serve_broker(manifest, env=None):
         with log_path.open("w") as log:
             serve = subprocess.Popen(
                 [
-                    "neurokit",
+                    sys.executable,
+                    "-m",
+                    "neurokit.cli",
                     "serve",
                     "--listen",
                     "127.0.0.1:0",
