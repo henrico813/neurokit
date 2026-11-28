@@ -4,6 +4,8 @@ Each line is one object: time, level, msg, then the bound attributes,
 then the entry's own. Entries: serve_start, serve_stop,
 serve_stop_cut_short, request, audit, runner_panic, handler_output,
 handler_pipe_held, handler_output_dropped, handler_start_failed.
+
+Start with JsonLog, which writes every line.
 """
 
 import json
@@ -41,7 +43,7 @@ class JsonLog:
         self._lock = lock or threading.Lock()
 
     def bind(self, **attrs: object) -> "JsonLog":
-        """Returns a log whose lines start with attrs, as slog's With does."""
+        """Returns a log that adds attrs after msg on every line, as slog's With does."""
 
         return JsonLog(self._stream, {**self._bound, **attrs}, self._lock)
 

@@ -19,6 +19,8 @@ from pathlib import Path
 import pytest
 
 import neurokit
+from neurokit.cli import main
+from neurokit.cli.main import USAGE
 from neurokit.cli.serve import ServeError, run_serve_command, serve_broker
 from neurokit.server.audit import JsonLog
 from neurokit.server.runner import GRACE_SECONDS, StopSignal
@@ -407,6 +409,39 @@ class TestServeCommand:
             ["-h"],
         ):
             assert run_serve_command(args) == 2
+
+    def test_main_without_known_subcommand_prints_usage(self, capsys):
+        """A bare or unknown subcommand prints usage and exits 2.
+
+        The operator learns which commands exist, and a script reading
+        exit code 2 can tell a mistyped call from a failing subcommand.
+        """
+
+        for args in ([], ["frobnicate"]):
+            assert main.main(args) == 2
+            assert capsys.readouterr().err == USAGE + "\n"
+
+    def test_serve_address_in_use_exits_one(self, tmp_path, capsys):
+        """serve exits 1 with one line when another process holds the port.
+
+        A supervisor restarting serve has to learn the new start failed
+        to bind, and one line naming the failure tells the operator what
+        to fix instead of showing a traceback.
+        """
+
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen(1)
+            port = taken.getsockname()[1]
+            manifest_path = write_tool(tmp_path, TEST_MANIFEST, "")
+            code = run_serve_command(
+                ["--listen", f"127.0.0.1:{port}", str(manifest_path)]
+            )
+        printed = capsys.readouterr().err
+
+        assert code == 1
+        assert printed.startswith("neurokit serve: ")
+        assert printed.count("\n") == 1
 
     def test_serve_stops_cleanly_on_sigterm(self, tmp_path):
         """A real SIGTERM ends serve with code 0 and one stop log line.
