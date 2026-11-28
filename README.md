@@ -132,13 +132,13 @@ Modules import in one direction only. `python/tests/test_imports.py` lists what 
 
 ## Moving from v0.1.0
 
-`v1.0.0` replaces the Go binary with the Python package. Install a wheel or a checkout with pip, and the `neurokit` command arrives with the library. Never install by the bare name `neurokit`, which an unrelated PyPI project uses.
+`v1.0.0` replaces the Go binary with the Python package. Install it with pip, as the Install section of `docs/how-to/write-a-python-tool.md` shows, and the `neurokit` command arrives with the library. Never install by the bare name `neurokit`, which an unrelated PyPI project uses.
 
-A caller that only runs the `neurokit` command may use `uv tool install`, which keeps the library in an environment of its own. A broker container needs pip instead, into the `python3` that runs its handlers, because each handler imports the library.
+A caller that only runs the `neurokit` command may use `uv tool install`, which keeps the library in an environment of its own. A broker container needs pip instead, into the `python3` that runs its handlers, because a handler built with the library runs as `python3 -m neurokit handle`.
 
-Manifests and handler programs do not change, so a spec 1 tool that ran on `v0.1.0` moves with an empty diff of its own files.
+Manifests and handler programs do not change; only the step that installs neurokit does.
 
-To go back, reinstall the `v0.1.0` binary and the `neurokit-broker` wheel from tag `v0.1.0`; nothing else moves back.
+To go back, run the Install commands of `docs/how-to/write-a-python-tool.md` at tag `v0.1.0`; nothing else moves back.
 
 ## Development
 
