@@ -116,7 +116,11 @@ def send_command(
         ManifestError: The manifest refuses the body.
     """
 
-    decode_and_validate_args(command, body)
+    try:
+        decode_and_validate_args(command, body)
+    except JsonError as refused:
+        # A body that is not one JSON object within the cap is refused too.
+        raise ManifestError(str(refused)) from refused
     url = read_broker_url(manifest)
     if url is None:
         missing = ValueError(f"{manifest.broker_url_env} is not set")

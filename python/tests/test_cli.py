@@ -212,6 +212,12 @@ class TestSendCommand:
                 id="call-unknown-argument",
             ),
             pytest.param(
+                "call",
+                ['{"position":'],
+                "",
+                id="call-body-not-json",
+            ),
+            pytest.param(
                 "run",
                 ["--position=3", "--colour=red"],
                 "colour",
