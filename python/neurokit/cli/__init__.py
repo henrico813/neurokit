@@ -1,1 +1,1 @@
-"""The ``neurokit`` command: serve, and later the other subcommands."""
+"""The ``neurokit`` command line; ``main`` picks the subcommand from argv."""

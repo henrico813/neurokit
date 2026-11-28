@@ -1,0 +1,5 @@
+{
+ "exit_code": 0,
+ "stdout": "neurokit <version>, spec 1\ngreeter commands:\n  greet\n  save-greeting (mutating)\nusage: neurokit run <manifest> <command> [--flags]\n",
+ "stderr": ""
+}

@@ -1,0 +1,5 @@
+{
+ "exit_code": 2,
+ "stdout": "{\"error\":{\"code\":\"invalid-request\",\"message\":\"flag provided but not defined: -named\"}}\n",
+ "stderr": "neurokit run: invalid-request: flag provided but not defined: -named\nusage: neurokit run <manifest> <command> [--flags]\n"
+}

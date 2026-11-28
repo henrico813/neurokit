@@ -1,0 +1,5 @@
+{
+ "exit_code": 1,
+ "stdout": "{\"error\":{\"code\":\"broker-unavailable\",\"message\":\"<lost>\"},\"write\":\"not-sent\"}\n",
+ "stderr": "neurokit call: broker-unavailable: <lost>\n"
+}

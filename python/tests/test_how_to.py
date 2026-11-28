@@ -23,17 +23,12 @@ class TestHowTo:
         """
         for name, code in NAMED_BLOCK.findall(HOW_TO.read_text()):
             (tmp_path / name).write_text(code)
-        subprocess.run(
-            ["go", "build", "-o", tmp_path / "neurokit", "./cmd/neurokit"],
-            cwd=REPO,
-            check=True,
-        )
         # serve starts the python3 on PATH, so put this test's Python, with
         # pydantic, there.
         python_bin = Path(sys.executable).parent
         env = {
             **os.environ,
-            "PATH": f"{tmp_path}:{python_bin}:{os.environ['PATH']}",
+            "PATH": f"{python_bin}:{os.environ['PATH']}",
             "PYTHONPATH": str(REPO / "python"),
         }
         subprocess.run(

@@ -12,6 +12,11 @@ requires-python = ">=3.12"
 # they already have.
 dependencies = ["pydantic>=2.11.9,<3"]
 
+# Tool authors, the parity CLI cases and the health CPU test run this
+# script. setuptools turns main's return value into the exit code.
+[project.scripts]
+neurokit = "neurokit.cli.main:main"
+
 [tool.setuptools]
 packages = ["neurokit", "neurokit.server", "neurokit.cli"]
 

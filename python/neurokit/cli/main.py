@@ -1,11 +1,14 @@
 """Picks the neurokit subcommand and runs it.
 
 Read ``main`` first. Each subcommand's module is imported only when
-that subcommand runs.
+that subcommand runs, so ``neurokit health`` loads only the standard
+library.
 """
 
 import sys
 from collections.abc import Callable, Sequence
+
+from neurokit.server.wire import quote_like_go
 
 USAGE = "usage: neurokit serve|run|call|help|health <manifest> ..."
 
@@ -13,31 +16,67 @@ USAGE = "usage: neurokit serve|run|call|help|health <manifest> ..."
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the subcommand that argv names and returns its exit code.
 
-    ``serve`` is the only subcommand this version handles. A missing or
-    unknown one prints USAGE on stderr and returns 2.
+    A missing or unknown subcommand prints USAGE on stderr and returns
+    2.
     """
 
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         print(USAGE, file=sys.stderr)
         return 2
-    if args[0] == "serve":
-        from neurokit.cli.serve import run_serve_command
+    match args[0]:
+        case "serve":
+            from neurokit.cli.serve import run_serve_command
 
-        return run_serve_command(args[1:])
+            return run_serve_command(args[1:])
+        case "run":
+            from neurokit.cli.run import run_with_flags
+
+            return run_with_flags(
+                args[1:], read_version(), sys.stdout, sys.stderr
+            )
+        case "call":
+            from neurokit.cli.send import run_call
+
+            return run_call(args[1:], sys.stdout, sys.stderr)
+        case "help":
+            from neurokit.cli.help import run_help
+
+            return run_help(args[1:], read_version(), sys.stdout, sys.stderr)
+        case "health":
+            from neurokit.cli.send import run_health
+
+            return run_health(args[1:], sys.stdout, sys.stderr)
     print(USAGE, file=sys.stderr)
     return 2
+
+
+def read_version() -> str:
+    """Returns the installed neurokit-broker version, or "unknown".
+
+    ``run`` and ``help`` print it, and serve logs it, each asking on
+    its own as cmd/neurokit/main.go and serve.go do in Go.
+    """
+
+    # Imported here, so health, which prints no version, never loads it.
+    import importlib.metadata
+
+    try:
+        return importlib.metadata.version("neurokit-broker")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
 
 
 class FlagSet:
     """Parses flags as Go's flag package does, error texts included.
 
-    serve turns a flag error into one usage line on stderr and exit
-    code 2. Parsing stops at the first argument that is not a flag, or
-    after ``--``. ``-name`` and ``--name`` are one flag, and
-    ``--name=value`` and ``--name value`` both set it. A boolean flag
-    takes a value only as ``--name=value``. A flag given twice calls its
-    on_value twice, which is how a list flag repeats.
+    On a flag error, ``serve`` prints its usage line and ``run`` prints
+    the error and its usage line, both on stderr and with exit code 2.
+    Parsing stops at the first argument that is not a flag, or after
+    ``--``. ``-name`` and ``--name`` are one flag, and ``--name=value``
+    and ``--name value`` both set it. A boolean flag takes a value only
+    as ``--name=value``. A flag given twice calls its on_value twice,
+    which is how a list flag repeats.
     """
 
     def __init__(self, name: str) -> None:
@@ -78,11 +117,13 @@ class FlagSet:
             body = token[dashes:]
             if not body:  # a bare "--" ends flag parsing
                 return rest[1:]
+            if body[0] in "-=":
+                raise FlagError(f"bad flag syntax: {token}")
             name, sep, value = body.partition("=")
             if name in self._booleans:
                 target = self._booleans[name]
                 given = value if sep else "true"
-                self._call(target, name, given, sep)
+                self._call(target, name, given, bool(sep))
                 rest = rest[1:]
                 continue
             if name in self._values:
@@ -108,14 +149,23 @@ class FlagSet:
         value: str,
         given: bool,
     ) -> None:
-        """Runs the flag's setter, turning a ValueError into Go's text."""
+        """Runs the flag's setter, turning a ValueError into Go's text.
+
+        Go words a boolean flag's error in its own way, and quotes the
+        value with ``%q``, so a double quote in it gets a backslash.
+        """
 
         try:
             on_value(value)
         except ValueError as exc:
-            raise FlagError(
-                f'invalid value "{value}" for flag -{name}: {exc}'
-            ) from exc
+            quoted = quote_like_go(value)
+            if name not in self._booleans:
+                message = f"invalid value {quoted} for flag -{name}: {exc}"
+            elif given:
+                message = f"invalid boolean value {quoted} for -{name}: {exc}"
+            else:
+                message = f"invalid boolean flag {name}: {exc}"
+            raise FlagError(message) from exc
 
 
 class FlagError(ValueError):
