@@ -1,0 +1,56 @@
+{
+  "name": "greeter",
+  "spec": 1,
+  "broker_url_env": "GREETER_URL",
+  "max_handlers": 1,
+  "program": [
+    "python3",
+    "-m",
+    "neurokit",
+    "handle",
+    "greeter"
+  ],
+  "check": [
+    "python3",
+    "-m",
+    "neurokit",
+    "check",
+    "greeter"
+  ],
+  "commands": {
+    "greet": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 1000,
+      "max_response_bytes": 1000,
+      "args": {
+        "name": {
+          "type": "string",
+          "max_length": 20,
+          "min_length": 1
+        },
+        "title": {
+          "type": "string",
+          "max_length": 10,
+          "optional": true
+        }
+      }
+    },
+    "save-greeting": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 1000,
+      "max_response_bytes": 1000,
+      "mutating": true,
+      "lock": "write",
+      "approval": true,
+      "errors": [
+        "empty-greeting"
+      ],
+      "args": {
+        "text": {
+          "type": "string",
+          "max_length": 20
+        }
+      }
+    }
+  }
+}

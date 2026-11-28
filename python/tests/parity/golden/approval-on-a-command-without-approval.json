@@ -1,0 +1,24 @@
+{
+ "statuses": [
+  400
+ ],
+ "bodies": [
+  "{\"error\":{\"code\":\"invalid-request\",\"message\":\"unknown argument \\\"approval\\\"\",\"request_id\":\"<id>\"},\"write\":\"not-sent\"}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "write-sent",
+    "path": "/commands/write-sent",
+    "code": "invalid-request",
+    "write": "not-sent",
+    "error": ""
+   }
+  ]
+ }
+}

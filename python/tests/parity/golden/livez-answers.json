@@ -1,0 +1,13 @@
+{
+ "statuses": [
+  200
+ ],
+ "bodies": [
+  "{\"result\":\"ok\"}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": []
+ }
+}

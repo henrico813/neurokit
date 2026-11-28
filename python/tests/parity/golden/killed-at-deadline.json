@@ -1,0 +1,33 @@
+{
+ "statuses": [
+  504
+ ],
+ "bodies": [
+  "{\"error\":{\"code\":\"deadline-exceeded\",\"message\":\"the command ran out of time\",\"request_id\":\"<id>\"}}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [
+   {
+    "level": "INFO",
+    "msg": "handler_output",
+    "request_id": "<id>",
+    "command": "killed-at-deadline",
+    "stream": "stderr",
+    "line": "starting the long wait"
+   }
+  ],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "killed-at-deadline",
+    "path": "/commands/killed-at-deadline",
+    "code": "deadline-exceeded",
+    "write": "",
+    "error": ""
+   }
+  ]
+ }
+}

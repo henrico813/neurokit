@@ -1,0 +1,33 @@
+{
+ "statuses": [
+  403
+ ],
+ "bodies": [
+  "{\"error\":{\"code\":\"forbidden\",\"message\":\"no\",\"request_id\":\"<id>\"},\"write\":\"not-sent\"}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "audit",
+    "request_id": "<id>",
+    "command": "write-not-sent-error",
+    "approval": "",
+    "code": "forbidden",
+    "write": "not-sent"
+   },
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "write-not-sent-error",
+    "path": "/commands/write-not-sent-error",
+    "code": "forbidden",
+    "write": "not-sent",
+    "error": ""
+   }
+  ]
+ }
+}

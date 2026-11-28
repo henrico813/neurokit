@@ -1,0 +1,24 @@
+{
+ "statuses": [
+  200
+ ],
+ "bodies": [
+  "{\"result\":{\"sep\":\"a\\u2028b\\u2029c\"}}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "answer-separators",
+    "path": "/commands/answer-separators",
+    "code": "",
+    "write": "",
+    "error": ""
+   }
+  ]
+ }
+}

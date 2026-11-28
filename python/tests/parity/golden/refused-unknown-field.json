@@ -1,0 +1,4 @@
+{
+ "exit_code": 1,
+ "stderr": "neurokit serve: manifest manifests-refused/unknown-field.json: json: unknown field \"maxBodyBytes\"\n"
+}

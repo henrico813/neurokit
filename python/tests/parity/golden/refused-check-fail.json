@@ -1,0 +1,4 @@
+{
+ "exit_code": 1,
+ "stderr": "{\"time\":\"<t>\",\"level\":\"INFO\",\"msg\":\"handler_output\",\"command\":\"check\",\"stream\":\"stderr\",\"line\":\"EXAMPLE_API_KEY is missing\"}\nneurokit serve: check failed: EXAMPLE_API_KEY is missing\n"
+}

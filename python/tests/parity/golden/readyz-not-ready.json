@@ -1,0 +1,32 @@
+{
+ "statuses": [
+  503
+ ],
+ "bodies": [
+  "{\"error\":{\"code\":\"not-ready\",\"message\":\"the broker is not ready; its log has details\",\"request_id\":\"<id>\"}}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [
+   {
+    "level": "INFO",
+    "msg": "handler_output",
+    "command": "ready",
+    "stream": "stderr",
+    "line": "token file missing"
+   }
+  ],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "",
+    "path": "/readyz",
+    "code": "not-ready",
+    "write": "",
+    "error": "ready failed: token file missing"
+   }
+  ]
+ }
+}

@@ -1,0 +1,33 @@
+{
+ "statuses": [
+  502
+ ],
+ "bodies": [
+  "{\"error\":{\"code\":\"verification-failed\",\"message\":\"no\",\"request_id\":\"<id>\"},\"write\":\"sent\"}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "audit",
+    "request_id": "<id>",
+    "command": "write-failed-sent",
+    "approval": "",
+    "code": "verification-failed",
+    "write": "sent"
+   },
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "write-failed-sent",
+    "path": "/commands/write-failed-sent",
+    "code": "verification-failed",
+    "write": "sent",
+    "error": ""
+   }
+  ]
+ }
+}

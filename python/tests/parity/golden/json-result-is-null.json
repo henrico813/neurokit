@@ -1,0 +1,24 @@
+{
+ "statuses": [
+  200
+ ],
+ "bodies": [
+  "{\"result\":null}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "answer-null-result",
+    "path": "/commands/answer-null-result",
+    "code": "",
+    "write": "",
+    "error": ""
+   }
+  ]
+ }
+}

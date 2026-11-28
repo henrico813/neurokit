@@ -50,9 +50,11 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      # pydantic and pytest are pinned, so a new release cannot change the
-      # checks.
-      - run: pip install ./python pydantic==2.11.9 pytest==9.1.1
+      # pydantic, pytest and ruff are pinned, so a new release cannot change
+      # the checks.
+      - run: pip install ./python pydantic==2.11.9 pytest==9.1.1 ruff==0.14.14
+      - run: ruff check python
+      - run: ruff format --check python
       - run: python -m pytest python/tests
 
   container:

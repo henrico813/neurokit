@@ -1,0 +1,15 @@
+{
+  "name": "parity-check-fail",
+  "spec": 1,
+  "broker_url_env": "PARITY_BROKER_URL",
+  "max_handlers": 1,
+  "program": ["python3", "handlers/basic_handler.py"],
+  "check": ["sh", "-c", "echo EXAMPLE_API_KEY is missing >&2; exit 3"],
+  "commands": {
+    "quick": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    }
+  }
+}
