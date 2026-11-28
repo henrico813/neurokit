@@ -1,10 +1,10 @@
 # neurokit
 
-neurokit is one Go binary for the boundary between an AI assistant's command-line tools and the broker containers that hold their credentials. Each tool lists its commands in a `manifest.json`.
+neurokit is the Python package that guards the boundary between an AI assistant's command-line tools and the broker containers that hold their credentials. Each tool lists its commands in a `manifest.json`.
 
-In a broker container, `neurokit serve` checks every request against that manifest and runs the tool's handler program for it, in its own process group and under a hard deadline. On the assistant's side, the same binary is the client: see [Calling a broker](#calling-a-broker).
+In a broker container, `neurokit serve` checks every request against that manifest and runs the tool's handler program for it, in its own process group and under a hard deadline. On the assistant's side, the `neurokit` command and `neurokit.call` are the client: see [Calling a broker](#calling-a-broker).
 
-`v0.1.0` is neurokit's first release tag. [Layout](#layout) lists what each package holds.
+`1.0.0` is neurokit's first all-Python version. [Moving from v0.1.0](#moving-from-v010) says what changed, and [Layout](#layout) lists what each part holds.
 
 [How a request travels](docs/explanation/request-lifecycle.md) follows one request through the broker and its handler, including what happens when the client hangs up, the deadline passes or the broker stops.
 
@@ -38,7 +38,7 @@ A mutation that gets no usable reply after connecting is `change-unknown`, becau
 
 ## Python tools
 
-`python/neurokit` is a Python library for writing a tool as plain functions. It writes the tool's manifest and answers the broker's requests, so the tool has no code of its own for either. Install it with `pip install ./python`; it needs Python 3.12 or later, brings pydantic, and shows in pip as `neurokit-broker`.
+`python/neurokit` is a Python library for writing a tool as plain functions. It writes the tool's manifest and answers the broker's requests, so the tool has no code of its own for either. `pip install ./python` installs the library and the `neurokit` command; it needs Python 3.12 or later, brings pydantic, and shows in pip as `neurokit-broker`.
 
 [Write a Python tool](docs/how-to/write-a-python-tool.md) builds a small tool from start to finish: its commands, its manifest, a caller and tests against a real broker.
 
@@ -92,11 +92,11 @@ In the broker container, `neurokit serve manifest.json` runs `python3 -m neuroki
 
 `@broker.check` marks a function that `serve` runs once at start, such as reading a secret. If it raises, `serve` stops with the exception's last line as the reason.
 
-On the caller's side, `neurokit.call(...)` runs the `neurokit call` binary, which must be on `PATH`. The variable that `broker_url_env` names, here `GREETER_URL`, must hold the broker's URL, as "Calling a broker" above describes.
+On the caller's side, `neurokit.call(...)` sends the request from inside the caller's process; no command on `PATH` is involved. The variable that `broker_url_env` names, here `GREETER_URL`, must hold the broker's URL, as "Calling a broker" above describes.
 
-It returns what the function returned (a `Done` for a mutating command). On an error, from the function, the broker or the binary, it raises `Fail`. An argument passed `None` is left out, as if not given.
+It returns what the function returned (a `Done` for a mutating command). On an error, from the function, the broker or the client's own argument checks, it raises `Fail`. An argument passed `None` is left out, as if not given.
 
-A `Fail` whose `code` is not in `neurokit.SHARED_CODES` came from the command's `errors=[...]`. If the binary stops without a readable reply, `call` raises `Fail` with `broker-unavailable`, or with `change-unknown`, and `write` set to `unknown`, for a mutating command.
+A `Fail` whose `code` is not in `neurokit.SHARED_CODES` came from the command's `errors=[...]`. If no usable reply arrives, `call` raises `Fail` with `broker-unavailable`. A mutating command that loses its reply after connecting gets `change-unknown` instead, with `write` set to `unknown`, as [Calling a broker](#calling-a-broker) explains.
 
 ```python
 import neurokit
@@ -108,7 +108,7 @@ result = neurokit.call(
 )
 ```
 
-A tool's own tests can run its real broker with `neurokit.testing.serve_broker`. It needs the `neurokit` binary on `PATH`, starts `neurokit serve` on a free local port and yields the URL, which the test puts in the `broker_url_env` variable:
+A tool's own tests can run its real broker with `neurokit.testing.serve_broker`. It starts the broker as a Python child process on a free local port and yields the URL, which the test puts in the `broker_url_env` variable:
 
 ```python
 from neurokit.testing import serve_broker
@@ -119,37 +119,40 @@ with serve_broker("manifest.json") as url:
 
 ## Layout
 
-The binary is `cmd/neurokit`. All other Go code is in `internal/` packages; there is no public Go library. Each package owns one concern:
+The distribution is `neurokit-broker`, and its command is `neurokit`. Each part owns one concern:
 
-- `internal/wire`: what goes over HTTP: the routes, the `Neurokit-Spec` header, the reply body with the shared error codes and their HTTP statuses, the `write` field, and strict JSON decoding. A handler's answer has the same shape; it writes it on file descriptor 3, an extra pipe that only its answer uses.
-- `internal/manifest`: the manifest format: reading and validating `manifest.json`, and checking each request's arguments and approval label against it.
-- `internal/broker`: turning an HTTP request into a handler run and a reply: request checks, handler slots and the write lock, and building the reply from what the handler did.
-- `internal/runner`: running one handler process and reporting what it did: its own process group, killed at the deadline and after it exits, the answer on file descriptor 3, capped output logs and a private `TMPDIR`.
-- `internal/cli`: the client: checking a command's arguments against the manifest before sending them, turning the broker's reply, or the lack of one, into stdout, stderr and an exit status, printing help, and asking whether a broker is ready.
-- `cmd/neurokit`: the binary: `serve` checks the manifest and the tool's `check` program, connects the broker to the runner, and stops both on `SIGTERM`. `run`, `call`, `help` and `health` go to `internal/cli`.
+- `python/neurokit`: the library: writes a tool's manifest, answers broker requests for a tool module through `python -m neurokit handle`, and calls a broker in process with `neurokit.call`.
+- `python/neurokit/cli`: the `neurokit` command: `serve`, `run`, `call`, `help` and `health`.
+- `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
+- `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
+- `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries.
+- `test/container`: runs `serve` in a tool-shaped Docker image.
 
-Packages import each other in one direction only. `internal/imports_test.go` lists what each package may import, and fails when a package imports an internal package outside its row or has no row at all.
+Modules import in one direction only. `python/tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.
 
-Outside Go, `python/neurokit` is the Python library, and `python/tests` holds its tests.
+## Moving from v0.1.0
+
+`v1.0.0` replaces the Go binary with the Python package. Install it with pip, as the Install section of `docs/how-to/write-a-python-tool.md` shows, and the `neurokit` command arrives with the library. Never install by the bare name `neurokit`, which an unrelated PyPI project uses.
+
+A caller that only runs the `neurokit` command may use `uv tool install`, which keeps the library in an environment of its own. A broker container needs pip instead, into the `python3` that runs its handlers, because a handler built with the library runs as `python3 -m neurokit handle`.
+
+Manifests and handler programs do not change; only the step that installs neurokit does.
+
+To go back, run the Install commands of `docs/how-to/write-a-python-tool.md` at tag `v0.1.0`; nothing else moves back.
 
 ## Development
 
-The module needs Go 1.27.2, or Go 1.21 or later with the default `GOTOOLCHAIN=auto`, which downloads it. Run the same checks as CI; `gofmt -l .` prints nothing when every file is formatted:
+Run the same checks as CI. Install the package in editable mode with pytest and ruff, then lint, format-check and test:
 
 ```sh
-gofmt -l .
-go vet ./...
-go test ./...
-```
-
-The Python tests need Go too, because they build `serve` and start it on a free port:
-
-```sh
-pip install ./python pytest
+pip install -e ./python \
+  pytest==9.1.1 ruff==0.14.14
+ruff check python
+ruff format --check python
 python -m pytest python/tests
 ```
 
-`.github/workflows/ci.yml` runs them on every pull request and every push to `main`.
+The pytest and ruff pins follow the python job in `.github/workflows/ci.yml`, so a new release cannot change the checks. That job also pins pydantic; install its version too when a test here disagrees with CI. CI runs the checks on every pull request and every push to `main`.
 
 The container test needs Docker on Linux: `sh test/container/run.sh`. It runs `serve` in a Python image with a real handler, and checks that `serve` refuses to start without an init process, leaves no processes behind and stops quickly on `docker stop`. It prints each request's time; CI runs it as the `container` job.
 
