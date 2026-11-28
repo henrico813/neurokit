@@ -1,22 +1,14 @@
-"""Sends every spec 1 case to the Go server and to the Python broker.
+"""Compares each saved golden file with the Python broker's answer.
 
-This checkout holds both brokers, and the two must answer the same.
-Each case sends the same request to a Go server built from this checkout
-and to the Python server, on one committed spec 1 manifest, and compares
-the HTTP status, the reply bytes and the log entries that followed. The
-Go half of each case is also saved under ``golden/``, so the comparison
-survives the Go binary's removal, along with each refused manifest's
-exit code and start-up reason. The golden-file tests start only the
-Python servers, so they keep guarding spec 1 after the Go server is
-removed, and they fail when a golden file is missing instead of
-skipping the case.
-
-Run ``PARITY_WRITE_GOLDEN=1 python -m pytest python/tests/parity`` once
-to write the golden files from a fresh Go build, then commit them; only
-that run may write them. The goldens keep their request IDs, times,
-durations, version and addr set aside, exactly as the live comparison
-does. The CLI cases compare one subcommand's stdout, stderr and exit
-code, and save their goldens under ``golden/cli/``.
+The Go broker is gone, so the golden files carry the spec 1 guard:
+each case sends its request to a Python server started on one
+committed spec 1 manifest and compares the HTTP status, the reply
+bytes and the log entries with what the Go server recorded at
+v0.1.0. A missing golden fails instead of skipping, so the guard
+never goes quiet. The goldens keep their request IDs, times,
+durations, version and addr set aside. The CLI cases compare one
+subcommand's stdout, stderr and exit code with goldens under
+``golden/cli/``.
 """
 
 from __future__ import annotations
@@ -47,12 +39,6 @@ GOLDEN_DIR = PARITY_DIR / "golden"
 CLI_GOLDEN_DIR = GOLDEN_DIR / "cli"
 TESTS_DIR = PARITY_DIR.parent
 PY_DIR = TESTS_DIR.parent
-REPO_ROOT = PY_DIR.parent
-
-# Only the PARITY_WRITE_GOLDEN run may write goldens; a normal run fails
-# on a missing one. The name keeps clear of the NEUROKIT_ prefix, which a
-# case compares between the two servers.
-WRITE_GOLDEN = os.environ.get("PARITY_WRITE_GOLDEN") == "1"
 
 PARITY_MANIFESTS = (
     "basic.json",
@@ -72,7 +58,6 @@ class Server:
     def __init__(self, label: str, argv: list[str], manifest: Path) -> None:
         """Starts the server with argv, listening on a free localhost port."""
 
-        self.label = label
         self.entries: list[dict] = []
         env = build_server_env()
         env["GREETER_DIR"] = str(make_greeter_dir())
@@ -135,7 +120,7 @@ class Server:
                 chunks.append(piece)
         head, _, rest = b"".join(chunks).partition(b"\r\n\r\n")
         status = int(head.split(b" ")[1])
-        return status, unwrap_body(head, rest)
+        return status, rest
 
     def settle(self, expected_requests: int) -> None:
         """Waits until this server has logged that many request lines and gone quiet.
@@ -183,26 +168,6 @@ class Server:
         if self._process.poll() is None:
             self._process.send_signal(signal.SIGTERM)
         self._process.wait(timeout=15)
-
-
-def unwrap_body(headers: bytes, rest: bytes) -> bytes:
-    """Returns the reply body, undoing chunked framing when it was used.
-
-    Go frames a large body with chunked encoding and no Content-Length,
-    while the Python server states the length; the client sees one body
-    either way.
-    """
-
-    if b"transfer-encoding: chunked" in headers.lower():
-        body = bytearray()
-        while True:
-            size_text, _, rest = rest.partition(b"\r\n")
-            size = int(size_text.split(b";")[0], 16)
-            if size == 0:
-                return bytes(body)
-            body += rest[:size]
-            rest = rest[size + 2 :]
-    return rest
 
 
 @dataclass(frozen=True)
@@ -281,11 +246,11 @@ def _send_one(
 
 
 def build_server_env() -> dict[str, str]:
-    """Returns the environment both server subprocesses start with."""
+    """Returns the environment each server subprocess starts with."""
 
     env = dict(os.environ)
     # A case checks that the handler sees environment beyond the NEUROKIT_*
-    # ones, so both servers get this extra variable.
+    # ones, so each server gets this extra variable.
     env["PARITY_EXTRA"] = "1"
     # Handlers run python3, which must be this interpreter, with neurokit
     # from python/ and the handler scripts from tests/.
@@ -927,37 +892,8 @@ def _grouped(entries: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
 
 
 @pytest.fixture(scope="session")
-def go_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Builds the Go server from this checkout, once per run."""
-
-    out = tmp_path_factory.mktemp("gobin") / "neurokit-go"
-    subprocess.run(
-        ["go", "build", "-o", str(out), "./cmd/neurokit"],
-        cwd=REPO_ROOT,
-        check=True,
-    )
-    return out
-
-
-@pytest.fixture(scope="session")
-def go_servers(go_binary: Path) -> dict[str, Server]:
-    """Starts one Go server per case manifest, once per run."""
-
-    running: dict[str, Server] = {}
-    for name in PARITY_MANIFESTS:
-        running[name] = Server(
-            f"go-{name}", [str(go_binary), "serve"], MANIFESTS / name
-        )
-    try:
-        yield running
-    finally:
-        for go in running.values():
-            go.stop()
-
-
-@pytest.fixture(scope="session")
 def python_servers() -> dict[str, Server]:
-    """Starts one Python server per case manifest, needing no Go build."""
+    """Starts one Python server per case manifest, once per run."""
 
     running: dict[str, Server] = {}
     for name in PARITY_MANIFESTS:
@@ -984,101 +920,13 @@ def _wait_until(test, limit: float, why: str) -> None:
     raise AssertionError(why)
 
 
-class TestServerParity:
-    """Each case must answer the same from both servers."""
-
-    @pytest.mark.parametrize(
-        ("case_id", "case"), CASES, ids=[case_id for case_id, _ in CASES]
-    )
-    def test_server_matches_go_on_every_case(
-        self,
-        go_servers: dict[str, Server],
-        python_servers: dict[str, Server],
-        case_id: str,
-        case: Case,
-    ) -> None:
-        """Compares status, reply bytes and log entries for one case.
-
-        Tools are built on the Go broker's answers, so the first moved
-        field names the spec 1 rule that changed.
-        """
-
-        compare_case_with_go(go_servers, python_servers, case_id, case)
-
-    @pytest.mark.parametrize(
-        ("case_id", "case"),
-        JSON_CASES,
-        ids=[case_id for case_id, _ in JSON_CASES],
-    )
-    def test_json_edge_cases_match_go(
-        self,
-        go_servers: dict[str, Server],
-        python_servers: dict[str, Server],
-        case_id: str,
-        case: Case,
-    ) -> None:
-        """Compares one JSON encoder or decoder rule between the servers.
-
-        No Go test exercised these rules, yet a wrong encoder changes
-        every reply and a loose decoder passes what Go refuses.
-        """
-
-        compare_case_with_go(go_servers, python_servers, case_id, case)
-
-
-def compare_case_with_go(
-    go_servers: dict[str, Server],
-    python_servers: dict[str, Server],
-    case_id: str,
-    case: Case,
-) -> None:
-    """Runs one case on both servers and fails on the first moved field.
-
-    With WRITE_GOLDEN it also saves the Go result for the golden test.
-    """
-
-    go = go_servers[case.manifest.name]
-    python = python_servers[case.manifest.name]
-    go_replies, go_entries = case.run(go)
-    py_replies, py_entries = case.run(python)
-
-    assert len(go_replies) == len(py_replies), f"{case_id}: reply count moved"
-    for index, (go_reply, py_reply) in enumerate(zip(go_replies, py_replies)):
-        assert go_reply[0] == py_reply[0], (
-            f"{case_id}: reply {index} status moved: "
-            f"go {go_reply[0]} python {py_reply[0]}"
-        )
-        if case.decoder_body:
-            assert mask_decoder_in_body(go_reply[1]) == mask_decoder_in_body(
-                py_reply[1]
-            ), f"{case_id}: reply {index} body moved"
-        else:
-            assert mask_ids_in_body(go_reply[1]) == mask_ids_in_body(
-                py_reply[1]
-            ), (
-                f"{case_id}: reply {index} body moved: "
-                f"go {go_reply[1]!r} python {py_reply[1]!r}"
-            )
-
-    go_lines = _normalized_lines(case, go_entries)
-    py_lines = _normalized_lines(case, py_entries)
-    for name in ("stdout", "stderr", "other"):
-        assert go_lines[name] == py_lines[name], (
-            f"{case_id}: {name} log lines moved\n"
-            f"go:     {[json.dumps(line) for line in go_lines[name]]}\n"
-            f"python: {[json.dumps(line) for line in py_lines[name]]}"
-        )
-    if WRITE_GOLDEN:
-        _write_golden(case_id, go_replies, go_lines, case)
-
-
 def _normalized_lines(
     case: Case, entries: list[dict]
 ) -> dict[str, list[dict]]:
     """Returns a case's log entries, set aside and grouped by output stream."""
 
     # No case requests "/", so a "/" request entry comes from a client
-    # outside the test, such as a port scanner. Drop it from both servers.
+    # outside the test, such as a port scanner. Drop it.
     entries = [
         entry
         for entry in entries
@@ -1112,30 +960,6 @@ def mask_decoder_in_body(body: bytes) -> bytes:
     )
 
 
-def _write_golden(
-    case_id: str,
-    replies: list[tuple[int, bytes]],
-    entries: list[dict],
-    case: Case,
-) -> None:
-    """Saves one case's Go result for the golden-file test to read later."""
-
-    GOLDEN_DIR.mkdir(exist_ok=True)
-    golden = {
-        "statuses": [status for status, _ in replies],
-        "bodies": [
-            mask_decoder_in_body(body).decode("utf-8")
-            if case.decoder_body
-            else mask_ids_in_body(body).decode("utf-8")
-            for _, body in replies
-        ],
-        "entries": entries,
-    }
-    (GOLDEN_DIR / f"{case_id}.json").write_text(
-        json.dumps(golden, indent=1) + "\n", encoding="utf-8"
-    )
-
-
 class TestGoldenFiles:
     """The Python broker must still answer as the Go server did."""
 
@@ -1152,18 +976,16 @@ class TestGoldenFiles:
     ) -> None:
         """Compares the Python server's result with the saved Go result.
 
-        This half needs no Go, so it keeps guarding spec 1 after the Go
-        binary is gone, and a missing golden fails instead of skipping so
-        the guard never goes quiet.
+        The goldens record how the Go server at v0.1.0 answered, so they
+        keep guarding spec 1 after the Go code was removed. A missing
+        golden fails instead of skipping so the guard never goes quiet.
         """
 
         golden_path = GOLDEN_DIR / f"{case_id}.json"
         if not golden_path.exists():
-            if WRITE_GOLDEN:
-                pytest.skip("this run writes the golden files first")
             pytest.fail(
-                f"{golden_path} is missing; commit it, or write the "
-                "goldens with PARITY_WRITE_GOLDEN=1"
+                f"{golden_path} is missing; the golden files are "
+                "committed, restore it from git"
             )
         golden = json.loads(golden_path.read_text(encoding="utf-8"))
         python = python_servers[case.manifest.name]
@@ -1185,62 +1007,22 @@ class TestGoldenFiles:
 
 
 class TestServeStartFailures:
-    """serve must stop at start with the same one-line reason as Go."""
-
-    @pytest.mark.parametrize("name", REFUSED_MANIFESTS)
-    def test_serve_refuses_the_same_manifest(
-        self, go_binary: Path, name: str
-    ) -> None:
-        """Runs each refused manifest through both servers' start-up.
-
-        A broker that starts on a manifest the other refuses would serve
-        a tool under settings its author never meant, so both must stop
-        at the same files with the same reason. With WRITE_GOLDEN it
-        also saves Go's exit code and reason for the golden test below.
-        """
-
-        folder = MANIFESTS if name in SERVE_IS_REFUSED else REFUSED
-        rel = str((folder / name).relative_to(PARITY_DIR))
-        env = build_server_env()
-        go = subprocess.run(
-            [str(go_binary), "serve", rel],
-            cwd=PARITY_DIR,
-            env=env,
-            capture_output=True,
-            timeout=30,
-        )
-        python = subprocess.run(
-            [sys.executable, "-m", "neurokit.cli", "serve", rel],
-            cwd=PARITY_DIR,
-            env=env,
-            capture_output=True,
-            timeout=30,
-        )
-        assert go.returncode == python.returncode, f"{name}: exit code moved"
-        assert mask_times(go.stderr) == mask_times(python.stderr), (
-            f"{name}: start-up reason moved\n"
-            f"go:     {go.stderr!r}\n"
-            f"python: {python.stderr!r}"
-        )
-        if WRITE_GOLDEN:
-            _write_refusal_golden(name, go)
+    """serve must stop at start with the reason the Go server saved."""
 
     @pytest.mark.parametrize("name", REFUSED_MANIFESTS)
     def test_serve_refusal_matches_the_saved_reason(self, name: str) -> None:
         """Compares serve's Python refusal with the saved Go one.
 
-        After the Go server is removed this is the only check that a
-        refused manifest still stops serve with Go's exit code and
-        reason, so it runs without Go and never goes quiet.
+        This is the only check that a refused manifest still stops serve
+        with the exit code and reason the Go server saved at v0.1.0, so
+        it runs without Go and never goes quiet.
         """
 
-        if WRITE_GOLDEN:
-            pytest.skip("the write run compares live and saves goldens")
         golden_path = GOLDEN_DIR / f"refused-{name}"
         if not golden_path.exists():
             pytest.fail(
-                f"{golden_path} is missing; commit it, or write the "
-                "goldens with PARITY_WRITE_GOLDEN=1"
+                f"{golden_path} is missing; the golden files are "
+                "committed, restore it from git"
             )
         golden = json.loads(golden_path.read_text(encoding="utf-8"))
         folder = MANIFESTS if name in SERVE_IS_REFUSED else REFUSED
@@ -1258,21 +1040,6 @@ class TestServeStartFailures:
         assert mask_times(python.stderr).decode("utf-8") == golden["stderr"], (
             f"{name}: start-up reason moved\npython: {python.stderr!r}"
         )
-
-
-def _write_refusal_golden(
-    name: str, result: subprocess.CompletedProcess
-) -> None:
-    """Saves one refused manifest's Go exit code and masked stderr."""
-
-    GOLDEN_DIR.mkdir(exist_ok=True)
-    golden = {
-        "exit_code": result.returncode,
-        "stderr": mask_times(result.stderr).decode("utf-8"),
-    }
-    (GOLDEN_DIR / f"refused-{name}").write_text(
-        json.dumps(golden, indent=1) + "\n", encoding="utf-8"
-    )
 
 
 def mask_times(stderr: bytes) -> bytes:
@@ -1303,8 +1070,8 @@ class CliCase:
     # True replaces each error message span, because Go and Python
     # phrase a transport failure in their own words.
     mask_message: bool = False
-    # True sets aside the first line, which holds each binary's own
-    # version.
+    # True sets aside the first line, which holds the version, since the
+    # saved Go answer and the installed script differ there.
     mask_version: bool = False
 
 
@@ -1476,8 +1243,7 @@ def find_neurokit_script() -> list[str]:
     """Returns the installed ``neurokit`` console script, by full path.
 
     The parity cases run the script, so a wrong ``[project.scripts]``
-    entry fails here. The Go binary is named neurokit too, so the full
-    path keeps the two apart.
+    entry fails here.
     """
 
     script = Path(sysconfig.get_path("scripts")) / "neurokit"
@@ -1511,65 +1277,8 @@ def mask_cli(
     return stdout, stderr
 
 
-def _write_cli_golden(
-    case_id: str, exit_code: int, stdout: bytes, stderr: bytes
-) -> None:
-    """Saves one CLI case's masked Go result for the golden test."""
-
-    CLI_GOLDEN_DIR.mkdir(exist_ok=True)
-    golden = {
-        "exit_code": exit_code,
-        "stdout": stdout.decode("utf-8"),
-        "stderr": stderr.decode("utf-8"),
-    }
-    (CLI_GOLDEN_DIR / f"{case_id}.json").write_text(
-        json.dumps(golden, indent=1) + "\n", encoding="utf-8"
-    )
-
-
 class TestCliParity:
-    """Both neurokit binaries must print, refuse and exit the same."""
-
-    @pytest.mark.parametrize(
-        ("case_id", "case"), CLI_CASES, ids=[name for name, _ in CLI_CASES]
-    )
-    def test_cli_matches_go_on_every_case(
-        self,
-        go_binary: Path,
-        go_servers: dict[str, Server],
-        python_servers: dict[str, Server],
-        case_id: str,
-        case: CliCase,
-    ) -> None:
-        """Runs one CLI case through each binary and compares the output.
-
-        Scripts and callers act on the printed reply and the exit
-        code, so the port may not move either. The cases include
-        broker-unavailable against change-unknown. Both binaries are
-        named neurokit, so each runs by its full path. With
-        WRITE_GOLDEN this also saves Go's result.
-        """
-
-        go = run_cli_case(case, [str(go_binary)], go_servers)
-        python = run_cli_case(case, find_neurokit_script(), python_servers)
-        go_stdout, go_stderr = mask_cli(case, go[1], go[2])
-        python_stdout, python_stderr = mask_cli(case, python[1], python[2])
-
-        assert go[0] == python[0], (
-            f"{case_id}: exit code moved: go {go[0]} python {python[0]}"
-        )
-        assert go_stdout == python_stdout, (
-            f"{case_id}: stdout moved\n"
-            f"go:     {go_stdout!r}\n"
-            f"python: {python_stdout!r}"
-        )
-        assert go_stderr == python_stderr, (
-            f"{case_id}: stderr moved\n"
-            f"go:     {go_stderr!r}\n"
-            f"python: {python_stderr!r}"
-        )
-        if WRITE_GOLDEN:
-            _write_cli_golden(case_id, go[0], go_stdout, go_stderr)
+    """The installed neurokit script must print, refuse and exit as saved."""
 
     @pytest.mark.parametrize(
         ("case_id", "case"), CLI_CASES, ids=[name for name, _ in CLI_CASES]
@@ -1582,18 +1291,17 @@ class TestCliParity:
     ) -> None:
         """Compares the port's CLI output with the saved Go result.
 
-        This half needs no Go, so it keeps guarding the CLI after the
-        Go binary is removed, and a missing golden fails instead of
-        skipping so the guard never goes quiet.
+        The goldens record how the Go binary at v0.1.0 answered, so they
+        keep guarding the CLI after the Go code was removed, and a
+        missing golden fails instead of skipping so the guard never goes
+        quiet.
         """
 
-        if WRITE_GOLDEN:
-            pytest.skip("the write run compares live and saves goldens")
         golden_path = CLI_GOLDEN_DIR / f"{case_id}.json"
         if not golden_path.exists():
             pytest.fail(
-                f"{golden_path} is missing; commit it, or write the "
-                "goldens with PARITY_WRITE_GOLDEN=1"
+                f"{golden_path} is missing; the golden files are "
+                "committed, restore it from git"
             )
         golden = json.loads(golden_path.read_text(encoding="utf-8"))
         code, stdout, stderr = run_cli_case(

@@ -1,8 +1,8 @@
 """The handler the parity cases run, chosen by NEUROKIT_COMMAND.
 
-One script serves both servers, so a difference in a reply or a log line
-comes from the broker and not from the handler. Each branch prints and
-answers the same way under the Go server and the Python server.
+Each branch prints and answers as it did when the goldens were saved
+from the Go server, so a difference in a reply or a log line comes from
+the broker and not from the handler.
 """
 
 import json

@@ -17,12 +17,9 @@ takes every handler slot so no other command runs beside it. A shared
 code is a broker-wide error name from server.wire, and a declared code
 is an extra one a manifest allows one command to answer with.
 
-This server must answer and log byte for byte as the Go broker under
-``internal/`` and ``cmd/neurokit`` of this checkout does. That Go code
-is to be removed, so the saved Go answers in
-``python/tests/parity/golden/`` are what outlives it; the tests in
-``python/tests/parity/`` compare both brokers while the Go code is
-here, and the goldens keep guarding spec 1 after it goes. The stderr
-log copies the format Go's slog package wrote: one JSON object per
-line, with fixed key order.
+This server must answer and log byte for byte as the Go broker of
+v0.1.0 did. The Go answers saved in ``python/tests/parity/golden/``
+keep guarding spec 1 now that the Go code is gone. The stderr log
+copies the format Go's slog package wrote: one JSON object per line,
+with fixed key order.
 """

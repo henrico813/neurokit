@@ -8,7 +8,7 @@ The example is the `demo` tool's `swap` command, which moves a player in a lineu
 
 `neurokit serve` refuses to run as PID 1, the container's first process, where finished handler processes are never cleaned up; start the container with an init process, such as `docker run --init` or `init: true` in Compose. It also runs the tool's `check` program once and stops if it fails.
 
-Go's limit on sending a reply starts before the body arrives, so serve sets it to the longest deadline plus the time to read the body and stop a handler. A shorter limit could lose the reply to a change that was made.
+The Python server caps how long it may send a reply, and sets that cap to the longest deadline plus the 2 s grace, the 10 s read timeout and 1 s. A shorter cap could lose the reply to a change that was made.
 
 ## The request arrives
 

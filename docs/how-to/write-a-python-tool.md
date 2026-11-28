@@ -8,16 +8,15 @@ A tool has two halves. The broker side runs in the broker container, holds the t
 
 ## Install
 
-You need Go and Python 3.12 or later. This installs the `neurokit` binary and the Python library:
+You need Python 3.12 or later. This installs the library and the `neurokit` command:
 
 ```sh
 nk=github.com/henrico813/neurokit
-go install $nk/cmd/neurokit@v0.1.0
-url=https://$nk/archive/v0.1.0.tar.gz
+url=https://$nk/archive/v1.0.0.tar.gz
 pip install "$url#subdirectory=python"
 ```
 
-`go install` puts `neurokit` in Go's bin folder, `$(go env GOPATH)/bin` by default or `$GOBIN` if set. That folder must be on `PATH` for `serve_broker` and `neurokit.call`.
+`neurokit.call` sends from inside your own process, so it needs nothing on `PATH`. `serve_broker` runs each handler with the `python3` on `PATH`, which must have the library installed, such as an activated virtual environment's.
 
 ## Write the commands
 
@@ -118,7 +117,7 @@ Run this again after you change a command, its arguments or a limit. In the brok
 
 ## Call it
 
-Put the caller side in its own module. In `notes.py`, `broker_url_env` names the variable that holds the broker's URL on the caller's side, here `NOTES_URL`. `neurokit.call` runs the `neurokit` binary, which sends the command to that URL:
+Put the caller side in its own module. In `notes.py`, `broker_url_env` names the variable that holds the broker's URL on the caller's side, here `NOTES_URL`. `neurokit.call` sends the command to that URL from inside the caller's own process:
 
 ```python
 # notes_cli.py
