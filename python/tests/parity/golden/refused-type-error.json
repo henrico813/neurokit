@@ -1,0 +1,4 @@
+{
+ "exit_code": 1,
+ "stderr": "neurokit serve: manifest manifests-refused/type-error.json: field \"max_handlers\" must be int, not string\n"
+}

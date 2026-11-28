@@ -1,0 +1,4 @@
+{
+ "exit_code": 1,
+ "stderr": "neurokit serve: manifest manifests/python-ready.json: ready must be cheap, such as a file test, not \"python3\"\n"
+}

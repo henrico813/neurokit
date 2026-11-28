@@ -1,0 +1,20 @@
+{
+ "statuses": [],
+ "bodies": [],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "slow",
+    "path": "/commands/slow",
+    "code": "",
+    "write": "",
+    "error": ""
+   }
+  ]
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "statuses": [
+  400
+ ],
+ "bodies": [
+  "{\"error\":{\"code\":\"invalid-request\",\"message\":\"unknown argument \\\"extra\\\"\",\"request_id\":\"<id>\"}}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "echo",
+    "path": "/commands/echo",
+    "code": "invalid-request",
+    "write": "",
+    "error": ""
+   }
+  ]
+ }
+}

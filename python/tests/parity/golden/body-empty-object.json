@@ -1,0 +1,33 @@
+{
+ "statuses": [
+  200
+ ],
+ "bodies": [
+  "{\"result\":{\"ran\":true}}\n"
+ ],
+ "entries": {
+  "stdout": [
+   {
+    "level": "INFO",
+    "msg": "handler_output",
+    "request_id": "<id>",
+    "command": "stdin",
+    "stream": "stdout",
+    "line": "stdin {}"
+   }
+  ],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "stdin",
+    "path": "/commands/stdin",
+    "code": "",
+    "write": "",
+    "error": ""
+   }
+  ]
+ }
+}

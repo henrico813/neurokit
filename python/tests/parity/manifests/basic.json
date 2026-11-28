@@ -1,0 +1,183 @@
+{
+  "name": "parity",
+  "spec": 1,
+  "broker_url_env": "PARITY_BROKER_URL",
+  "max_handlers": 2,
+  "program": ["python3", "handlers/basic_handler.py"],
+  "check": ["true"],
+  "ready": ["sh", "-c", "test -f ready.flag"],
+  "commands": {
+    "echo": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "args": {
+        "text": {"type": "string", "max_length": 200},
+        "count": {"type": "integer", "optional": true, "min": -10, "max": 10},
+        "flag": {"type": "boolean", "optional": true},
+        "tags": {
+          "type": "list",
+          "optional": true,
+          "max_items": 5,
+          "items": {"type": "string", "max_length": 5}
+        }
+      }
+    },
+    "stdin": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "env-report": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "boom": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "undeclared": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "crash": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "silent-crash": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "empty-answer": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "bad-answer": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "killed-at-deadline": {
+      "deadline_ms": 300,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "over-cap-answer": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 1024
+    },
+    "noise-one-huge-line": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "noise-past-budget": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "both-streams": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "write-verified": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "mutating": true,
+      "approval": true,
+      "args": {"text": {"type": "string", "max_length": 40}}
+    },
+    "write-sent": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "mutating": true
+    },
+    "write-missing": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "mutating": true
+    },
+    "write-not-sent-error": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "mutating": true
+    },
+    "write-verified-error": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "mutating": true
+    },
+    "write-failed-sent": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "mutating": true
+    },
+    "write-failed-not-sent": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "mutating": true
+    },
+    "write-change-unknown-sent": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "mutating": true
+    },
+    "slow": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "declared-error": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096,
+      "errors": ["gone-fishing"]
+    },
+    "answer-number-html": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "answer-escapes": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "answer-separators": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "answer-null-result": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "answer-infinity": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    },
+    "answer-files-key": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    }
+  }
+}

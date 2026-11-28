@@ -1,0 +1,33 @@
+{
+ "statuses": [
+  422
+ ],
+ "bodies": [
+  "{\"error\":{\"code\":\"empty-greeting\",\"message\":\"say something\",\"request_id\":\"<id>\"},\"write\":\"not-sent\"}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "audit",
+    "request_id": "<id>",
+    "command": "save-greeting",
+    "approval": "",
+    "code": "empty-greeting",
+    "write": "not-sent"
+   },
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "save-greeting",
+    "path": "/commands/save-greeting",
+    "code": "empty-greeting",
+    "write": "not-sent",
+    "error": ""
+   }
+  ]
+ }
+}

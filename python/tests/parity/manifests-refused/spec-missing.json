@@ -1,0 +1,14 @@
+{
+  "name": "parity-refused",
+  "broker_url_env": "PARITY_BROKER_URL",
+  "max_handlers": 1,
+  "program": ["python3", "handlers/basic_handler.py"],
+  "check": ["true"],
+  "commands": {
+    "quick": {
+      "deadline_ms": 5000,
+      "max_body_bytes": 4096,
+      "max_response_bytes": 4096
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+ "statuses": [
+  200
+ ],
+ "bodies": [
+  "{\"result\":{\"saved\":\"hello there\"},\"write\":\"verified\"}\n"
+ ],
+ "entries": {
+  "stdout": [],
+  "stderr": [],
+  "other": [
+   {
+    "level": "INFO",
+    "msg": "audit",
+    "request_id": "<id>",
+    "command": "save-greeting",
+    "approval": "friend",
+    "code": "",
+    "write": "verified"
+   },
+   {
+    "level": "INFO",
+    "msg": "request",
+    "request_id": "<id>",
+    "command": "save-greeting",
+    "path": "/commands/save-greeting",
+    "code": "",
+    "write": "verified",
+    "error": ""
+   }
+  ]
+ }
+}
