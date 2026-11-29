@@ -8,7 +8,8 @@ library.
 import sys
 from collections.abc import Sequence
 
-USAGE = "usage: neurokit serve|run|call|help|health <manifest> ..."
+USAGE = """usage: neurokit serve|run|call|help|health <manifest> ...
+       neurokit tools <module file>"""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -45,6 +46,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             from neurokit.cli.send import run_health
 
             return run_health(args[1:], sys.stdout, sys.stderr)
+        case "tools":
+            from neurokit.tools import run_tools_command
+
+            return run_tools_command(args[1:], sys.stdout, sys.stderr)
     print(USAGE, file=sys.stderr)
     return 2
 

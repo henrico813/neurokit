@@ -1,0 +1,91 @@
+{
+  "tools_version": 1,
+  "tool": "notes",
+  "state": "chat",
+  "commands": [
+    {
+      "name": "add_note",
+      "title": "Add a note",
+      "description": "Adds a note to this chat's list.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "approval": false,
+      "max_state_bytes": 4096,
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "result": "value"
+    },
+    {
+      "name": "clear_notes",
+      "title": "Clear all notes",
+      "description": "Deletes every note in this chat. Use only when the person asks to clear all of them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "approval": true,
+      "max_state_bytes": 4096,
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
+      "result": "value"
+    },
+    {
+      "name": "close_note",
+      "title": "Close a note",
+      "description": "Closes the note shown as that number in the last list.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99
+          }
+        },
+        "required": [
+          "number"
+        ]
+      },
+      "approval": false,
+      "max_state_bytes": 4096,
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "result": "value"
+    },
+    {
+      "name": "list_notes",
+      "title": "List the notes",
+      "description": "Returns the notes as [{\"number\": 1, \"text\": \"buy milk\"}].",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "approval": false,
+      "max_state_bytes": 4096,
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "result": "value"
+    }
+  ]
+}

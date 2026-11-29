@@ -1,35 +1,43 @@
-"""Broker and its decorators, which say what goes into manifest.json."""
+"""Broker and its decorators, which say what goes into manifest.json.
+
+``neurokit tools`` also reads the state scope, titles and state size
+limits from them.
+"""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Literal
+
+StateScope = Literal["chat", "user", "install"]
 
 
 @dataclass(frozen=True)
 class Command:
-    """One command's function and its manifest settings."""
+    """One command's function and its manifest and tools file settings."""
 
     function: Callable
     settings: dict
 
 
 class Broker:
-    """One broker's commands, collected by its decorators.
+    """One tool, such as notes, and its commands.
 
-    Example::
-
-        broker = Broker("scout", broker_url_env="SCOUT_URL", max_handlers=2)
-
-    Args:
-        name: The tool's name in the manifest.
-        broker_url_env: The variable that holds the broker's URL on the
-            caller's side.
-        max_handlers: The most requests the broker runs at once.
+    Each tool file defines exactly one Broker, and its decorators add the
+    commands.
     """
 
-    def __init__(self, name: str, *, broker_url_env: str, max_handlers: int):
+    def __init__(
+        self,
+        name: str,
+        *,
+        broker_url_env: str,
+        max_handlers: int,
+        state: StateScope | None = None,
+    ):
         self.name = name
         self.broker_url_env = broker_url_env
         self.max_handlers = max_handlers
+        self.state = state
         self.commands: dict[str, Command] = {}
         self.check_function: Callable | None = None
 
@@ -39,19 +47,23 @@ class Broker:
         deadline_ms: int,
         max_body_bytes: int,
         max_response_bytes: int,
+        title: str | None = None,
         mutating: bool = False,
         lock: str | None = None,
         approval: bool = False,
         errors: Sequence[str] = (),
+        max_state_bytes: int = 0,
     ) -> Callable[[F], F]:
         """Makes the function a command named after it, with ``_`` as ``-``.
 
-        The arguments become the command's settings in the manifest; the
-        README's Terms describe them. ``errors`` lists the extra codes this
-        command's ``Fail`` may use.
+        The arguments become manifest settings, which the README's Terms
+        describe. ``title`` and ``max_state_bytes`` go only into the tools
+        file. ``errors`` lists the extra codes this command's ``Fail`` may
+        use.
         """
 
         def register(function: F) -> F:
+            """Adds the function as a command and returns it unchanged."""
             settings = {
                 "deadline_ms": deadline_ms,
                 "max_body_bytes": max_body_bytes,
@@ -60,6 +72,8 @@ class Broker:
                 "lock": lock,
                 "approval": approval,
                 "errors": list(errors),
+                "title": title,
+                "max_state_bytes": max_state_bytes,
             }
             name = function.__name__.replace("_", "-")
             self.commands[name] = Command(function, settings)
