@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-_StateScope = Literal["chat", "user", "install"]
+StateScope = Literal["chat", "user", "install"]
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ class Broker:
         *,
         broker_url_env: str,
         max_handlers: int,
-        state: _StateScope | None = None,
+        state: StateScope | None = None,
     ):
         self.name = name
         self.broker_url_env = broker_url_env
