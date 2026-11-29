@@ -12,13 +12,27 @@ requires-python = ">=3.12"
 # they already have.
 dependencies = ["pydantic>=2.11.9,<3"]
 
+# App provider mode runs on Hermes, installed from git at the commit that
+# neurokit/hermes/profile.py pins. PyPI refuses a package with a git
+# reference, so neurokit installs from git or a source archive.
+[project.optional-dependencies]
+hermes = [
+    "hermes-agent[discord] @ git+https://github.com/NousResearch/hermes-agent.git@fd3f6aada1ca2ab5d7dfd919400d183104cd4b31",
+]
+
 # Tool authors, the parity CLI cases and the health CPU test run this
 # script. setuptools turns main's return value into the exit code.
 [project.scripts]
 neurokit = "neurokit.cli.main:main"
 
 [tool.setuptools]
-packages = ["neurokit", "neurokit.app", "neurokit.server", "neurokit.cli"]
+packages = [
+    "neurokit",
+    "neurokit.app",
+    "neurokit.hermes",
+    "neurokit.server",
+    "neurokit.cli",
+]
 
 [tool.setuptools.package-data]
 neurokit = ["py.typed"]

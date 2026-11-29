@@ -462,6 +462,27 @@ class TestServeCommand:
             assert main.main(args) == 2
             assert capsys.readouterr().err == USAGE + "\n"
 
+    def test_main_help_names_modes_and_broker(self, capsys):
+        """neurokit --help prints the usage text on stdout and exits 0.
+
+        A new admin reads it to learn which subcommand runs app provider
+        mode, and that serve starts a broker rather than the chat app.
+        """
+
+        code = main.main(["--help"])
+        printed = capsys.readouterr().out
+
+        assert code == 0
+        assert printed == USAGE + "\n"
+        lines = printed.splitlines()
+        assert any(
+            line.startswith("app-provider ") and "app provider mode" in line
+            for line in lines
+        )
+        assert any(
+            line.startswith("serve ") and "broker" in line for line in lines
+        )
+
     def test_serve_address_in_use_exits_one(self, tmp_path, capsys):
         """serve exits 1 with one line when another process holds the port.
 

@@ -117,6 +117,14 @@ with serve_broker("manifest.json") as url:
     monkeypatch.setenv("GREETER_URL", url)
 ```
 
+## App provider mode
+
+App provider mode runs an app for people who reach it through a chat app, such as Discord, on the Hermes agent. `pip install` of the `neurokit-broker[hermes]` extra brings Hermes at the commit neurokit pins, and needs Python 3.14 and git.
+
+`neurokit app-provider check <app folder>` reads the app's `app.toml`, the admin's `install.toml` and the host's `people.toml`, and prints one line per problem. [Check an app](docs/how-to/check-an-app.md) writes the three files and runs the check, step by step.
+
+`neurokit --help` lists every subcommand with one line on what it does.
+
 ## Layout
 
 The distribution is `neurokit-broker`, and its command is `neurokit`. Each part owns one concern:
@@ -125,7 +133,10 @@ The distribution is `neurokit-broker`, and its command is `neurokit`. Each part 
 - `python/neurokit/cli`: the `neurokit` command: `serve`, `run`, `call`, `help` and `health`.
 - `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
 - `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
-- `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries.
+- `python/neurokit/app_provider.py`: app provider mode: `neurokit app-provider check`.
+- `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
+- `python/neurokit/hermes`: the Hermes side: `CHAT_APPS`, the one table that names a chat app, and the pinned Hermes commit.
+- `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check tests run on.
 - `test/container`: runs `serve` in a tool-shaped Docker image.
 
 Modules import in one direction only. `python/tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.

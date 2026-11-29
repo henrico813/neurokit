@@ -8,15 +8,27 @@ library.
 import sys
 from collections.abc import Sequence
 
-USAGE = """usage: neurokit serve|run|call|help|health <manifest> ...
-       neurokit tools <module file>"""
+USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
+       neurokit serve|run|call|help|health <manifest> ...
+       neurokit tools <module file>
+
+app-provider  app provider mode: check an app people use in a chat app
+serve         start a broker, which runs a tool's commands for callers
+run           send one command to a broker, with flags
+call          send one command to a broker, with JSON arguments
+help          list a manifest's commands, or one command's flags
+health        ask whether a broker is ready
+tools         write a tool's tools file from its module file
+
+Tool server mode, which serves an app's tools over MCP to an agent
+someone else runs, is not built yet."""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the subcommand that argv names and returns its exit code.
 
-    A missing or unknown subcommand prints USAGE on stderr and returns
-    2.
+    ``--help`` and ``-h`` print USAGE on stdout and return 0. A missing
+    or unknown subcommand prints USAGE on stderr and returns 2.
     """
 
     args = list(sys.argv[1:] if argv is None else argv)
@@ -24,6 +36,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(USAGE, file=sys.stderr)
         return 2
     match args[0]:
+        case "--help" | "-h":
+            print(USAGE, file=sys.stdout)
+            return 0
+        case "app-provider":
+            from neurokit.app_provider import main as run_app_provider
+
+            return run_app_provider(args[1:], sys.stdout, sys.stderr)
         case "serve":
             from neurokit.cli.serve import run_serve_command
 
