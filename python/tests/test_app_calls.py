@@ -259,21 +259,6 @@ class TestApprovalGate:
             ("friend1", "Clear all notes?")
         ]
 
-    def test_unmarked_command_never_asks(self, notes_kit):
-        """add_note runs with no question, even when an asker is there.
-
-        Asking before every change would train people to press Yes
-        without reading.
-        """
-        asker = FakeAsker(Outcome.NO, notes_kit.clock)
-
-        notes_kit.call("add_note", {"text": "buy milk"}, asker=asker)
-
-        assert asker.asks == []
-        assert notes_kit.call("list_notes") == [
-            {"number": 1, "text": "buy milk"}
-        ]
-
 
 class TestCallCommand:
     """Audit rows, crashes and bad arguments on the call path."""

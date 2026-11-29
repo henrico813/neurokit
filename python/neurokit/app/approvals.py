@@ -4,6 +4,7 @@ A No, a late answer or a missing asker is a refusal the model can read.
 Read ``ask_for_approval`` first.
 """
 
+import asyncio
 import logging
 import sqlite3
 import uuid
@@ -19,9 +20,9 @@ if TYPE_CHECKING:
     from neurokit.app.calls import Request
 
 logger = logging.getLogger(__name__)
-ASK_SECONDS = 300.0
+_ASK_SECONDS = 300.0
 # status is pending until the ask closes as yes, no, expired or unavailable.
-CREATE_ASKS = """
+_CREATE_ASKS = """
 CREATE TABLE IF NOT EXISTS asks (
     id TEXT PRIMARY KEY,
     person TEXT NOT NULL,
@@ -48,7 +49,7 @@ class Ask:
     command: str
     question: str
     ask_id: str
-    timeout_seconds: float = ASK_SECONDS
+    timeout_seconds: float = _ASK_SECONDS
 
 
 class ApprovalUnavailable(Exception):
@@ -61,12 +62,12 @@ class Asker(Protocol):
     async def ask(self, question: Ask) -> Outcome:
         """Returns the outcome, or raises ApprovalUnavailable.
 
-        It bounds its own wait with ``question.timeout_seconds``, since the
-        gate sets no timer.
+        The gate cancels this call after ``question.timeout_seconds`` and
+        counts the ask as expired.
         """
 
 
-def make_ask(person: str, command: dict) -> Ask:
+def _make_ask(person: str, command: dict) -> Ask:
     """Builds the question from the command's title: "Clear all notes?".
 
     Model text never reaches the question, so a misled model cannot make a
@@ -90,7 +91,7 @@ class AskStore:
         """Opens kit.db and creates the asks table when it is missing."""
         self.db = sqlite3.connect(db_path)
         with self.db:
-            self.db.execute(CREATE_ASKS)
+            self.db.execute(_CREATE_ASKS)
 
     def record_ask(self, ask: Ask, now: float) -> None:
         """Adds the ask as pending, with its expiry time."""
@@ -128,21 +129,20 @@ async def ask_for_approval(
     A No, a Yes once the ask is ``timeout_seconds`` old, or no way to ask
     raises Fail with write NOT_SENT.
     """
-    ask = make_ask(ctx.person, command)
+    ask = _make_ask(ctx.person, command)
     started = clock()
     asks.record_ask(ask, started)
     try:
         if asker is None:
             raise ApprovalUnavailable("no asker for this request")
-        outcome = await asker.ask(ask)
+        outcome = await asyncio.wait_for(asker.ask(ask), ask.timeout_seconds)
     except TimeoutError:
-        # An asker that bounds its wait with asyncio.wait_for raises this.
         outcome = Outcome.EXPIRED
     except Exception as error:
         if not isinstance(error, ApprovalUnavailable):
             logger.exception("asking for a yes to %s failed", ask.command)
         asks.close_ask(ask.ask_id, "unavailable")
-        message = build_refusal_message(
+        message = _build_refusal_message(
             "approval-unavailable", title=command["title"]
         )
         raise Fail("approval-unavailable", message, write=NOT_SENT) from None
@@ -151,12 +151,12 @@ async def ask_for_approval(
         outcome = Outcome.EXPIRED
     asks.close_ask(ask.ask_id, outcome.value)
     if outcome is not Outcome.YES:
-        message = build_refusal_message("declined", title=command["title"])
+        message = _build_refusal_message("declined", title=command["title"])
         raise Fail("declined", message, write=NOT_SENT)
     return f"{ctx.platform}:{ctx.person}:{ask.ask_id}"
 
 
-def build_refusal_message(code: str, *, title: str) -> str:
+def _build_refusal_message(code: str, *, title: str) -> str:
     """Returns the model's line for a refused call, naming only the title.
 
     Example: '"Clear all notes" was not run: the answer was No, so it must

@@ -13,7 +13,9 @@ from pathlib import Path
 from neurokit.answer import Fail
 from neurokit.broker import StateScope
 
-CREATE_TOOL_STATE = """
+# A scope is one chat, one person or the whole install. scope_key is the
+# chat's ID, the person's ID, or "install" for the whole install.
+_CREATE_TOOL_STATE = """
 CREATE TABLE IF NOT EXISTS tool_state (
     tool TEXT NOT NULL,
     scope TEXT NOT NULL,
@@ -24,7 +26,7 @@ CREATE TABLE IF NOT EXISTS tool_state (
 )"""
 # approval is "" when no Yes was given, as for an unmarked command.
 # code is NULL on success, and write is NULL when the command gave none.
-CREATE_AUDIT = """
+_CREATE_AUDIT = """
 CREATE TABLE IF NOT EXISTS audit (
     at REAL NOT NULL,
     app TEXT NOT NULL,
@@ -48,8 +50,8 @@ class StateStore:
         self.db = sqlite3.connect(db_path)
         self.scope_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         with self.db:
-            self.db.execute(CREATE_TOOL_STATE)
-            self.db.execute(CREATE_AUDIT)
+            self.db.execute(_CREATE_TOOL_STATE)
+            self.db.execute(_CREATE_AUDIT)
 
     def lock_scope(
         self, tool: str, scope: StateScope, scope_key: str
@@ -113,7 +115,7 @@ class ScopedState:
     """The ToolState for one call: one tool's value in one scope, in memory.
 
     ``set`` only keeps the new value, so the command's worker thread never
-    touches kit.db; run_with_tool_state saves it afterwards.
+    touches kit.db; call_command saves it afterwards.
     """
 
     def __init__(self, value: object | None, max_bytes: int | None) -> None:
@@ -146,5 +148,5 @@ class ScopedState:
         self.changed = True
 
     def has_changed(self) -> bool:
-        """Tells whether set ran, so run_with_tool_state saves the value."""
+        """Tells whether set ran, so call_command saves the value."""
         return self.changed

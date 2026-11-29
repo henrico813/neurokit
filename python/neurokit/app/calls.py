@@ -44,7 +44,7 @@ class Request:
 
 
 @dataclass(frozen=True)
-class ToolCommand:
+class _ToolCommand:
     """One in-process command: its tools file entry, limits and function.
 
     ``definition`` is the tools file entry plus its tool's ``tool`` and
@@ -74,7 +74,7 @@ class ToolSet:
         Raises RefusalError or ManifestError when a command could not be
         written to a tools file or a manifest.
         """
-        self.commands: dict[str, ToolCommand] = {}
+        self.commands: dict[str, _ToolCommand] = {}
         for broker in brokers:
             tools_file = build_tools_file(broker)
             manifest = parse_and_validate(
@@ -84,7 +84,7 @@ class ToolSet:
                 # The broker routes add_note as add-note.
                 route = entry["name"].replace("_", "-")
                 function = broker.commands[route].function
-                self.commands[entry["name"]] = ToolCommand(
+                self.commands[entry["name"]] = _ToolCommand(
                     definition={
                         **entry,
                         "tool": tools_file["tool"],
@@ -164,8 +164,9 @@ async def call_command(
 ) -> object:
     """Runs one command for ctx's person, or raises Fail for the model.
 
-    Each mutating call to a known command writes one audit row, even when
-    refused or crashed.
+    It checks the arguments, asks for a Yes when the command is marked for
+    approval, then runs the command with its tool state. Each mutating call
+    to a known command writes one audit row, even when refused or crashed.
     """
     definition = tools.find_definition(command)
     if definition is None:
@@ -180,7 +181,7 @@ async def call_command(
             label = await ask_for_approval(
                 definition, ctx, asker, asks=asks, clock=clock
             )
-        result = await run_with_tool_state(
+        result = await _run_with_tool_state(
             command, args, ctx, tools=tools, state=state, clock=clock
         )
         code = None
@@ -202,7 +203,7 @@ async def call_command(
             )
 
 
-async def run_with_tool_state(
+async def _run_with_tool_state(
     command: str,
     args: Mapping[str, object],
     ctx: Request,
@@ -219,7 +220,7 @@ async def run_with_tool_state(
     definition = tools.find_definition(command)
     tool, scope = definition["tool"], definition["state"]
     max_bytes = definition.get("max_state_bytes")
-    scope_key = build_scope_key(scope, ctx) if max_bytes else ""
+    scope_key = _build_scope_key(scope, ctx) if max_bytes else ""
     title = definition["title"]
     unknown_change = (
         f'"{title}" stopped before it finished, so its change may or may'
@@ -271,7 +272,7 @@ async def run_with_tool_state(
     return result
 
 
-def build_scope_key(scope: StateScope, ctx: Request) -> str:
+def _build_scope_key(scope: StateScope, ctx: Request) -> str:
     """Returns the key of ctx's state in scope, such as its conversation."""
     if scope == "chat":
         return ctx.conversation
