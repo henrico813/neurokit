@@ -9,9 +9,9 @@ SAMPLE_TOOLS = Path(__file__).parent / "sample_tools"
 
 
 def write_tool(folder, decorator, docstring="Adds a note."):
-    """Writes ``tool.py`` with one ``add_note`` command; returns its path.
+    """Writes ``tool.py`` with one ``add_note`` command and returns its path.
 
-    ``decorator`` is put in front of the decorator's limits, such as
+    ``decorator`` holds extra decorator arguments, such as
     ``title="Add a note",``.
     """
     path = folder / "tool.py"
@@ -67,9 +67,8 @@ class TestToolsCommand:
     def test_notes_sample_matches_committed_tools_file(self, tmp_path, capsys):
         """The notes sample builds exactly its committed tools file.
 
-        The committed file is the builder's expected output, so a change to
-        any entry, such as a hint or a state size limit, fails here until
-        the file is rebuilt.
+        Any change to an entry fails here until the committed file is
+        rebuilt.
         """
         path = tmp_path / "notes.py"
         shutil.copy(SAMPLE_TOOLS / "notes.py", path)

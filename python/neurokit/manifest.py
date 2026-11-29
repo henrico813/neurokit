@@ -32,11 +32,7 @@ _IGNORED_KEYS = {"type", "title", "description", "$defs"}
 
 
 class _ManifestCommand(BaseModel):
-    """One command's manifest settings.
-
-    It declares only manifest fields, so a command's tools file settings
-    never reach the manifest.
-    """
+    """One command's manifest settings, without the tools file settings."""
 
     deadline_ms: int | None = None
     max_body_bytes: int | None = None

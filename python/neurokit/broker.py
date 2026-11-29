@@ -1,8 +1,7 @@
 """Broker and its decorators, which say what goes into manifest.json.
 
-``Broker`` and its decorators also give ``neurokit tools`` the tool's
-state scope and each command's title and state size limit, which the
-manifest leaves out.
+``neurokit tools`` also reads the state scope, titles and state size
+limits from them.
 """
 
 from collections.abc import Callable, Sequence
@@ -21,19 +20,10 @@ class Command:
 
 
 class Broker:
-    """One broker's commands, collected by its decorators.
+    """One tool, such as notes, and its commands.
 
-    Example::
-
-        broker = Broker("scout", broker_url_env="SCOUT_URL", max_handlers=2)
-
-    Args:
-        name: The tool's name in the manifest.
-        broker_url_env: The variable that holds the broker's URL on the
-            caller's side.
-        max_handlers: The most requests the broker runs at once.
-        state: The scope of the tool state, such as "chat". None when the
-            tool keeps none.
+    Each tool file defines exactly one Broker, and its decorators add the
+    commands.
     """
 
     def __init__(
@@ -44,7 +34,6 @@ class Broker:
         max_handlers: int,
         state: _StateScope | None = None,
     ):
-        """Starts with no commands; ``command`` adds them."""
         self.name = name
         self.broker_url_env = broker_url_env
         self.max_handlers = max_handlers
@@ -68,8 +57,9 @@ class Broker:
         """Makes the function a command named after it, with ``_`` as ``-``.
 
         The arguments become manifest settings, which the README's Terms
-        describe, except ``title`` and ``max_state_bytes``, the state size
-        limit in bytes, which go only into the tools file.
+        describe. ``title`` and ``max_state_bytes`` go only into the tools
+        file. ``errors`` lists the extra codes this command's ``Fail`` may
+        use.
         """
 
         def register(function: F) -> F:

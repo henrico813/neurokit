@@ -36,8 +36,7 @@ class _RefusalError(Exception):
 class _ToolsEntry(BaseModel):
     """One command's entry in the tools file.
 
-    Its check refuses a missing title, so the builder needs no title check
-    of its own.
+    A missing title fails its check.
     """
 
     name: str
@@ -55,8 +54,7 @@ def run_tools_command(
 ) -> int:
     """Writes the tools file of the module file in args; returns exit code.
 
-    A usage mistake prints _USAGE on stderr and returns 2. A refusal, such
-    as an untitled command, or a failed write returns 1.
+    A usage mistake returns 2. A refusal or a failed write returns 1.
     """
     if list(args) in (["-h"], ["--help"]):
         print(_USAGE, file=stdout)
@@ -159,13 +157,11 @@ def _build_tools_entry(command: Command) -> dict:
         # The tools file uses the MCP name with underscores, add_note, while
         # the broker routes the same command as add-note.
         "name": name,
-        # All lines and paragraphs join into one line for the model.
         "description": " ".join(docstring.split()),
         "inputSchema": _build_input_schema(command),
         "approval": settings["approval"],
         "annotations": _build_annotations(settings),
-        # A command returns a plain value or Done, or raises Fail; none
-        # returns a file yet.
+        # No command returns a file yet, so the result is always a value.
         "result": "value",
     }
     if settings["title"]:
@@ -198,10 +194,9 @@ def _build_input_schema(command: Command) -> dict:
 
 
 def _to_object_schema(fields: dict) -> dict:
-    """Returns an object schema for manifest args; it allows unknown keys.
+    """Returns an object schema for manifest args.
 
-    The broker's argument check refuses an unknown key, so the schema is not
-    that check.
+    It allows unknown keys; the broker's argument check refuses them.
     """
     return {
         "type": "object",
