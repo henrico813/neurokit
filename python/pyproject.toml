@@ -18,7 +18,7 @@ dependencies = ["pydantic>=2.11.9,<3"]
 neurokit = "neurokit.cli.main:main"
 
 [tool.setuptools]
-packages = ["neurokit", "neurokit.server", "neurokit.cli"]
+packages = ["neurokit", "neurokit.app", "neurokit.server", "neurokit.cli"]
 
 [tool.setuptools.package-data]
 neurokit = ["py.typed"]
