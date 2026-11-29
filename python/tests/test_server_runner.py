@@ -2,6 +2,7 @@
 ``internal/runner/runner_test.go``: the process group, the answer pipe,
 and the shared output cap."""
 
+import errno
 import io
 import json
 import os
@@ -91,14 +92,14 @@ class TestRunHandler:
         """
 
         result, _, text = run_script(
-            tmp_path, 'echo "scout: analyzing"; cat >&3'
+            tmp_path, 'echo "progress: working"; cat >&3'
         )
         assert result.answer == b'{"query":"abc"}'
         assert result.exit_code == 0
         output = log_entries(text, "handler_output")
         assert len(output) == 1
         assert output[0]["stream"] == "stdout"
-        assert output[0]["line"] == "scout: analyzing"
+        assert output[0]["line"] == "progress: working"
 
     def test_deadline_kills_group_after_grace_period(self, tmp_path):
         """The group dies after the grace period and reports exit -1.
@@ -155,6 +156,26 @@ class TestRunHandler:
             tmp_path, '(sleep 3 &); echo \'{"result":"ok"}\' >&3'
         )
         assert time.monotonic() - start < 1.5
+        assert result.exit_code == 0
+        assert result.answer == b'{"result":"ok"}\n'
+
+    def test_run_handler_survives_refused_pidfd_open(
+        self, tmp_path, monkeypatch
+    ):
+        """A pidfd_open refused with OSError still gives the handler's answer.
+
+        A seccomp filter in a container can refuse pidfd_open on a kernel
+        that has it, and every call there would fail if the runner did
+        not fall back to waitid.
+        """
+
+        def refuse_pidfd_open(pid):
+            """Stands for a pidfd_open that a seccomp filter refuses."""
+
+            raise OSError(errno.ENOSYS, "Function not implemented")
+
+        monkeypatch.setattr(os, "pidfd_open", refuse_pidfd_open, raising=False)
+        result, _, _ = run_script(tmp_path, 'echo \'{"result":"ok"}\' >&3')
         assert result.exit_code == 0
         assert result.answer == b'{"result":"ok"}\n'
 

@@ -5,11 +5,12 @@ A flag's name is the argument's name with ``-`` for ``_``, such as
 repeats, and an object argument needs ``neurokit call``.
 """
 
+import argparse
 import json
 from collections.abc import Callable, Sequence
 from typing import TextIO
 
-from neurokit.cli.main import FlagError, FlagSet, HelpRequested
+from neurokit.cli.flags import FlagError, FlagParser
 from neurokit.cli.send import Printer, load_command
 from neurokit.server.manifest_checks import Arg, Command, ManifestError
 from neurokit.server.wire import (
@@ -47,7 +48,7 @@ def run_with_flags(
     except ManifestError as refused:
         return printer.refuse_arguments(None, refused)
     try:
-        body = build_body_from_flags(args[1], command, args[2:])
+        body = build_body_from_flags(command, args[2:])
     except HelpRequested:
         # Only --help needs the help module, so it is imported here.
         from neurokit.cli.help import run_help
@@ -58,71 +59,75 @@ def run_with_flags(
     return printer.check_and_send_command(manifest, args[1], command, body)
 
 
-def build_body_from_flags(
-    name: str, command: Command, flags: Sequence[str]
-) -> bytes:
+def build_body_from_flags(command: Command, flags: Sequence[str]) -> bytes:
     """Returns the JSON body, leaving out each flag that is not given.
 
     A value that is not text goes to the manifest check as raw JSON
-    text, so run and call refuse a bad number in the same words. The
-    body is written as Go's json.Marshal writes a map: sorted keys,
-    HTML-escaped.
+    text, so run and call refuse a bad number in the same words. Keys
+    are sorted and text is HTML-escaped. Raises FlagError for a flag
+    argparse refuses, and HelpRequested for ``-h`` or ``--help``.
     """
 
-    values: dict[str, object] = {}
-    flagset = FlagSet(name)
+    parser = FlagParser("neurokit run")
     for arg_name in sorted(command.args):
         arg = command.args[arg_name]
-        setter = _make_setter(arg_name, arg, values)
+        flag = "--" + arg_name.replace("_", "-")
+        convert = _make_converter(arg)
         if arg.type == "boolean":
-            flagset.add_boolean_flag(arg_name.replace("_", "-"), setter)
+            parser.add_argument(
+                flag,
+                dest=arg_name,
+                nargs="?",
+                const=RawNumber("true"),
+                type=convert,
+                default=argparse.SUPPRESS,
+            )
+        elif arg.type == "list":
+            parser.add_argument(
+                flag,
+                dest=arg_name,
+                action="append",
+                type=convert,
+                default=argparse.SUPPRESS,
+            )
         else:
-            flagset.add_value_flag(arg_name.replace("_", "-"), setter)
+            parser.add_argument(
+                flag, dest=arg_name, type=convert, default=argparse.SUPPRESS
+            )
+    # The manifest check reserves the names approval, help and h, so
+    # these flags never clash with an argument's flag.
     if command.approval:
-
-        def set_approval(label: str) -> None:
-            """Keeps the approval label beside the arguments."""
-
-            values["approval"] = label
-
-        flagset.add_value_flag("approval", set_approval)
-    rest = flagset.parse_flags(flags)
-    if rest:
-        raise FlagError(
-            "unexpected argument "
-            f"{quote_like_go(rest[0])}; every argument is a flag"
-        )
+        parser.add_argument("--approval", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "-h", "--help", action="store_true", default=argparse.SUPPRESS
+    )
+    values = vars(parser.parse_args(flags))
+    if values.pop("help", False):
+        raise HelpRequested()
     return encode_json_like_go(values, sort_keys=True)
 
 
-def _make_setter(
-    arg_name: str, arg: Arg, values: dict[str, object]
-) -> Callable[[str], None]:
-    """Returns the flag's setter for one declared argument."""
+def _make_converter(arg: Arg) -> Callable[[str], object]:
+    """Returns the function that turns one flag's text into its value."""
 
-    def set_value(text: str) -> None:
-        """Keeps one flag's value under the argument's name."""
+    def convert(text: str) -> object:
+        """Returns the text, or raw JSON text when the type is not text."""
 
         if is_nested_arg(arg):
-            raise ValueError(_NESTED_MESSAGE)
+            raise argparse.ArgumentTypeError(_NESTED_MESSAGE)
         item_type = arg.items.type if arg.type == "list" else arg.type
-        value: object = text
-        if item_type != "string":
-            # Values that are not text go to the manifest check as JSON,
-            # so run and call refuse a bad number or boolean in the
-            # same words.
-            if not _is_json_value(text):
-                raise ValueError("must be a number, true or false")
-            # Go's json.Marshal compacts and HTML-escapes a raw value.
-            compact = rewrite_json_text_like_go(text.encode("utf-8"))
-            value = RawNumber(compact.decode("utf-8"))
-        if arg.type == "list":
-            # A list flag repeats, so each value joins the list.
-            values.setdefault(arg_name, []).append(value)  # type: ignore
-        else:
-            values[arg_name] = value
+        if item_type == "string":
+            return text
+        if not _is_json_value(text):
+            raise argparse.ArgumentTypeError(
+                f"invalid value {quote_like_go(text)}: "
+                "must be a number, true or false"
+            )
+        # Compact and HTML-escape the raw value, as the reply encoder does.
+        compact = rewrite_json_text_like_go(text.encode("utf-8"))
+        return RawNumber(compact.decode("utf-8"))
 
-    return set_value
+    return convert
 
 
 def _is_json_value(text: str) -> bool:
@@ -157,3 +162,7 @@ def is_nested_arg(arg: Arg) -> bool:
         and arg.items is not None
         and arg.items.type in ("object", "list")
     )
+
+
+class HelpRequested(Exception):
+    """``-h`` or ``--help`` was given, so run prints the command's help."""

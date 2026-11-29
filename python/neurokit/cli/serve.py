@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from neurokit.cli.main import FlagError, FlagSet, HelpRequested
+from neurokit.cli.flags import FlagError, FlagParser
 from neurokit.server.audit import JsonLog, Level
 from neurokit.server.manifest_checks import (
     Manifest,
@@ -53,21 +53,12 @@ def run_serve_command(args: Sequence[str]) -> int:
     in the main thread, and the server runs in a worker thread.
     """
 
-    flags = FlagSet("serve")
-    listen_addr = DEFAULT_LISTEN
-
-    def set_listen(value: str) -> None:
-        """Keeps the address the --listen flag named, for serve_broker."""
-
-        nonlocal listen_addr
-        listen_addr = value
-
-    flags.add_value_flag("listen", set_listen)
+    parser = FlagParser("neurokit serve")
+    parser.add_argument("--listen", default=DEFAULT_LISTEN)
+    parser.add_argument("manifest")
     try:
-        rest = flags.parse_flags(list(args))
-    except (FlagError, HelpRequested):
-        rest = None
-    if rest is None or len(rest) != 1:
+        flags = parser.parse_args(list(args))
+    except FlagError:
         print(
             "usage: neurokit serve [--listen <host:port>] <manifest>",
             file=sys.stderr,
@@ -83,7 +74,7 @@ def run_serve_command(args: Sequence[str]) -> int:
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
     log = JsonLog(sys.stderr)
-    address = listen_addr
+    address = flags.listen
 
     def listen() -> socket.socket:
         """Opens the listening socket on the chosen address."""
@@ -92,7 +83,7 @@ def run_serve_command(args: Sequence[str]) -> int:
         return sock
 
     try:
-        serve_broker(stop, Path(rest[0]), listen, log)
+        serve_broker(stop, Path(flags.manifest), listen, log)
     except ServeError as exc:
         print("neurokit serve:", exc, file=sys.stderr)
         return 1
@@ -100,18 +91,28 @@ def run_serve_command(args: Sequence[str]) -> int:
 
 
 def open_listen_socket(address: str) -> socket.socket:
-    """Opens a listening TCP socket, as Go's net.Listen("tcp", addr) does."""
+    """Opens a listening TCP socket on host:port.
+
+    An empty host, as in ``:8080``, listens on every address, so a
+    broker in a container can be reached. An IPv6 host goes in
+    brackets, as in ``[::1]:8080``.
+    """
 
     host, _, port = address.rpartition(":")
+    host = host.removeprefix("[").removesuffix("]")
+    if not host:
+        host = "::" if socket.has_dualstack_ipv6() else "0.0.0.0"
     infos = socket.getaddrinfo(
-        host or None, port or None, 0, socket.SOCK_STREAM
+        host, port or None, 0, socket.SOCK_STREAM, 0, socket.AI_PASSIVE
     )
-    family, socktype, proto, _, sockaddr = infos[0]
-    sock = socket.socket(family, socktype, proto)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(sockaddr)
-    sock.listen(socket.SOMAXCONN)
-    return sock
+    family, _, _, _, sockaddr = infos[0]
+    dualstack = sockaddr[0] == "::" and socket.has_dualstack_ipv6()
+    return socket.create_server(
+        sockaddr,
+        family=family,
+        backlog=socket.SOMAXCONN,
+        dualstack_ipv6=dualstack,
+    )
 
 
 def serve_broker(
@@ -192,14 +193,13 @@ def serve_broker(
 def format_addr_text(sockname: tuple) -> str:
     """Returns the host:port text used for the serve_start addr field.
 
-    An IPv4 socket name is a (host, port) pair, so it joins with a colon.
-    A name with more fields, such as an IPv6 one, is returned as Python
-    writes it.
+    An IPv6 host goes in brackets, as in ``[::]:8080``.
     """
 
-    if isinstance(sockname, tuple) and len(sockname) == 2:
-        return f"{sockname[0]}:{sockname[1]}"
-    return str(sockname)
+    host, port = sockname[0], sockname[1]
+    if ":" in host:
+        return f"[{host}]:{port}"
+    return f"{host}:{port}"
 
 
 class _ResponseCounter:

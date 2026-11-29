@@ -21,7 +21,13 @@ import pytest
 import neurokit
 from neurokit.cli import main
 from neurokit.cli.main import USAGE
-from neurokit.cli.serve import ServeError, run_serve_command, serve_broker
+from neurokit.cli.serve import (
+    ServeError,
+    format_addr_text,
+    open_listen_socket,
+    run_serve_command,
+    serve_broker,
+)
 from neurokit.server.audit import JsonLog
 from neurokit.server.runner import GRACE_SECONDS, StopSignal
 
@@ -187,6 +193,17 @@ def serve(tmp_path):
         handle.stop.set()
 
 
+def is_ipv6_loopback_bindable():
+    """Reports whether ::1 can be bound; some containers turn IPv6 off."""
+
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
+
+
 class TestServeCommand:
     """Serve refuses a broken setup before it listens, then serves.
 
@@ -246,8 +263,9 @@ class TestServeCommand:
     def test_slow_body_still_gets_reply(self, serve):
         """A chunked body sent slowly still gets its reply.
 
-        The write timeout must cover reading as well as writing, or a
-        client that streams its body loses the reply to its change.
+        The pieces arrive 1.5 s apart, past the command's 500 ms deadline,
+        so the time spent reading the body must not count against that
+        deadline.
         """
 
         manifest_text = TEST_MANIFEST.replace(
@@ -380,6 +398,29 @@ class TestServeCommand:
         assert response.status == 400
         assert got["error"]["code"] == "invalid-request"
 
+    def test_header_values_ignore_surrounding_spaces(self, serve):
+        """Spec and length headers that end in a space still get a reply.
+
+        HTTP ignores spaces around a header value, so a client that sends
+        them must not get invalid-request for a well-formed call.
+        """
+
+        handle = serve(TEST_MANIFEST, 'echo \'{"result":"ok"}\' >&3')
+        body = b'{"query":"abc"}'
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", parse_port(handle.url), timeout=10.0
+        )
+        connection.putrequest("POST", "/commands/lookup")
+        connection.putheader("Neurokit-Spec", "1 ")
+        connection.putheader("Content-Length", f"{len(body)} ")
+        connection.endheaders(body)
+        response = connection.getresponse()
+        got = json.loads(response.read())
+        connection.close()
+
+        assert response.status == 200
+        assert got["result"] == "ok"
+
     def test_serve_missing_manifest_exits_one(self, tmp_path, capsys):
         """A manifest path that cannot be opened stops serve with one line.
 
@@ -443,27 +484,35 @@ class TestServeCommand:
         assert printed.startswith("neurokit serve: ")
         assert printed.count("\n") == 1
 
-    def test_serve_listen_flag_accepts_equals_form(self, tmp_path, capsys):
-        """serve parses --listen=addr and -listen=addr as one argument.
+    def test_listen_without_host_takes_every_address(self):
+        """``:0`` listens on every address, so an IPv4 client reaches it.
 
-        Go's flag package accepts both forms, so scripts written for the
-        Go binary keep working.
+        A broker in a container is reached from outside it, so a port
+        with no host must not bind loopback only or IPv6 only.
         """
 
-        for dashes in ("--", "-"):
-            with socket.socket() as taken:
-                taken.bind(("127.0.0.1", 0))
-                taken.listen(1)
-                port = taken.getsockname()[1]
-                manifest_path = write_tool(tmp_path, TEST_MANIFEST, "")
-                code = run_serve_command(
-                    [f"{dashes}listen=127.0.0.1:{port}", str(manifest_path)]
-                )
-            printed = capsys.readouterr().err
+        with open_listen_socket(":0") as listener:
+            addr = format_addr_text(listener.getsockname())
+            port = listener.getsockname()[1]
+            socket.create_connection(("127.0.0.1", port), timeout=5).close()
 
-            assert code == 1
-            assert printed.startswith("neurokit serve: ")
-            assert printed.count("\n") == 1
+        assert addr.startswith(("[::]:", "0.0.0.0:"))
+
+    @pytest.mark.skipif(
+        not is_ipv6_loopback_bindable(), reason="cannot bind ::1 here"
+    )
+    def test_listen_reads_bracketed_ipv6_host(self):
+        """``[::1]:0`` listens on IPv6 loopback and logs it in brackets.
+
+        Without the brackets cut, ``[::1]`` fails to resolve, so the
+        bracketed form that serve_start logs cannot be passed back to
+        --listen.
+        """
+
+        with open_listen_socket("[::1]:0") as listener:
+            addr = format_addr_text(listener.getsockname())
+
+        assert addr.startswith("[::1]:")
 
     def test_serve_stops_cleanly_on_sigterm(self, tmp_path):
         """A real SIGTERM ends serve with code 0 and one stop log line.
