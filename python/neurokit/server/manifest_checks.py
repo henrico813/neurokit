@@ -21,7 +21,6 @@ from neurokit.server.wire import (
 )
 
 SPEC_V1 = 1
-KNOWN_SPECS = (SPEC_V1,)
 MAX_MANIFEST_BYTES = 1 << 20
 MAX_APPROVAL_LENGTH = 200
 _INT64_MIN = -(2**63)
@@ -128,8 +127,7 @@ def parse_and_validate(data: bytes) -> Manifest:
 
     A spec this version does not know is refused before strict decoding,
     so a newer manifest gets a spec error, not "unknown field". A
-    missing spec reads as 0, the way Go's throwaway decode reads it,
-    and is refused the same way.
+    missing spec reads as 0 and is refused the same way.
     """
 
     spec = read_loose_spec(data)
@@ -138,8 +136,13 @@ def parse_and_validate(data: bytes) -> Manifest:
             f"spec {spec} is not supported; this binary knows spec {SPEC_V1}"
         )
     value = decode_one_json_value(data, MAX_MANIFEST_BYTES)
-    manifest = read_manifest_fields(value)
-    validate_manifest(manifest)
+    # The readers and checks recurse once per nested argument, so a
+    # value that decodes can still nest too deeply for them.
+    try:
+        manifest = read_manifest_fields(value)
+        validate_manifest(manifest)
+    except RecursionError:
+        raise ManifestError("JSON nests too deeply") from None
     return manifest
 
 
@@ -155,9 +158,7 @@ def decode_and_validate_args(
 
     decoded = decode_one_json_value(raw, command.max_body_bytes)
     if not isinstance(decoded, dict):
-        raise ManifestError(
-            "cannot unmarshal value into Go value of type map[string]interface {}"
-        )
+        raise ManifestError("the arguments must be one JSON object")
     args = dict(decoded)
     approval_label = ""
     if "approval" in args and command.approval:
@@ -182,41 +183,44 @@ def parse_int(value: object) -> Optional[int]:
 
 
 def describe_json_kind(value: object) -> str:
-    """Names the JSON kind of value as Go's decoder does in type errors."""
+    """Names the JSON kind of value for a type error, such as ``number 5``."""
 
     if isinstance(value, bool):
-        return "bool"
+        return "boolean"
     if isinstance(value, RawNumber):
-        if parse_int(value) is not None:
-            return "number"
         return f"number {value}"
     if is_json_text(value):
         return "string"
     if isinstance(value, Mapping):
         return "object"
     if isinstance(value, (list, tuple)):
-        return "array"
+        return "list"
     return "null"
 
 
-def build_type_error(
-    parent: str, name: str, go_type: str, value: object
-) -> ManifestError:
-    """Returns the message Go's decoder gives for a field of the wrong type.
+def join_path(parent: str, name: str) -> str:
+    """Returns ``parent.name``, or name alone at the top level."""
 
-    The path names the struct fields down to the bad one and leaves out
-    map keys, as Go does: ``commands.deadline_ms``, not
-    ``commands.lookup.deadline_ms``.
+    return f"{parent}.{name}" if parent else name
+
+
+def build_type_error(
+    parent: str, name: str, type_word: str, value: object
+) -> ManifestError:
+    """Returns the error for a value of the wrong type.
+
+    The path names every key and list index down to the value, as in
+    ``field "commands.lookup.deadline_ms" must be integer, not string``.
     """
 
-    path = f"{parent}.{name}" if parent else name
+    path = join_path(parent, name)
     return ManifestError(
-        f'field "{path}" must be {go_type}, not {describe_json_kind(value)}'
+        f'field "{path}" must be {type_word}, not {describe_json_kind(value)}'
     )
 
 
 def _want_str(parent: str, name: str, given: Mapping[str, object]) -> str:
-    """Reads one string field; JSON null leaves the empty string, as Go does."""
+    """Reads one string field; JSON null leaves the empty string."""
 
     value = given.get(name)
     if value is None:
@@ -227,19 +231,17 @@ def _want_str(parent: str, name: str, given: Mapping[str, object]) -> str:
 
 
 def _want_bool(parent: str, name: str, given: Mapping[str, object]) -> bool:
-    """Reads one boolean field; JSON null leaves false, as Go does."""
+    """Reads one boolean field; JSON null leaves false."""
 
     value = given.get(name)
     if value is None:
         return False
     if isinstance(value, bool):
         return value
-    raise build_type_error(parent, name, "bool", value)
+    raise build_type_error(parent, name, "boolean", value)
 
 
-def _want_int(
-    parent: str, name: str, given: Mapping[str, object], go_type: str
-) -> int:
+def _want_int(parent: str, name: str, given: Mapping[str, object]) -> int:
     """Reads one integer field, refusing a bool, a float text and a string."""
 
     number = parse_int(given.get(name))
@@ -247,32 +249,34 @@ def _want_int(
         return number
     if name not in given or given[name] is None:
         return 0
-    raise build_type_error(parent, name, go_type, given.get(name))
+    raise build_type_error(parent, name, "integer", given.get(name))
 
 
 def read_optional_int(
     parent: str, name: str, given: Mapping[str, object]
 ) -> Optional[int]:
-    """Reads one *int64 bound; a missing key or null leaves None, as Go does."""
+    """Reads one integer bound; a missing key or null leaves None."""
 
     if name not in given or given[name] is None:
         return None
-    return _want_int(parent, name, given, "int64")
+    return _want_int(parent, name, given)
 
 
 def _want_str_list(
     parent: str, name: str, given: Mapping[str, object]
 ) -> tuple[str, ...]:
-    """Reads one string-list field; JSON null leaves it empty, as Go does."""
+    """Reads one string-list field; JSON null leaves it empty."""
 
     value = given.get(name)
     if value is None:
         return ()
     if not isinstance(value, (list, tuple)):
-        raise build_type_error(parent, name, "[]string", value)
-    for item in value:
+        raise build_type_error(parent, name, "list of strings", value)
+    for index, item in enumerate(value):
         if not is_json_text(item):
-            raise build_type_error(parent, name, "string", item)
+            raise build_type_error(
+                join_path(parent, name), str(index), "string", item
+            )
     return tuple(value)
 
 
@@ -301,10 +305,10 @@ def _reject_constant(name: str) -> object:
 def read_loose_spec(data: bytes) -> Optional[int]:
     """Returns the spec a loose read finds, or 0 when the object has none.
 
-    Returns None when the JSON will not decode, the top level is not an
-    object, or the spec is not a plain integer. That mirrors Go's
-    throwaway decode failing there, after which parse_and_validate
-    skips the spec check and the strict decode reports the problem.
+    The key matches in any letter case and the last match wins, as in the
+    strict read. Returns None when the JSON will not decode or nests too
+    deeply, the top level is not an object, or the spec is not a plain
+    integer; the strict decode then reports the problem.
     """
 
     try:
@@ -314,26 +318,31 @@ def read_loose_spec(data: bytes) -> Optional[int]:
             parse_int=RawNumber,
             parse_constant=_reject_constant,
         )
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
-    if isinstance(value, Mapping):
-        if value.get("spec") is None:
-            return 0
-        return parse_int(value["spec"])
-    return None
+    if not isinstance(value, Mapping):
+        return None
+    spec = None
+    for key, member in value.items():
+        if key.lower() == "spec":
+            spec = member
+    if spec is None:
+        return 0
+    return parse_int(spec)
 
 
 def read_manifest_fields(value: object) -> Manifest:
-    """Builds a Manifest from decoded JSON, refusing as Go's decoder does.
+    """Builds a Manifest from decoded JSON, refusing unknown keys and wrong types.
 
     An unknown key gets ``json: unknown field "<key>"``. A key matches its
-    field without regard to case, as Go matches. A value of the wrong
-    type gets ``field "<path>" must be <Go type>, not <JSON kind>``.
+    field without regard to case. A value of the wrong type gets
+    ``field "<path>" must be <type>, not <JSON kind>``.
     """
 
     if not isinstance(value, Mapping):
         raise ManifestError(
-            "cannot unmarshal value into Go value of type manifest.Manifest"
+            "the top level must be a JSON object, "
+            f"not {describe_json_kind(value)}"
         )
     given = lower_keys_or_refuse_unknown(
         value,
@@ -350,9 +359,9 @@ def read_manifest_fields(value: object) -> Manifest:
     )
     return Manifest(
         name=_want_str("", "name", given),
-        spec=_want_int("", "spec", given, "int"),
+        spec=_want_int("", "spec", given),
         broker_url_env=_want_str("", "broker_url_env", given),
-        max_handlers=_want_int("", "max_handlers", given, "int"),
+        max_handlers=_want_int("", "max_handlers", given),
         program=_want_str_list("", "program", given),
         check=_want_str_list("", "check", given),
         ready=_want_str_list("", "ready", given),
@@ -367,22 +376,20 @@ def _read_commands(given: Mapping[str, object]) -> dict[str, object]:
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise build_type_error(
-            "", "commands", "map[string]*manifest.Command", value
-        )
+        raise build_type_error("", "commands", "object", value)
     commands: dict[str, object] = {}
     for name, entry in value.items():
         if entry is None:
             commands[str(name)] = None
         elif not isinstance(entry, Mapping):
-            raise build_type_error("", "commands", "manifest.Command", entry)
+            raise build_type_error("commands", str(name), "object", entry)
         else:
-            commands[str(name)] = _read_command(entry)
+            commands[str(name)] = _read_command(f"commands.{name}", entry)
     return commands
 
 
-def _read_command(value: Mapping[str, object]) -> Command:
-    """Reads one command, refusing unknown keys as Go's decoder does."""
+def _read_command(path: str, value: Mapping[str, object]) -> Command:
+    """Reads the command at path, such as ``commands.lookup``."""
 
     given = lower_keys_or_refuse_unknown(
         value,
@@ -398,42 +405,38 @@ def _read_command(value: Mapping[str, object]) -> Command:
         ),
     )
     return Command(
-        mutating=_want_bool("commands", "mutating", given),
-        lock=_want_str("commands", "lock", given),
-        approval=_want_bool("commands", "approval", given),
-        max_body_bytes=_want_int("commands", "max_body_bytes", given, "int64"),
-        max_response_bytes=_want_int(
-            "commands", "max_response_bytes", given, "int64"
-        ),
-        deadline_ms=_want_int("commands", "deadline_ms", given, "int64"),
-        args=_read_args(given),
-        errors=_want_str_list("commands", "errors", given),
+        mutating=_want_bool(path, "mutating", given),
+        lock=_want_str(path, "lock", given),
+        approval=_want_bool(path, "approval", given),
+        max_body_bytes=_want_int(path, "max_body_bytes", given),
+        max_response_bytes=_want_int(path, "max_response_bytes", given),
+        deadline_ms=_want_int(path, "deadline_ms", given),
+        args=_read_args(path, given),
+        errors=_want_str_list(path, "errors", given),
     )
 
 
-def _read_args(given: Mapping[str, object]) -> dict[str, Arg]:
-    """Reads one command's args map."""
+def _read_args(path: str, given: Mapping[str, object]) -> dict[str, Arg]:
+    """Reads the args map of the command at path."""
 
     value = given.get("args")
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise build_type_error(
-            "commands", "args", "map[string]manifest.Arg", value
-        )
+        raise build_type_error(path, "args", "object", value)
     args: dict[str, Arg] = {}
     for name, entry in value.items():
         if entry is None:
             args[str(name)] = Arg(type="")
         elif not isinstance(entry, Mapping):
-            raise build_type_error("commands", "args", "manifest.Arg", entry)
+            raise build_type_error(f"{path}.args", str(name), "object", entry)
         else:
-            args[str(name)] = _read_arg(entry)
+            args[str(name)] = _read_arg(f"{path}.args.{name}", entry)
     return args
 
 
-def _read_arg(value: Mapping[str, object]) -> Arg:
-    """Reads one Arg, keeping a JSON null bound as None."""
+def _read_arg(path: str, value: Mapping[str, object]) -> Arg:
+    """Reads the Arg at path, keeping a JSON null bound as None."""
 
     given = lower_keys_or_refuse_unknown(
         value,
@@ -450,49 +453,47 @@ def _read_arg(value: Mapping[str, object]) -> Arg:
         ),
     )
     return Arg(
-        type=_want_str("commands.args", "type", given),
-        optional=_want_bool("commands.args", "optional", given),
-        min_length=_want_int("commands.args", "min_length", given, "int"),
-        max_length=_want_int("commands.args", "max_length", given, "int"),
-        min=read_optional_int("commands.args", "min", given),
-        max=read_optional_int("commands.args", "max", given),
-        items=_read_items(given),
-        max_items=_want_int("commands.args", "max_items", given, "int"),
-        fields=_read_arg_fields(given),
+        type=_want_str(path, "type", given),
+        optional=_want_bool(path, "optional", given),
+        min_length=_want_int(path, "min_length", given),
+        max_length=_want_int(path, "max_length", given),
+        min=read_optional_int(path, "min", given),
+        max=read_optional_int(path, "max", given),
+        items=_read_items(path, given),
+        max_items=_want_int(path, "max_items", given),
+        fields=_read_arg_fields(path, given),
     )
 
 
-def _read_items(given: Mapping[str, object]) -> Optional[Arg]:
-    """Reads one list argument's items, keeping JSON null as None."""
+def _read_items(path: str, given: Mapping[str, object]) -> Optional[Arg]:
+    """Reads the items of the list argument at path; JSON null is None."""
 
     value = given.get("items")
     if value is None:
         return None
     if not isinstance(value, Mapping):
-        raise build_type_error("commands.args", "items", "manifest.Arg", value)
-    return _read_arg(value)
+        raise build_type_error(path, "items", "object", value)
+    return _read_arg(f"{path}.items", value)
 
 
-def _read_arg_fields(given: Mapping[str, object]) -> dict[str, Arg]:
-    """Reads one object argument's fields map."""
+def _read_arg_fields(path: str, given: Mapping[str, object]) -> dict[str, Arg]:
+    """Reads the fields map of the object argument at path."""
 
     value = given.get("fields")
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise build_type_error(
-            "commands.args", "fields", "map[string]manifest.Arg", value
-        )
+        raise build_type_error(path, "fields", "object", value)
     fields: dict[str, Arg] = {}
     for name, entry in value.items():
         if entry is None:
             fields[str(name)] = Arg(type="")
         elif not isinstance(entry, Mapping):
             raise build_type_error(
-                "commands.args", "fields", "manifest.Arg", entry
+                f"{path}.fields", str(name), "object", entry
             )
         else:
-            fields[str(name)] = _read_arg(entry)
+            fields[str(name)] = _read_arg(f"{path}.fields.{name}", entry)
     return fields
 
 

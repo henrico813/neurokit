@@ -338,8 +338,12 @@ class _Watch:
             daemon=True,
         )
         self.stdin_thread.start()
-        if hasattr(os, "pidfd_open"):
+        # A build without pidfd_open, or a seccomp filter that refuses
+        # it, leaves pidfd None, and the waitid path sees the exit.
+        try:
             self.pidfd = os.pidfd_open(self.pid)
+        except (AttributeError, OSError):
+            pass
         while True:
             now = time.monotonic()
             if not self.exited:

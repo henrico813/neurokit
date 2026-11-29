@@ -3,12 +3,13 @@
 The Go broker is gone, so the golden files carry the spec 1 guard:
 each case sends its request to a Python server started on one
 committed spec 1 manifest and compares the HTTP status, the reply
-bytes and the log entries with what the Go server recorded at
-v0.1.0. A missing golden fails instead of skipping, so the guard
-never goes quiet. The goldens keep their request IDs, times,
-durations, version and addr set aside. The CLI cases compare one
-subcommand's stdout, stderr and exit code with goldens under
-``golden/cli/``.
+bytes and the log entries with its golden. Most goldens record what
+the Go server answered at v0.1.0; the few whose error texts named Go
+types or Go flag messages record this broker's own words. A missing
+golden fails instead of skipping, so the guard never goes quiet. The
+goldens keep their request IDs, times, durations, version and addr
+set aside. The CLI cases compare one subcommand's stdout, stderr and
+exit code with goldens under ``golden/cli/``.
 """
 
 from __future__ import annotations
@@ -974,11 +975,11 @@ class TestGoldenFiles:
         case_id: str,
         case: Case,
     ) -> None:
-        """Compares the Python server's result with the saved Go result.
+        """Compares the Python server's result with the saved golden.
 
-        The goldens record how the Go server at v0.1.0 answered, so they
-        keep guarding spec 1 after the Go code was removed. A missing
-        golden fails instead of skipping so the guard never goes quiet.
+        Most goldens record how the Go server at v0.1.0 answered, so they
+        keep guarding spec 1. A missing golden fails instead of skipping
+        so the guard never goes quiet.
         """
 
         golden_path = GOLDEN_DIR / f"{case_id}.json"
@@ -1289,12 +1290,11 @@ class TestCliParity:
         case_id: str,
         case: CliCase,
     ) -> None:
-        """Compares the port's CLI output with the saved Go result.
+        """Compares the CLI's output with the saved golden.
 
-        The goldens record how the Go binary at v0.1.0 answered, so they
-        keep guarding the CLI after the Go code was removed, and a
-        missing golden fails instead of skipping so the guard never goes
-        quiet.
+        Most goldens record how the Go binary at v0.1.0 answered, so they
+        keep guarding the CLI. A missing golden fails instead of skipping
+        so the guard never goes quiet.
         """
 
         golden_path = CLI_GOLDEN_DIR / f"{case_id}.json"

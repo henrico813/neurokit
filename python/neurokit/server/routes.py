@@ -6,6 +6,7 @@ manifest and serves it. Routes never import the handler runner or any
 tool code; they get a Runner.
 """
 
+import email.message
 import os
 import socket
 import select
@@ -439,7 +440,7 @@ class BrokerRequestHandler(BaseHTTPRequestHandler):
                 method=self.command,
                 path=unquote(path),
                 query=query,
-                headers=self.headers,
+                headers=strip_header_values(self.headers),
                 body=self.rfile,
                 is_client_gone=self._is_client_gone,
             )
@@ -506,6 +507,21 @@ def is_body_declared(headers: Mapping[str, str]) -> bool:
         return read_content_length(headers) > 0
     except ValueError:
         return True
+
+
+def strip_header_values(
+    headers: email.message.Message,
+) -> email.message.Message:
+    """Returns a copy of headers with spaces and tabs cut from each value.
+
+    HTTP ignores that whitespace, so ``Neurokit-Spec: 1 `` means spec 1
+    and ``Content-Length: 2 `` means 2.
+    """
+
+    stripped = email.message.Message()
+    for name, value in headers.items():
+        stripped[name] = value.strip(" \t")
+    return stripped
 
 
 def generate_request_id() -> str:

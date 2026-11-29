@@ -237,15 +237,9 @@ class TestSendCommand:
             ),
             pytest.param(
                 "run",
-                ["--position=3", "--keep-bench", "false"],
-                "unexpected argument",
-                id="run-word-after-boolean",
-            ),
-            pytest.param(
-                "run",
-                ["---name"],
-                "bad flag syntax: ---name",
-                id="run-bad-flag-syntax",
+                ["--position=3", "--slot=4"],
+                "slot",
+                id="run-flag-prefix",
             ),
         ],
     )

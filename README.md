@@ -136,7 +136,7 @@ Modules import in one direction only. `python/tests/test_imports.py` lists what 
 
 A caller that only runs the `neurokit` command may use `uv tool install`, which keeps the library in an environment of its own. A broker container needs pip instead, into the `python3` that runs its handlers, because a handler built with the library runs as `python3 -m neurokit handle`.
 
-Manifests and handler programs do not change; only the step that installs neurokit does.
+Manifests and handler programs do not change. Scripts that call `run` or `serve` need two dashes on each flag, so `-listen` becomes `--listen`. A flag value that starts with `-` goes after an equals sign, as in `--name=-x`.
 
 To go back, run the Install commands of `docs/how-to/write-a-python-tool.md` at tag `v0.1.0`; nothing else moves back.
 

@@ -6,10 +6,10 @@ the four calls the routes use: ``decode_one_json_value`` reads a caller's
 request body, ``decode_reply`` reads a handler's answer on the answer
 pipe, ``encode_reply`` writes the reply to the caller, and
 ``mark_unclear_change_as_unknown`` settles an unclear write pair before
-it goes out. The rest are private scanners and escapers. This module
-decodes and encodes JSON byte for byte as the Go broker this server
-matches does, and it imports nothing from neurokit, so the server
-modules can import it without a cycle.
+it goes out. The rest are private scanners and escapers. Replies are
+encoded byte for byte as the Go broker wrote them. The module imports
+nothing from neurokit, so the server modules can import it without a
+cycle.
 """
 
 import json
@@ -190,9 +190,7 @@ def decode_reply(data: bytes, max_bytes: int) -> Reply:
     text = data.decode("utf-8", errors="replace")
     value = _decode_trimmed(text)
     if not isinstance(value, dict):
-        raise JsonError(
-            "cannot unmarshal non-object into Go value of type wire.Reply"
-        )
+        raise JsonError("JSON must be an object")
     result: bytes | None = None
     error: ErrorDetail | None = None
     write: WriteState | None = None
@@ -205,10 +203,7 @@ def decode_reply(data: bytes, max_bytes: int) -> Reply:
             case "write":
                 if member is not None:
                     if not is_json_text(member):
-                        raise JsonError(
-                            "cannot unmarshal non-string into Go value "
-                            "of type wire.WriteState"
-                        )
+                        raise JsonError('field "write" must be string')
                     write = parse_write_state(member)
             case _:
                 raise JsonError(f"json: unknown field {quote_like_go(key)}")
@@ -223,9 +218,7 @@ def _read_error_detail(member: object) -> ErrorDetail:
     """
 
     if not isinstance(member, dict):
-        raise JsonError(
-            "cannot unmarshal non-object into Go value of type wire.ErrorDetail"
-        )
+        raise JsonError('field "error" must be object')
     fields: dict[str, object] = {}
     for key, field in member.items():
         if key.lower() not in ("code", "message", "request_id"):
@@ -234,10 +227,7 @@ def _read_error_detail(member: object) -> ErrorDetail:
     for name in ("code", "message", "request_id"):
         if name in fields and fields[name] is not None:
             if not is_json_text(fields[name]):
-                raise JsonError(
-                    "cannot unmarshal non-string into Go struct field "
-                    f"ErrorDetail.{name}"
-                )
+                raise JsonError(f'field "error.{name}" must be string')
     return ErrorDetail(
         code=str(fields.get("code") or ""),
         message=str(fields.get("message") or ""),
@@ -536,6 +526,8 @@ def _decode_trimmed(text: str) -> object:
         value, end = decoder.raw_decode(trimmed)
     except json.JSONDecodeError as exc:
         raise JsonError(str(exc)) from None
+    except RecursionError:
+        raise JsonError("JSON nests too deeply") from None
     if trimmed[end:].strip(_GO_SPACE_CHARS):
         raise JsonError("data follows the JSON value")
     return value

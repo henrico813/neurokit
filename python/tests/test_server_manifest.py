@@ -122,6 +122,28 @@ REFUSALS = [
         '"type": "str", "max_length": 100',
         '"str"',
     ),
+    (
+        "type error inside a command",
+        '"items": {"type": "string"',
+        '"items": {"type": 5',
+        'field "commands.swap.args.tags.items.type" '
+        "must be string, not number 5",
+    ),
+    (
+        "deeply nested value",
+        '"name": "demo",',
+        '"name": "demo", "x": ' + "[" * 100000 + "]" * 100000 + ",",
+        "nests too deeply",
+    ),
+    (
+        "deeply nested items",
+        '"items": {"type": "string", "max_length": 5}',
+        '"items": '
+        + '{"type": "list", "items": ' * 600
+        + '{"type": "string"}'
+        + "}" * 600,
+        "nests too deeply",
+    ),
 ]
 
 
@@ -145,6 +167,17 @@ class TestReadAndValidate:
         assert raw == VALID_MANIFEST.encode()
         assert manifest.commands["swap"].mutating
         assert manifest.commands["swap"].approval
+
+    def test_spec_key_matches_in_any_case(self):
+        """A manifest that spells the key ``Spec`` loads as spec 1.
+
+        The strict read matches keys in any case, so v0.1.0 loaded such
+        a manifest; refusing it now would stop a working tool at start.
+        """
+
+        text = VALID_MANIFEST.replace('"spec": 1', '"Spec": 1', 1)
+        manifest = parse_and_validate(text.encode())
+        assert manifest.spec == 1
 
     @pytest.mark.parametrize(
         ("replace", "with_", "want"),
