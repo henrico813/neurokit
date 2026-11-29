@@ -94,7 +94,7 @@ class Kit:
         ctx = Request(
             person=person,
             app="sample-app",
-            front_end="discord",
+            platform="discord",
             conversation=conversation,
             way_in="chat",
         )

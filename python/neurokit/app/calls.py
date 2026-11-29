@@ -30,15 +30,15 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Request:
-    """Who asked for a command, through which front end and way in.
+    """Who asked for a command, through which platform and way in.
 
-    Build it only from trusted code, such as the front end's sender
+    Build it only from trusted code, such as the platform's sender
     lookup, never from model text.
     """
 
     person: str
     app: str
-    front_end: str
+    platform: str
     conversation: str
     way_in: WayIn
 

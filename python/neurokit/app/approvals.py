@@ -153,7 +153,7 @@ async def ask_for_approval(
     if outcome is not Outcome.YES:
         message = build_refusal_message("declined", title=command["title"])
         raise Fail("declined", message, write=NOT_SENT)
-    return f"{ctx.front_end}:{ctx.person}:{ask.ask_id}"
+    return f"{ctx.platform}:{ctx.person}:{ask.ask_id}"
 
 
 def build_refusal_message(code: str, *, title: str) -> str:
