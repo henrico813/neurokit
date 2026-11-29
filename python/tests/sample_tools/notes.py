@@ -1,6 +1,8 @@
 """A sample notes tool for the tools file tests.
 
 ``notes.tools.json`` beside it is what ``neurokit tools`` writes for it.
+Each command's docstring is the description the model reads in the tools
+file.
 """
 
 from typing import Annotated

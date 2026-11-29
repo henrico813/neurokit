@@ -2,6 +2,8 @@
 
 This page builds `notes`, a small tool that saves and reads short notes, from start to finish. Follow it to write a new tool or move an old one onto neurokit. The README's [Python tools](../../README.md#python-tools) section lists every rule; this page shows them working together.
 
+Each command's docstring is the description the model reads in the tools file.
+
 The broker is an HTTP server, `neurokit serve`, in the tool's container.
 
 A tool has two halves. The broker side runs in the broker container, holds the tool's secrets and talks to the outside service. The caller side runs next to the assistant and holds no secrets.

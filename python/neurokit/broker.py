@@ -1,27 +1,23 @@
 """Broker and its decorators, which say what goes into manifest.json.
 
 ``Broker`` and its decorators also give ``neurokit tools`` the tool's
-state scope and each command's title and state cap, which the manifest
-leaves out.
+state scope and each command's title and state size limit, which the
+manifest leaves out.
 """
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-StateScope = Literal["chat", "user", "install"]
+_StateScope = Literal["chat", "user", "install"]
 
 
 @dataclass(frozen=True)
 class Command:
-    """One command's function, manifest settings and tools file settings."""
+    """One command's function and its manifest and tools file settings."""
 
     function: Callable
     settings: dict
-    # Kept out of settings, since the manifest drops only settings left at
-    # None, False or [].
-    title: str | None = None
-    max_state_bytes: int = 0
 
 
 class Broker:
@@ -46,7 +42,7 @@ class Broker:
         *,
         broker_url_env: str,
         max_handlers: int,
-        state: StateScope | None = None,
+        state: _StateScope | None = None,
     ):
         """Starts with no commands; ``command`` adds them."""
         self.name = name
@@ -72,8 +68,8 @@ class Broker:
         """Makes the function a command named after it, with ``_`` as ``-``.
 
         The arguments become manifest settings, which the README's Terms
-        describe, except ``title`` and ``max_state_bytes``, the cap on tool
-        state in bytes, which go only into the tools file.
+        describe, except ``title`` and ``max_state_bytes``, the state size
+        limit in bytes, which go only into the tools file.
         """
 
         def register(function: F) -> F:
@@ -86,14 +82,11 @@ class Broker:
                 "lock": lock,
                 "approval": approval,
                 "errors": list(errors),
+                "title": title,
+                "max_state_bytes": max_state_bytes,
             }
             name = function.__name__.replace("_", "-")
-            self.commands[name] = Command(
-                function,
-                settings,
-                title=title,
-                max_state_bytes=max_state_bytes,
-            )
+            self.commands[name] = Command(function, settings)
             return function
 
         return register

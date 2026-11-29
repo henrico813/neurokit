@@ -8,19 +8,19 @@ the manifest cannot hold, such as ``pattern``, is refused, never dropped.
 import inspect
 import typing
 
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 
 # The manifest format version; serve refuses any other.
-SPEC = 1
+_SPEC = 1
 # The JSON Schema keys each type maps; any other key is refused.
-MAPPED_KEYS = {
+_MAPPED_KEYS = {
     "string": {"minLength", "maxLength"},
     "integer": {"minimum", "maximum"},
     "boolean": set(),
     "array": {"items", "maxItems"},
     "object": {"properties", "required"},
 }
-REQUIRED_LIMITS = {
+_REQUIRED_LIMITS = {
     "string": {"maxLength"},
     "integer": {"minimum", "maximum"},
     "array": {"maxItems"},
@@ -28,7 +28,23 @@ REQUIRED_LIMITS = {
 # Keys that limit nothing. ``default`` is not listed, so
 # ``Field(default=...)`` is refused: the broker never fills in a default. A
 # Python default on the parameter works and makes the argument optional.
-IGNORED_KEYS = {"type", "title", "description", "$defs"}
+_IGNORED_KEYS = {"type", "title", "description", "$defs"}
+
+
+class _ManifestCommand(BaseModel):
+    """One command's manifest settings.
+
+    It declares only manifest fields, so a command's tools file settings
+    never reach the manifest.
+    """
+
+    deadline_ms: int | None = None
+    max_body_bytes: int | None = None
+    max_response_bytes: int | None = None
+    mutating: bool = False
+    lock: str | None = None
+    approval: bool = False
+    errors: list[str] = []
 
 
 def build_manifest(broker, module_name):
@@ -41,7 +57,7 @@ def build_manifest(broker, module_name):
     runner = ["python3", "-m", "neurokit"]
     return {
         "name": broker.name,
-        "spec": SPEC,
+        "spec": _SPEC,
         "broker_url_env": broker.broker_url_env,
         "max_handlers": broker.max_handlers,
         "program": [*runner, "handle", module_name],
@@ -56,11 +72,9 @@ def build_manifest(broker, module_name):
 def build_command_entry(command):
     """Returns one command's manifest entry, with args from its type hints."""
     # Settings left at their defaults stay out, as in a hand-written manifest.
-    entry = {
-        key: value
-        for key, value in command.settings.items()
-        if value is not None and value is not False and value != []
-    }
+    entry = _ManifestCommand(**command.settings).model_dump(
+        exclude_defaults=True
+    )
     hints = typing.get_type_hints(command.function, include_extras=True)
     args = {}
     for param in inspect.signature(command.function).parameters.values():
@@ -69,8 +83,8 @@ def build_command_entry(command):
             raise ValueError(f"{where}: needs a type hint")
         schema = TypeAdapter(hints[param.name]).json_schema()
         defs = schema.get("$defs", {})
-        args[param.name] = to_manifest_arg(
-            drop_none_option(schema, param.default, where), defs, where
+        args[param.name] = _to_manifest_arg(
+            _drop_none_option(schema, param.default, where), defs, where
         )
         if param.default is not param.empty:
             args[param.name]["optional"] = True
@@ -79,7 +93,7 @@ def build_command_entry(command):
     return entry
 
 
-def drop_none_option(schema, default, where):
+def _drop_none_option(schema, default, where):
     """Returns X's schema for a parameter typed ``X | None = None``, and a
     schema that is not a union as is.
 
@@ -93,7 +107,7 @@ def drop_none_option(schema, default, where):
     """
     if "anyOf" not in schema:
         return schema
-    unmapped = set(schema) - {"anyOf"} - IGNORED_KEYS
+    unmapped = set(schema) - {"anyOf"} - _IGNORED_KEYS
     if unmapped:
         raise ValueError(
             f"{where}: the manifest cannot hold {sorted(unmapped)}"
@@ -106,7 +120,7 @@ def drop_none_option(schema, default, where):
     return options[0]
 
 
-def to_manifest_arg(schema, defs, where):
+def _to_manifest_arg(schema, defs, where):
     """Returns the manifest argument for one JSON Schema.
 
     Raises:
@@ -116,14 +130,14 @@ def to_manifest_arg(schema, defs, where):
     if "$ref" in schema:
         schema = defs[schema["$ref"].rsplit("/", 1)[-1]]
     kind = schema.get("type")
-    if kind not in MAPPED_KEYS:
+    if kind not in _MAPPED_KEYS:
         raise ValueError(f"{where}: the manifest has no type for {schema}")
-    unmapped = set(schema) - MAPPED_KEYS[kind] - IGNORED_KEYS
+    unmapped = set(schema) - _MAPPED_KEYS[kind] - _IGNORED_KEYS
     if unmapped:
         raise ValueError(
             f"{where}: the manifest cannot hold {sorted(unmapped)}"
         )
-    missing = REQUIRED_LIMITS.get(kind, set()) - set(schema)
+    missing = _REQUIRED_LIMITS.get(kind, set()) - set(schema)
     if missing:
         raise ValueError(f"{where}: needs a Field limit for {sorted(missing)}")
     if kind == "string":
@@ -142,13 +156,13 @@ def to_manifest_arg(schema, defs, where):
     if kind == "array":
         return {
             "type": "list",
-            "items": to_manifest_arg(schema["items"], defs, where),
+            "items": _to_manifest_arg(schema["items"], defs, where),
             "max_items": schema["maxItems"],
         }
     required = set(schema.get("required", []))
     fields = {}
     for name, field in schema["properties"].items():
-        fields[name] = to_manifest_arg(field, defs, f"{where}.{name}")
+        fields[name] = _to_manifest_arg(field, defs, f"{where}.{name}")
         if name not in required:
             fields[name]["optional"] = True
     return {"type": "object", "fields": fields}
