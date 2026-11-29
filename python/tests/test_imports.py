@@ -31,8 +31,9 @@ ALLOWED = {
 }
 
 # cli.main may only pull these in from inside its main function, so
-# serve never loads the app runtime or the MCP SDK.
-INSIDE_MAIN_ONLY = ("app", "mcp_server", "cli.serve")
+# serve never loads the app runtime or the MCP SDK, and health never
+# loads pydantic.
+INSIDE_MAIN_ONLY = ("app", "mcp_server", "cli.serve", "tools")
 
 
 def find_covered_modules():

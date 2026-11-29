@@ -1,5 +1,5 @@
 {
  "exit_code": 0,
- "stdout": "neurokit <version>, spec 1\nusage: neurokit serve|run|call|help|health <manifest> ...\n",
+ "stdout": "neurokit <version>, spec 1\nusage: neurokit serve|run|call|help|health <manifest> ...\n       neurokit tools <module file>\n",
  "stderr": ""
 }
