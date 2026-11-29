@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from neurokit.answer import UNKNOWN, Done, Fail
 from neurokit.app.approvals import Asker, AskStore, ask_for_approval
 from neurokit.app.state import ScopedState, StateStore
-from neurokit.broker import Broker, StateScope
+from neurokit.broker import Broker, _StateScope
 from neurokit.context import Call, WayIn
 from neurokit.manifest import build_manifest, find_call_parameter
 from neurokit.server.manifest_checks import (
@@ -65,14 +65,14 @@ class ToolSet:
 
     Example::
 
-        tools = ToolSet([load_broker(Path("tools/notes.py"))])
+        tools = ToolSet([load_tool_broker(Path("tools/notes.py"))])
     """
 
     def __init__(self, brokers: Iterable[Broker]) -> None:
         """Builds each broker's tools file entries and checked manifest.
 
-        Raises RefusalError or ManifestError when a command could not be
-        written to a tools file or a manifest.
+        Raises the tools file builder's refusal error, or ManifestError,
+        when a command could not be written to a tools file or a manifest.
         """
         self.commands: dict[str, _ToolCommand] = {}
         for broker in brokers:
@@ -272,7 +272,7 @@ async def _run_with_tool_state(
     return result
 
 
-def _build_scope_key(scope: StateScope, ctx: Request) -> str:
+def _build_scope_key(scope: _StateScope, ctx: Request) -> str:
     """Returns the key of ctx's state in scope, such as its conversation."""
     if scope == "chat":
         return ctx.conversation

@@ -2,7 +2,8 @@
 
 ``notes.tools.json`` beside it is what ``neurokit tools`` writes for it.
 Each chat's tool state is its list of note texts, and a note's number is
-its place in that list.
+its place in that list. Each command's docstring is the description the
+model reads in the tools file.
 """
 
 from typing import Annotated

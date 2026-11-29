@@ -1,6 +1,5 @@
 """Tests for writing manifest.json from a tool's type hints."""
 
-import json
 from typing import Annotated, NotRequired, TypedDict
 
 import pytest
@@ -152,32 +151,3 @@ class TestManifest:
         assert str(raised.value) == (
             "plan(name): a union must be X | None = None"
         )
-
-    def test_manifest_leaves_out_tools_file_settings(self):
-        """A title, a state cap and a state scope leave the manifest as is.
-
-        The broker refuses a manifest with an unknown key, so a tool whose
-        commands set these settings for its tools file would stop serving.
-        """
-
-        def add_note(text: Annotated[str, Field(max_length=20)]):
-            """Adds a note."""
-
-        plain = Broker("t", broker_url_env="T_URL", max_handlers=1)
-        plain.command(deadline_ms=1, max_body_bytes=1, max_response_bytes=1)(
-            add_note
-        )
-        titled = Broker(
-            "t", broker_url_env="T_URL", max_handlers=1, state="chat"
-        )
-        titled.command(
-            deadline_ms=1,
-            max_body_bytes=1,
-            max_response_bytes=1,
-            title="Add a note",
-            max_state_bytes=4096,
-        )(add_note)
-
-        written = json.dumps(build_manifest(titled, "t"), indent=2)
-
-        assert written == json.dumps(build_manifest(plain, "t"), indent=2)

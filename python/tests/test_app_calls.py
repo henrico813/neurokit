@@ -17,7 +17,7 @@ from neurokit import VERIFIED, Broker, Call, Done, Fail
 from neurokit.app.approvals import ApprovalUnavailable, AskStore, Outcome
 from neurokit.app.calls import Request, ToolSet, call_command
 from neurokit.app.state import StateStore
-from neurokit.tools import load_broker
+from neurokit.tools import load_tool_broker
 
 SAMPLE_TOOLS = Path(__file__).parent / "sample_tools"
 DECLINED = (
@@ -177,7 +177,7 @@ def make_kit(tmp_path):
 @pytest.fixture
 def notes_kit(make_kit):
     """A Kit with only the notes sample, whose chat state starts empty."""
-    return make_kit([load_broker(SAMPLE_TOOLS / "notes.py")])
+    return make_kit([load_tool_broker(SAMPLE_TOOLS / "notes.py")])
 
 
 class TestApprovalGate:

@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 
 from neurokit.answer import Fail
-from neurokit.broker import StateScope
+from neurokit.broker import _StateScope
 
 # A scope is one chat, one person or the whole install. scope_key is the
 # chat's ID, the person's ID, or "install" for the whole install.
@@ -54,14 +54,14 @@ class StateStore:
             self.db.execute(_CREATE_AUDIT)
 
     def lock_scope(
-        self, tool: str, scope: StateScope, scope_key: str
+        self, tool: str, scope: _StateScope, scope_key: str
     ) -> asyncio.Lock:
         """Returns the lock that calls on one scope hold from read to save."""
         key = (tool, scope, scope_key)
         return self.scope_locks.setdefault(key, asyncio.Lock())
 
     def read_state(
-        self, tool: str, scope: StateScope, scope_key: str
+        self, tool: str, scope: _StateScope, scope_key: str
     ) -> object | None:
         """Returns the JSON value a tool stored for one scope, or None."""
         row = self.db.execute(
@@ -74,7 +74,7 @@ class StateStore:
     def write_state(
         self,
         tool: str,
-        scope: StateScope,
+        scope: _StateScope,
         scope_key: str,
         value: object,
         now: float,
