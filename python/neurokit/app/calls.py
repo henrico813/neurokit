@@ -47,8 +47,8 @@ class Request:
 class _ToolCommand:
     """One in-process command: its tools file entry, limits and function.
 
-    ``definition`` is the tools file entry plus its tool's ``tool`` and
-    ``state`` keys.
+    ``definition`` is the tools file entry plus the tools file's own
+    ``tool`` and ``state`` keys.
     """
 
     definition: dict
@@ -58,7 +58,7 @@ class _ToolCommand:
 
 
 class ToolSet:
-    """The in-process commands an app offers, by their tools file names.
+    """The in-process commands an app offers, keyed by their tools file names.
 
     Each tool's limits come from its manifest, built in memory and checked
     as serve checks a broker's manifest.
@@ -74,7 +74,7 @@ class ToolSet:
         Raises the tools file builder's refusal error, or ManifestError,
         when a command could not be written to a tools file or a manifest.
         """
-        self.commands: dict[str, _ToolCommand] = {}
+        self._commands: dict[str, _ToolCommand] = {}
         for broker in brokers:
             tools_file = build_tools_file(broker)
             manifest = parse_and_validate(
@@ -84,7 +84,7 @@ class ToolSet:
                 # The broker routes add_note as add-note.
                 route = entry["name"].replace("_", "-")
                 function = broker.commands[route].function
-                self.commands[entry["name"]] = _ToolCommand(
+                self._commands[entry["name"]] = _ToolCommand(
                     definition={
                         **entry,
                         "tool": tools_file["tool"],
@@ -95,30 +95,30 @@ class ToolSet:
                     call_parameter=find_call_parameter(function),
                 )
 
-    def find_definition(self, command: str) -> dict | None:
+    def _find_definition(self, command: str) -> dict | None:
         """Returns the command's entry with ``tool`` and ``state``, or None."""
-        found = self.commands.get(command)
+        found = self._commands.get(command)
         return None if found is None else found.definition
 
-    def is_mutating(self, command: str) -> bool:
+    def _is_mutating(self, command: str) -> bool:
         """Tells whether the command is marked mutating.
 
         Each call of a mutating command gets an audit row.
         """
-        return self.commands[command].limits.mutating
+        return self._commands[command].limits.mutating
 
-    def requires_approval(self, command: str) -> bool:
+    def _requires_approval(self, command: str) -> bool:
         """Tells whether the command's tools file entry has approval true."""
-        return self.commands[command].definition["approval"]
+        return self._commands[command].definition["approval"]
 
-    def check_args(self, command: str, args: Mapping[str, object]) -> None:
+    def _check_args(self, command: str, args: Mapping[str, object]) -> None:
         """Raises Fail("invalid-request") when args break the command's limits.
 
         The checks and words are the broker's, but the message starts with
         the title and holds no words from the model, such as '"Add a note"
         was not run: text must be text of 1 to 200 characters.'
         """
-        found = self.commands[command]
+        found = self._commands[command]
         try:
             data = json.dumps(dict(args), ensure_ascii=False).encode()
             decoded = decode_one_json_value(data, found.limits.max_body_bytes)
@@ -133,7 +133,7 @@ class ToolSet:
                 "invalid-request", f'"{title}" was not run: {detail}.'
             ) from None
 
-    async def run(
+    async def _run_command(
         self, command: str, args: Mapping[str, object], call: Call
     ) -> object:
         """Runs the command on a worker thread, with call as its Call.
@@ -141,7 +141,7 @@ class ToolSet:
         A thread past its deadline raises TimeoutError here but runs on,
         since Python cannot stop a thread.
         """
-        found = self.commands[command]
+        found = self._commands[command]
         kwargs = dict(args)
         if found.call_parameter is not None:
             kwargs[found.call_parameter] = call
@@ -168,16 +168,16 @@ async def call_command(
     approval, then runs the command with its tool state. Each mutating call
     to a known command writes one audit row, even when refused or crashed.
     """
-    definition = tools.find_definition(command)
+    definition = tools._find_definition(command)
     if definition is None:
         raise Fail("invalid-request", "There is no command by that name.")
-    mutating = tools.is_mutating(command)
+    mutating = tools._is_mutating(command)
     # An exception other than Fail keeps these, so the audit row says the
     # change is unknown.
     label, code, write = "", "unexpected", UNKNOWN
     try:
-        tools.check_args(command, args)
-        if tools.requires_approval(command):
+        tools._check_args(command, args)
+        if tools._requires_approval(command):
             label = await ask_for_approval(
                 definition, ctx, asker, asks=asks, clock=clock
             )
@@ -214,10 +214,11 @@ async def _run_with_tool_state(
 ) -> object:
     """Runs the command with its scope's state and saves a changed value.
 
-    A crash or a passed deadline saves nothing and becomes Fail,
-    change-unknown for a mutating command.
+    A crash or a passed deadline saves no state change and raises Fail. Its
+    code is change-unknown for a mutating command, else unexpected or
+    deadline-exceeded.
     """
-    definition = tools.find_definition(command)
+    definition = tools._find_definition(command)
     tool, scope = definition["tool"], definition["state"]
     max_bytes = definition.get("max_state_bytes")
     scope_key = _build_scope_key(scope, ctx) if max_bytes else ""
@@ -245,11 +246,11 @@ async def _run_with_tool_state(
             state=scoped,
         )
         try:
-            result = await tools.run(command, args, call)
+            result = await tools._run_command(command, args, call)
         except Fail as error:
             failure = error
         except TimeoutError:
-            if tools.is_mutating(command):
+            if tools._is_mutating(command):
                 raise Fail(
                     "change-unknown", unknown_change, write=UNKNOWN
                 ) from None
@@ -258,7 +259,7 @@ async def _run_with_tool_state(
             ) from None
         except Exception:
             logger.exception("%s raised an exception", command)
-            if tools.is_mutating(command):
+            if tools._is_mutating(command):
                 raise Fail(
                     "change-unknown", unknown_change, write=UNKNOWN
                 ) from None
@@ -273,7 +274,11 @@ async def _run_with_tool_state(
 
 
 def _build_scope_key(scope: StateScope, ctx: Request) -> str:
-    """Returns the key of ctx's state in scope, such as its conversation."""
+    """Returns the key that picks this request's state within its scope.
+
+    It is the conversation for chat, the person for user, and "install"
+    for install.
+    """
     if scope == "chat":
         return ctx.conversation
     if scope == "user":

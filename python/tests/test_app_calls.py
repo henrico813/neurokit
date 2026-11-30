@@ -48,7 +48,7 @@ class FakeClock:
 
 
 class FakeAsker:
-    """A front end that gives one answer, or one error, after wait_seconds."""
+    """An asker that gives one answer, or one error, after wait_seconds."""
 
     def __init__(self, outcome, clock, wait_seconds=0):
         """Keeps the answer or error, the clock and how long it takes."""
@@ -58,7 +58,7 @@ class FakeAsker:
         self.asks = []
 
     async def ask(self, question):
-        """Keeps the ask, moves the clock, then returns or raises."""
+        """Records the ask, moves the clock, then answers or raises."""
         self.asks.append(question)
         self.clock.now += self.wait_seconds
         if isinstance(self.outcome, Exception):
@@ -248,7 +248,7 @@ class TestApprovalGate:
     def test_ask_goes_to_caller_by_title(self, notes_kit):
         """friend1's call asks friend1, with only the command's title.
 
-        A Yes counts only from the person who made the call, and model
+        A Yes counts only from the person who made the call. Model
         text in the question could make a risky command look harmless.
         """
         asker = FakeAsker(Outcome.YES, notes_kit.clock)
@@ -305,10 +305,10 @@ class TestCallCommand:
     def test_command_crash_fails_and_audits_changes(
         self, make_kit, command, code, write, audit_rows
     ):
-        """A crash is a Fail the model can read, and a change is audited.
+        """A crashing command raises Fail the model can read.
 
-        A crash with no reply, or a half-run change with no row, would hide
-        what happened.
+        A mutating crash still writes its audit row. A crash with no reply,
+        or a half-run change with no row, would hide what happened.
         """
         kit = make_kit([crash])
 
@@ -358,13 +358,13 @@ class TestCallCommand:
 
 
 class TestToolState:
-    """Tool state comes back only in its chat, person or install."""
+    """Tool state comes back only in its chat, user or install scope."""
 
     def test_chat_state_stays_in_its_conversation(self, notes_kit):
         """Each chat lists only its own notes, numbered from 1.
 
         This is what makes "close 2" mean the note shown as 2 in that
-        chat, and keeps one chat's notes from another.
+        chat, and keeps each chat's notes apart from every other chat's.
         """
         notes_kit.call("add_note", {"text": "buy milk"})
         notes_kit.call(
@@ -403,8 +403,8 @@ class TestToolState:
     def test_user_state_follows_person_across_chats(self, make_kit):
         """admin reads their memo in another chat; friend1 reads none.
 
-        A key from the conversation would split one person's state, and
-        a wrong key the other way would let two people share it.
+        Keying it to the conversation would split one person's state;
+        keying it to the install would let two people share it.
         """
         kit = make_kit([build_memo_tool("user")])
 
@@ -416,7 +416,7 @@ class TestToolState:
         assert kit.call("read_memo", person="friend1") is None
 
     def test_install_state_shared_by_everyone(self, make_kit):
-        """A memo admin saves comes back for friend1 in another chat.
+        """A memo saved by admin comes back for friend1 in another chat.
 
         Install state is the one value every person and chat shares.
         """

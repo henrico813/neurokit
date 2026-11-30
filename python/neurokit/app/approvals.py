@@ -1,4 +1,4 @@
-"""Asks a person for a yes before a marked command runs.
+"""Asks a person for a yes before a command marked for approval runs.
 
 A No, a late answer or a missing asker is a refusal the model can read.
 Read ``ask_for_approval`` first.
@@ -53,7 +53,7 @@ class Ask:
 
 
 class ApprovalUnavailable(Exception):
-    """The front end cannot ask this person, such as when a send fails."""
+    """The asker cannot reach this person, such as when a send fails."""
 
 
 class Asker(Protocol):
@@ -82,30 +82,30 @@ def _make_ask(person: str, command: dict) -> Ask:
 
 
 class AskStore:
-    """The kit.db table asks: one row per question, pending until answered.
+    """The asks table in kit.db: one row per question, pending until answered.
 
-    Use it from the event loop thread only, as ``StateStore``.
+    Use it from the event loop thread only, like ``StateStore``.
     """
 
     def __init__(self, db_path: Path) -> None:
         """Opens kit.db and creates the asks table when it is missing."""
-        self.db = sqlite3.connect(db_path)
-        with self.db:
-            self.db.execute(_CREATE_ASKS)
+        self._db = sqlite3.connect(db_path)
+        with self._db:
+            self._db.execute(_CREATE_ASKS)
 
-    def record_ask(self, ask: Ask, now: float) -> None:
+    def _record_ask(self, ask: Ask, now: float) -> None:
         """Adds the ask as pending, with its expiry time."""
         expires_at = now + ask.timeout_seconds
-        with self.db:
-            self.db.execute(
+        with self._db:
+            self._db.execute(
                 "INSERT INTO asks VALUES (?, ?, ?, 'pending', ?, ?)",
                 (ask.ask_id, ask.person, ask.command, now, expires_at),
             )
 
-    def close_ask(self, ask_id: str, status: str) -> None:
+    def _close_ask(self, ask_id: str, status: str) -> None:
         """Sets yes, no, expired or unavailable on a pending ask."""
-        with self.db:
-            self.db.execute(
+        with self._db:
+            self._db.execute(
                 "UPDATE asks SET status = ?"
                 " WHERE id = ? AND status = 'pending'",
                 (status, ask_id),
@@ -113,7 +113,7 @@ class AskStore:
 
     def close(self) -> None:
         """Closes the connection to kit.db."""
-        self.db.close()
+        self._db.close()
 
 
 async def ask_for_approval(
@@ -124,14 +124,17 @@ async def ask_for_approval(
     asks: AskStore,
     clock: Callable[[], float],
 ) -> str:
-    """Asks for a yes and returns the label, like ``discord:admin:ask-42``.
+    """Asks for a yes and returns the audit row's approval label.
 
-    A No, a Yes once the ask is ``timeout_seconds`` old, or no way to ask
-    raises Fail with write NOT_SENT.
+    The label looks like ``discord:admin:ask-42``.
+
+    Raises Fail with write NOT_SENT when the person says No, when the answer
+    comes ``timeout_seconds`` or more after the ask, or when there is no
+    asker or it cannot reach the person.
     """
     ask = _make_ask(ctx.person, command)
     started = clock()
-    asks.record_ask(ask, started)
+    asks._record_ask(ask, started)
     try:
         if asker is None:
             raise ApprovalUnavailable("no asker for this request")
@@ -141,7 +144,7 @@ async def ask_for_approval(
     except Exception as error:
         if not isinstance(error, ApprovalUnavailable):
             logger.exception("asking for a yes to %s failed", ask.command)
-        asks.close_ask(ask.ask_id, "unavailable")
+        asks._close_ask(ask.ask_id, "unavailable")
         message = _build_refusal_message(
             "approval-unavailable", title=command["title"]
         )
@@ -149,7 +152,7 @@ async def ask_for_approval(
     # An answer that comes after the timeout counts as expired.
     if clock() - started >= ask.timeout_seconds:
         outcome = Outcome.EXPIRED
-    asks.close_ask(ask.ask_id, outcome.value)
+    asks._close_ask(ask.ask_id, outcome.value)
     if outcome is not Outcome.YES:
         message = _build_refusal_message("declined", title=command["title"])
         raise Fail("declined", message, write=NOT_SENT)
@@ -157,7 +160,9 @@ async def ask_for_approval(
 
 
 def _build_refusal_message(code: str, *, title: str) -> str:
-    """Returns the model's line for a refused call, naming only the title.
+    """Returns the refusal message a refused call gives the model.
+
+    It names only the command's title.
 
     Example: '"Clear all notes" was not run: the answer was No, so it must
     not be done another way.'

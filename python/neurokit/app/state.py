@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS tool_state (
     PRIMARY KEY (tool, scope, scope_key)
 )"""
 # approval is "" when no Yes was given, as for an unmarked command.
-# code is NULL on success, and write is NULL when the command gave none.
+# code is NULL on success, and write is NULL when the command reported
+# no write.
 _CREATE_AUDIT = """
 CREATE TABLE IF NOT EXISTS audit (
     at REAL NOT NULL,
@@ -47,24 +48,24 @@ class StateStore:
 
     def __init__(self, db_path: Path) -> None:
         """Opens kit.db and creates the tool_state and audit tables."""
-        self.db = sqlite3.connect(db_path)
-        self.scope_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
-        with self.db:
-            self.db.execute(_CREATE_TOOL_STATE)
-            self.db.execute(_CREATE_AUDIT)
+        self._db = sqlite3.connect(db_path)
+        self._scope_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
+        with self._db:
+            self._db.execute(_CREATE_TOOL_STATE)
+            self._db.execute(_CREATE_AUDIT)
 
     def lock_scope(
         self, tool: str, scope: StateScope, scope_key: str
     ) -> asyncio.Lock:
         """Returns the lock that calls on one scope hold from read to save."""
         key = (tool, scope, scope_key)
-        return self.scope_locks.setdefault(key, asyncio.Lock())
+        return self._scope_locks.setdefault(key, asyncio.Lock())
 
     def read_state(
         self, tool: str, scope: StateScope, scope_key: str
     ) -> object | None:
         """Returns the JSON value a tool stored for one scope, or None."""
-        row = self.db.execute(
+        row = self._db.execute(
             "SELECT value FROM tool_state"
             " WHERE tool = ? AND scope = ? AND scope_key = ?",
             (tool, scope, scope_key),
@@ -80,8 +81,8 @@ class StateStore:
         now: float,
     ) -> None:
         """Replaces the tool's stored value for one scope."""
-        with self.db:
-            self.db.execute(
+        with self._db:
+            self._db.execute(
                 "INSERT INTO tool_state VALUES (?, ?, ?, ?, ?)"
                 " ON CONFLICT (tool, scope, scope_key) DO UPDATE"
                 " SET value = excluded.value,"
@@ -100,15 +101,15 @@ class StateStore:
         now: float,
     ) -> None:
         """Adds one row for a mutating call, with its approval label."""
-        with self.db:
-            self.db.execute(
+        with self._db:
+            self._db.execute(
                 "INSERT INTO audit VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (now, app, person, command, label, code, write),
             )
 
     def close(self) -> None:
         """Closes the connection to kit.db."""
-        self.db.close()
+        self._db.close()
 
 
 class ScopedState:
@@ -120,33 +121,33 @@ class ScopedState:
 
     def __init__(self, value: object | None, max_bytes: int | None) -> None:
         """Keeps the loaded value and the cap, None for a stateless command."""
-        self.value = value
-        self.max_bytes = max_bytes
-        self.changed = False
+        self._value = value
+        self._max_bytes = max_bytes
+        self._changed = False
 
     def get(self) -> object | None:
         """Returns the value, or None when nothing is stored yet."""
-        return self.value
+        return self._value
 
     def set(self, value: object) -> None:
         """Keeps the value, and raises Fail when its JSON is over max_bytes.
 
         The old value stays when it raises.
         """
-        if self.max_bytes is None:
+        if self._max_bytes is None:
             raise Fail("unexpected", "this command keeps no tool state")
         encoded = json.dumps(value)
         size = len(encoded.encode())
-        if size > self.max_bytes:
+        if size > self._max_bytes:
             raise Fail(
                 "unexpected",
                 f"the tool state would be {size} bytes, over the"
-                f" command's max_state_bytes of {self.max_bytes}",
+                f" command's max_state_bytes of {self._max_bytes}",
             )
         # A copy, so later edits to the caller's object cannot pass the cap.
-        self.value = json.loads(encoded)
-        self.changed = True
+        self._value = json.loads(encoded)
+        self._changed = True
 
     def has_changed(self) -> bool:
-        """Tells whether set ran, so call_command saves the value."""
-        return self.changed
+        """Tells whether set ran, so the caller knows to save the value."""
+        return self._changed

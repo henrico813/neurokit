@@ -12,10 +12,12 @@ WayIn = Literal["chat", "schedule", "operator"]
 
 @dataclass(frozen=True)
 class Call:
-    """Who asked, through which way in, and the command's tool state.
+    """Who asked, through which ``way_in``, and the command's tool state.
+
+    ``way_in`` is chat, schedule or operator.
 
     An in-process command gets it through a parameter typed ``Call``,
-    which the kit fills in and the model never sees.
+    which ``call_command`` fills in and the model never sees.
 
     Example::
 
