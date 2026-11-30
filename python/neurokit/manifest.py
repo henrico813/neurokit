@@ -10,6 +10,8 @@ import typing
 
 from pydantic import BaseModel, TypeAdapter
 
+from neurokit.context import Call
+
 # The manifest format version; serve refuses any other.
 _SPEC = 1
 # The JSON Schema keys each type maps; any other key is refused.
@@ -66,14 +68,20 @@ def build_manifest(broker, module_name):
 
 
 def build_command_entry(command):
-    """Returns one command's manifest entry, with args from its type hints."""
+    """Returns one command's manifest entry, with args from its type hints.
+
+    The parameter typed ``Call`` is left out, since the model never gives it.
+    """
     # Settings left at their defaults stay out, as in a hand-written manifest.
     entry = _ManifestCommand(**command.settings).model_dump(
         exclude_defaults=True
     )
     hints = typing.get_type_hints(command.function, include_extras=True)
+    call_parameter = find_call_parameter(command.function)
     args = {}
     for param in inspect.signature(command.function).parameters.values():
+        if param.name == call_parameter:
+            continue
         where = f"{command.function.__name__}({param.name})"
         if param.name not in hints:
             raise ValueError(f"{where}: needs a type hint")
@@ -87,6 +95,14 @@ def build_command_entry(command):
     if args:
         entry["args"] = args
     return entry
+
+
+def find_call_parameter(function):
+    """Returns the name of the function's parameter typed ``Call``, or None."""
+    for name, hint in typing.get_type_hints(function).items():
+        if name != "return" and hint is Call:
+            return name
+    return None
 
 
 def _drop_none_option(schema, default, where):

@@ -1,21 +1,20 @@
-"""A sample notes tool for the tools file tests.
+"""A sample notes tool for the tools file and call path tests.
 
 ``notes.tools.json`` beside it is what ``neurokit tools`` writes for it.
-Each command's docstring is the description the model reads in the tools
-file.
+Each chat's tool state is its list of note texts, and a note's number is
+its place in that list. Each command's docstring is the description the
+model reads in the tools file.
 """
 
 from typing import Annotated
 
 from pydantic import Field
 
-from neurokit import NOT_SENT, VERIFIED, Broker, Done, Fail
+from neurokit import NOT_SENT, VERIFIED, Broker, Call, Done, Fail
 
 broker = Broker(
     "notes", broker_url_env="NOTES_URL", max_handlers=1, state="chat"
 )
-# The kit stores no tool state yet, so the notes live in this process.
-notes: list[str] = []
 
 
 @broker.command(
@@ -28,9 +27,11 @@ notes: list[str] = []
 )
 def add_note(
     text: Annotated[str, Field(min_length=1, max_length=200)],
+    call: Call,
 ) -> Done:
     """Adds a note to this chat's list."""
-    notes.append(text)
+    notes = [*(call.state.get() or []), text]
+    call.state.set(notes)
     return Done({"number": len(notes)}, write=VERIFIED)
 
 
@@ -41,11 +42,11 @@ def add_note(
     max_response_bytes=10_000,
     max_state_bytes=4096,
 )
-def list_notes() -> list[dict]:
+def list_notes(call: Call) -> list[dict]:
     """Returns the notes as [{"number": 1, "text": "buy milk"}]."""
     return [
         {"number": number, "text": text}
-        for number, text in enumerate(notes, start=1)
+        for number, text in enumerate(call.state.get() or [], start=1)
     ]
 
 
@@ -58,13 +59,14 @@ def list_notes() -> list[dict]:
     max_response_bytes=1_000,
     max_state_bytes=4096,
 )
-def close_note(number: Annotated[int, Field(ge=1, le=99)]) -> Done:
+def close_note(number: Annotated[int, Field(ge=1, le=99)], call: Call) -> Done:
     """Closes the note shown as that number in the last list."""
+    notes = call.state.get() or []
     if number > len(notes):
         raise Fail(
             "no-such-note", f"there is no note {number}", write=NOT_SENT
         )
-    del notes[number - 1]
+    call.state.set(notes[: number - 1] + notes[number:])
     return Done({"closed": number}, write=VERIFIED)
 
 
@@ -77,10 +79,10 @@ def close_note(number: Annotated[int, Field(ge=1, le=99)]) -> Done:
     max_response_bytes=1_000,
     max_state_bytes=4096,
 )
-def clear_notes() -> Done:
+def clear_notes(call: Call) -> Done:
     """Deletes every note in this chat.
 
     Use only when the person asks to clear all of them.
     """
-    notes.clear()
+    call.state.set([])
     return Done({"cleared": True}, write=VERIFIED)
