@@ -1,7 +1,8 @@
-"""Tests for ``call_command``: the approval gate, audit rows and tool state.
+"""Tests for ``ToolSet`` setup errors and for ``call_command``.
 
-They run the notes sample and small test tools with a fake asker and a fake
-clock, and read kit.db with SQL, as an admin would.
+The ``call_command`` tests cover the approval gate, audit rows and tool
+state. They run the notes sample and small test tools with a fake asker and
+a fake clock, and read kit.db with SQL, as an admin would.
 """
 
 import asyncio
@@ -66,6 +67,19 @@ class FakeAsker:
         return self.outcome
 
 
+class SilentAsker:
+    """An asker whose person never answers."""
+
+    def __init__(self):
+        """Starts with no question asked."""
+        self.asked = asyncio.Event()
+
+    async def ask(self, question):
+        """Marks the question as asked, then waits until cancelled."""
+        self.asked.set()
+        await asyncio.Event().wait()
+
+
 class Kit:
     """A ToolSet with its kit.db stores and a fake clock."""
 
@@ -118,6 +132,17 @@ class Kit:
         """Closes both stores."""
         self.state.close()
         self.asks.close()
+
+
+async def cancel_during_ask(kit, before_cancel=None):
+    """Cancels clear_notes during its ask, after before_cancel if given."""
+    asker = SilentAsker()
+    call = asyncio.create_task(kit.build_call("clear_notes", asker=asker))
+    await asyncio.wait_for(asker.asked.wait(), 5)
+    if before_cancel is not None:
+        before_cancel()
+    call.cancel()
+    await call
 
 
 def build_memo_tool(scope):
@@ -258,6 +283,71 @@ class TestApprovalGate:
         assert [(ask.person, ask.question) for ask in asker.asks] == [
             ("friend1", "Clear all notes?")
         ]
+
+    def test_cancelled_ask_raises_closes_audits_unsent(self, notes_kit):
+        """Cancelling before an answer closes the ask and logs not-sent.
+
+        Otherwise the log says notes may have been cleared when nothing
+        ran, and the question looks like it still waits for an answer.
+        """
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(cancel_during_ask(notes_kit))
+
+        assert notes_kit.read_rows("SELECT status FROM asks") == [
+            ("unavailable",)
+        ]
+        assert notes_kit.read_rows("SELECT command, write FROM audit") == [
+            ("clear_notes", "not-sent")
+        ]
+
+    def test_unclosed_cancelled_ask_raises_audits_unsent(self, notes_kit):
+        """A cancel still reaches the caller when its ask cannot be closed.
+
+        An app can close its ask store before it cancels calls. The audit
+        row must still say that nothing was sent.
+        """
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(cancel_during_ask(notes_kit, notes_kit.asks.close))
+
+        assert notes_kit.read_rows("SELECT command, write FROM audit") == [
+            ("clear_notes", "not-sent")
+        ]
+
+
+class TestToolSet:
+    """A ToolSet refuses unsafe tool setups before any command runs."""
+
+    def test_rejects_saved_state_without_scope(self):
+        """A command that saves state needs a scope set on its Broker.
+
+        Otherwise the command can make its change, then crash when its
+        state is saved.
+        """
+        broker = Broker("memo", broker_url_env="MEMO_URL", max_handlers=1)
+
+        @broker.command(
+            title="Save a memo", mutating=True, max_state_bytes=100, **LIMITS
+        )
+        def save_memo(call: Call) -> Done:
+            """Saves a memo."""
+            call.state.set("buy milk")
+            return Done(None, write=VERIFIED)
+
+        with pytest.raises(ValueError, match="save_memo.*must set state"):
+            ToolSet([broker])
+
+    def test_rejects_duplicate_command_names(self):
+        """Two tools in one app cannot have commands with the same name.
+
+        Otherwise the second silently replaces the first, so the model can
+        run the wrong command.
+        """
+        brokers = [build_memo_tool("user"), build_memo_tool("install")]
+
+        with pytest.raises(
+            ValueError, match="read_memo is in both memo-user and memo-install"
+        ):
+            ToolSet(brokers)
 
 
 class TestCallCommand:

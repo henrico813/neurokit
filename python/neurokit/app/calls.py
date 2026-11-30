@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 
-from neurokit.answer import UNKNOWN, Done, Fail
+from neurokit.answer import NOT_SENT, UNKNOWN, Done, Fail
 from neurokit.app.approvals import Asker, AskStore, ask_for_approval
 from neurokit.app.state import ScopedState, StateStore
 from neurokit.broker import Broker, StateScope
@@ -73,6 +73,8 @@ class ToolSet:
 
         Raises the tools file builder's refusal error, or ManifestError,
         when a command could not be written to a tools file or a manifest.
+        Raises ValueError when commands in different Brokers share a name,
+        or when a command sets max_state_bytes and its Broker sets no state.
         """
         self._commands: dict[str, _ToolCommand] = {}
         for broker in brokers:
@@ -81,6 +83,18 @@ class ToolSet:
                 json.dumps(build_manifest(broker, broker.name)).encode()
             )
             for entry in tools_file["commands"]:
+                name = entry["name"]
+                if name in self._commands:
+                    other = self._commands[name].definition["tool"]
+                    raise ValueError(
+                        f"{name} is in both {other} and {broker.name};"
+                        " rename one"
+                    )
+                if entry.get("max_state_bytes") and broker.state is None:
+                    raise ValueError(
+                        f"{name} sets max_state_bytes, so {broker.name}"
+                        " must set state to chat, user or install"
+                    )
                 # The broker routes add_note as add-note.
                 route = entry["name"].replace("_", "-")
                 function = broker.commands[route].function
@@ -173,14 +187,18 @@ async def call_command(
         raise Fail("invalid-request", "There is no command by that name.")
     mutating = tools._is_mutating(command)
     # An exception other than Fail keeps these, so the audit row says the
-    # change is unknown.
+    # change is unknown. A call cancelled during its ask is not-sent instead.
     label, code, write = "", "unexpected", UNKNOWN
     try:
         tools._check_args(command, args)
         if tools._requires_approval(command):
-            label = await ask_for_approval(
-                definition, ctx, asker, asks=asks, clock=clock
-            )
+            try:
+                label = await ask_for_approval(
+                    definition, ctx, asker, asks=asks, clock=clock
+                )
+            except asyncio.CancelledError:
+                write = NOT_SENT
+                raise
         result = await _run_with_tool_state(
             command, args, ctx, tools=tools, state=state, clock=clock
         )

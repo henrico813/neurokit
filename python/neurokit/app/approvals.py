@@ -141,6 +141,13 @@ async def ask_for_approval(
         outcome = await asyncio.wait_for(asker.ask(ask), ask.timeout_seconds)
     except TimeoutError:
         outcome = Outcome.EXPIRED
+    except asyncio.CancelledError:
+        # A failed close must not replace the cancellation.
+        try:
+            asks._close_ask(ask.ask_id, "unavailable")
+        except sqlite3.Error:
+            logger.exception("closing the ask for %s failed", ask.command)
+        raise
     except Exception as error:
         if not isinstance(error, ApprovalUnavailable):
             logger.exception("asking for a yes to %s failed", ask.command)
