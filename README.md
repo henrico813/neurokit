@@ -145,14 +145,14 @@ To go back, run the Install commands of `docs/how-to/write-a-python-tool.md` at 
 Run the same checks as CI. Install the package in editable mode with pytest and ruff, then lint, format-check and test:
 
 ```sh
-pip install -e ./python \
+pip install -e "./python[mcp]" \
   pytest==9.1.1 ruff==0.14.14
 ruff check python
 ruff format --check python
 python -m pytest python/tests
 ```
 
-The pytest and ruff pins follow the python job in `.github/workflows/ci.yml`, so a new release cannot change the checks. That job also pins pydantic; install its version too when a test here disagrees with CI. CI runs the checks on every pull request and every push to `main`.
+The pytest and ruff pins follow the python job in `.github/workflows/ci.yml`, so a new release cannot change the checks. That job also pins fastmcp and pydantic; install its versions too when a test here disagrees with CI. CI runs the checks on every pull request and every push to `main`.
 
 The container test needs Docker on Linux: `sh test/container/run.sh`. It runs `serve` in a Python image with a real handler, and checks that `serve` refuses to start without an init process, leaves no processes behind and stops quickly on `docker stop`. It prints each request's time; CI runs it as the `container` job.
 

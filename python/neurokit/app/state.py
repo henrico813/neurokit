@@ -116,7 +116,7 @@ class ScopedState:
     """The ToolState for one call: one tool's value in one scope, in memory.
 
     ``set`` only keeps the new value, so the command's worker thread never
-    touches kit.db; call_command saves it afterwards.
+    touches kit.db; the app's FastMCP server saves it afterwards.
     """
 
     def __init__(self, value: object | None, max_bytes: int | None) -> None:

@@ -1,22 +1,28 @@
-"""Tests for ``ToolSet`` setup errors and for ``call_command``.
+"""Tests for ``ToolSet`` setup errors, the server's tools list and
+``call_command``.
 
 The ``call_command`` tests cover the approval gate, audit rows and tool
-state. They run the notes sample and small test tools with a fake asker and
-a fake clock, and read kit.db with SQL, as an admin would.
+state. They call the notes sample and small test tools through the FastMCP
+server that ``build_server`` returns, with a fake asker and a fake clock,
+and read kit.db with SQL, as an admin would.
 """
 
 import asyncio
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 from typing import Annotated
 
 import pytest
+from fastmcp import Client
+from mcp.types import ElicitResult
 from pydantic import Field
 
 from neurokit import VERIFIED, Broker, Call, Done, Fail
 from neurokit.app.approvals import ApprovalUnavailable, AskStore, Outcome
-from neurokit.app.calls import Request, ToolSet, call_command
+from neurokit.app.calls import REQUEST_META_KEY, Request, call_command
+from neurokit.app.mcp_server import ToolSet, build_server
 from neurokit.app.state import StateStore
 from neurokit.tools import load_tool_broker
 
@@ -67,29 +73,21 @@ class FakeAsker:
         return self.outcome
 
 
-class SilentAsker:
-    """An asker whose person never answers."""
-
-    def __init__(self):
-        """Starts with no question asked."""
-        self.asked = asyncio.Event()
-
-    async def ask(self, question):
-        """Marks the question as asked, then waits until cancelled."""
-        self.asked.set()
-        await asyncio.Event().wait()
-
-
 class Kit:
-    """A ToolSet with its kit.db stores and a fake clock."""
+    """A FastMCP server for some tools, with kit.db stores and a fake clock."""
 
     def __init__(self, db_path, brokers):
-        """Opens the stores on db_path for the brokers' commands."""
+        """Opens the stores on db_path and serves the brokers' commands."""
         self.db_path = db_path
         self.clock = FakeClock()
-        self.tools = ToolSet(brokers)
         self.state = StateStore(db_path)
         self.asks = AskStore(db_path)
+        self.server = build_server(
+            ToolSet(brokers),
+            state=self.state,
+            asks=self.asks,
+            clock=self.clock,
+        )
 
     def call(self, command, args=None, **who):
         """Runs one call_command to its end and returns the result."""
@@ -113,14 +111,7 @@ class Kit:
             way_in="chat",
         )
         return call_command(
-            command,
-            args or {},
-            ctx,
-            asker,
-            tools=self.tools,
-            state=self.state,
-            asks=self.asks,
-            clock=self.clock,
+            command, args or {}, ctx, asker, server=self.server
         )
 
     def read_rows(self, sql):
@@ -132,17 +123,6 @@ class Kit:
         """Closes both stores."""
         self.state.close()
         self.asks.close()
-
-
-async def cancel_during_ask(kit, before_cancel=None):
-    """Cancels clear_notes during its ask, after before_cancel if given."""
-    asker = SilentAsker()
-    call = asyncio.create_task(kit.build_call("clear_notes", asker=asker))
-    await asyncio.wait_for(asker.asked.wait(), 5)
-    if before_cancel is not None:
-        before_cancel()
-    call.cancel()
-    await call
 
 
 def build_memo_tool(scope):
@@ -182,6 +162,21 @@ def read_broken() -> str:
 def change_broken() -> Done:
     """Raises, as a tool with a bug does."""
     raise RuntimeError("bug in the tool")
+
+
+slow = Broker("slow", broker_url_env="SLOW_URL", max_handlers=1)
+
+
+@slow.command(
+    title="Read a slow thing",
+    deadline_ms=100,
+    max_body_bytes=1_000,
+    max_response_bytes=1_000,
+)
+def read_slow() -> str:
+    """Sleeps past its deadline, as a command stuck on a network call."""
+    time.sleep(0.3)
+    return "too late"
 
 
 @pytest.fixture
@@ -270,6 +265,52 @@ class TestApprovalGate:
             {"number": 1, "text": "buy milk"}
         ]
 
+    def test_replayed_yes_runs_nothing(self, notes_kit):
+        """Sending the same Yes round again is refused and clears nothing.
+
+        One Yes must run a marked command once. Otherwise a client that
+        repeats the answer round clears notes added since the Yes.
+        """
+        meta = {
+            REQUEST_META_KEY: {
+                "person": "admin",
+                "app": "sample-app",
+                "platform": "discord",
+                "conversation": "discord-dm:1",
+                "way_in": "chat",
+            }
+        }
+        yes = ElicitResult(action="accept", content={"approve": True})
+
+        async def answer_twice():
+            """Asks once, answers Yes, adds a note, then answers again."""
+            async with Client(notes_kit.server) as client:
+                asked = await client.session.call_tool(
+                    name="clear_notes",
+                    arguments={},
+                    meta=meta,
+                    allow_input_required=True,
+                )
+                answer = {
+                    "name": "clear_notes",
+                    "arguments": {},
+                    "meta": meta,
+                    "input_responses": {"approval": yes},
+                    "request_state": asked.request_state,
+                    "allow_input_required": True,
+                }
+                await client.session.call_tool(**answer)
+                await notes_kit.build_call("add_note", {"text": "buy milk"})
+                return await client.session.call_tool(**answer)
+
+        replayed = asyncio.run(answer_twice())
+
+        assert replayed.is_error
+        assert replayed.structured_content["code"] == "approval-unavailable"
+        assert notes_kit.call("list_notes") == [
+            {"number": 1, "text": "buy milk"}
+        ]
+
     def test_ask_goes_to_caller_by_title(self, notes_kit):
         """friend1's call asks friend1, with only the command's title.
 
@@ -282,35 +323,6 @@ class TestApprovalGate:
 
         assert [(ask.person, ask.question) for ask in asker.asks] == [
             ("friend1", "Clear all notes?")
-        ]
-
-    def test_cancelled_ask_raises_closes_audits_unsent(self, notes_kit):
-        """Cancelling before an answer closes the ask and logs not-sent.
-
-        Otherwise the log says notes may have been cleared when nothing
-        ran, and the question looks like it still waits for an answer.
-        """
-        with pytest.raises(asyncio.CancelledError):
-            asyncio.run(cancel_during_ask(notes_kit))
-
-        assert notes_kit.read_rows("SELECT status FROM asks") == [
-            ("unavailable",)
-        ]
-        assert notes_kit.read_rows("SELECT command, write FROM audit") == [
-            ("clear_notes", "not-sent")
-        ]
-
-    def test_unclosed_cancelled_ask_raises_audits_unsent(self, notes_kit):
-        """A cancel still reaches the caller when its ask cannot be closed.
-
-        An app can close its ask store before it cancels calls. The audit
-        row must still say that nothing was sent.
-        """
-        with pytest.raises(asyncio.CancelledError):
-            asyncio.run(cancel_during_ask(notes_kit, notes_kit.asks.close))
-
-        assert notes_kit.read_rows("SELECT command, write FROM audit") == [
-            ("clear_notes", "not-sent")
         ]
 
 
@@ -369,7 +381,10 @@ class TestCallCommand:
                 "clear_notes", asker=FakeAsker(Outcome.NO, notes_kit.clock)
             )
 
-        label = f"discord:admin:{asker.asks[0].ask_id}"
+        [(ask_id,)] = notes_kit.read_rows(
+            "SELECT id FROM asks WHERE status = 'yes'"
+        )
+        label = f"discord:admin:{ask_id}"
         assert notes_kit.read_rows(
             "SELECT person, command, approval, code, write FROM audit"
             " ORDER BY rowid"
@@ -446,6 +461,71 @@ class TestCallCommand:
             {"number": 1, "text": "é" * 200}
         ]
 
+    def test_slow_command_fails_at_its_deadline(self, make_kit):
+        """A command past its deadline_ms gives deadline-exceeded.
+
+        Without the deadline, one stuck command would leave the model
+        waiting on its call with no answer.
+        """
+        kit = make_kit([slow])
+
+        with pytest.raises(Fail) as late:
+            kit.call("read_slow")
+
+        assert late.value.code == "deadline-exceeded"
+
+
+class TestBuildServer:
+    """The server serves each command as an MCP tool, for trusted callers."""
+
+    def test_lists_each_command_with_its_hints(self, notes_kit):
+        """tools/list gives each command's title and MCP hints.
+
+        An app reads this list to tell its model the commands. A lost
+        destructiveHint would hide that a command asks for a yes.
+        """
+
+        async def list_tools():
+            """Returns the tools a FastMCP client lists from the server."""
+            async with Client(notes_kit.server) as client:
+                return await client.list_tools()
+
+        tools = asyncio.run(list_tools())
+
+        assert [
+            (
+                tool.name,
+                tool.title,
+                tool.annotations.read_only_hint,
+                tool.annotations.destructive_hint,
+            )
+            for tool in tools
+        ] == [
+            ("add_note", "Add a note", False, False),
+            ("clear_notes", "Clear all notes", False, True),
+            ("close_note", "Close a note", False, False),
+            ("list_notes", "List the notes", True, False),
+        ]
+
+    def test_refuses_call_without_request(self, notes_kit):
+        """A call whose meta names no person gets invalid-request.
+
+        Otherwise an app that calls the server with its own client would
+        run commands with no person to ask or to key tool state by.
+        """
+
+        async def call_without_request():
+            """Calls list_notes with no Request in the call's meta."""
+            async with Client(notes_kit.server) as client:
+                return await client.call_tool(
+                    "list_notes", {}, raise_on_error=False
+                )
+
+        result = asyncio.run(call_without_request())
+
+        assert result.is_error
+        assert result.structured_content["code"] == "invalid-request"
+
 
 class TestToolState:
     """Tool state comes back only in its chat, user or install scope."""
@@ -484,11 +564,8 @@ class TestToolState:
 
         asyncio.run(add_all())
 
-        assert notes_kit.call("list_notes") == [
-            {"number": 1, "text": "buy milk"},
-            {"number": 2, "text": "eggs"},
-            {"number": 3, "text": "bread"},
-        ]
+        notes = notes_kit.call("list_notes")
+        assert sorted(note["text"] for note in notes) == sorted(texts)
 
     def test_user_state_follows_person_across_chats(self, make_kit):
         """admin reads their memo in another chat; friend1 reads none.

@@ -17,7 +17,7 @@ class Call:
     ``way_in`` is chat, schedule or operator.
 
     An in-process command gets it through a parameter typed ``Call``,
-    which ``call_command`` fills in and the model never sees.
+    which the app's FastMCP server fills in and the model never sees.
 
     Example::
 
