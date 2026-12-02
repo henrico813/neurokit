@@ -1,4 +1,4 @@
-"""Serves an app's in-process tool commands through FastMCP.
+"""Runs an app's in-process tool commands, with the approval gate.
 
-Read ``mcp_server.build_server``, then ``calls.call_command``.
+Read ``calls.call_command`` first.
 """

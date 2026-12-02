@@ -73,6 +73,19 @@ class FakeAsker:
         return self.outcome
 
 
+class SilentAsker:
+    """An asker whose person never answers."""
+
+    def __init__(self):
+        """Starts with no question asked."""
+        self.asked = asyncio.Event()
+
+    async def ask(self, question):
+        """Marks the question as asked, then waits until cancelled."""
+        self.asked.set()
+        await asyncio.Event().wait()
+
+
 class Kit:
     """A FastMCP server for some tools, with kit.db stores and a fake clock."""
 
@@ -310,6 +323,77 @@ class TestApprovalGate:
         assert notes_kit.call("list_notes") == [
             {"number": 1, "text": "buy milk"}
         ]
+
+    def test_yes_for_another_person_runs_nothing(self, notes_kit):
+        """A Yes round sent with another person's Request is refused.
+
+        A Yes counts only for the call it answers. Otherwise friend1
+        could reuse admin's question to clear admin's notes.
+        """
+
+        def build_meta(person):
+            """Returns call meta with a Request for person."""
+            return {
+                REQUEST_META_KEY: {
+                    "person": person,
+                    "app": "sample-app",
+                    "platform": "discord",
+                    "conversation": "discord-dm:1",
+                    "way_in": "chat",
+                }
+            }
+
+        yes = ElicitResult(action="accept", content={"approve": True})
+
+        async def answer_as_friend():
+            """Adds a note, asks as admin, then answers Yes as friend1."""
+            await notes_kit.build_call("add_note", {"text": "buy milk"})
+            async with Client(notes_kit.server) as client:
+                asked = await client.session.call_tool(
+                    name="clear_notes",
+                    arguments={},
+                    meta=build_meta("admin"),
+                    allow_input_required=True,
+                )
+                return await client.session.call_tool(
+                    name="clear_notes",
+                    arguments={},
+                    meta=build_meta("friend1"),
+                    input_responses={"approval": yes},
+                    request_state=asked.request_state,
+                    allow_input_required=True,
+                )
+
+        answered = asyncio.run(answer_as_friend())
+
+        assert answered.is_error
+        assert answered.structured_content["code"] == "approval-unavailable"
+        assert notes_kit.call("list_notes") == [
+            {"number": 1, "text": "buy milk"}
+        ]
+
+    def test_cancelled_ask_leaves_ask_pending_unaudited(self, notes_kit):
+        """Cancelling a call during its ask writes no audit row.
+
+        Between the two rounds no server code runs, so the ask stays
+        pending. A change that wrote a row here would log an unrun call.
+        """
+
+        async def cancel_during_ask():
+            """Starts clear_notes, cancels it once the person is asked."""
+            asker = SilentAsker()
+            call = asyncio.create_task(
+                notes_kit.build_call("clear_notes", asker=asker)
+            )
+            await asyncio.wait_for(asker.asked.wait(), 5)
+            call.cancel()
+            await call
+
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(cancel_during_ask())
+
+        assert notes_kit.read_rows("SELECT status FROM asks") == [("pending",)]
+        assert notes_kit.read_rows("SELECT command FROM audit") == []
 
     def test_ask_goes_to_caller_by_title(self, notes_kit):
         """friend1's call asks friend1, with only the command's title.
