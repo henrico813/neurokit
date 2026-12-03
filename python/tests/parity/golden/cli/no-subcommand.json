@@ -1,5 +1,5 @@
 {
  "exit_code": 2,
  "stdout": "",
- "stderr": "usage: neurokit serve|run|call|help|health <manifest> ...\n       neurokit tools <module file>\n"
+ "stderr": "usage: neurokit serve|run|call|help|health <manifest> ...\n       neurokit tools <module file>\n       neurokit mcp --person <name> --app <name> --db <kit.db> <tool file>...\n"
 }

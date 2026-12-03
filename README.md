@@ -117,6 +117,19 @@ with serve_broker("manifest.json") as url:
     monkeypatch.setenv("GREETER_URL", url)
 ```
 
+## Serving tools to an MCP client
+
+`neurokit mcp` serves tool files over stdio to one MCP client that starts it, such as a chat agent's MCP server config. It needs the `mcp` extra:
+
+```sh
+neurokit mcp --person chat-user --app chat \
+  --db /data/kit.db tools/notes.py
+```
+
+The client sends no person with its calls, so every call runs as `--person` through `--app`. Set these flags only in config the model cannot change. Tool state and audit rows go to `--db`.
+
+The command refuses to start when a tool has a command marked `approval=True`, since the client's yes would count as the person's yes. A command's refusal comes back as an ordinary result: its text is the message, and its code is in the structured content.
+
 ## Layout
 
 The distribution is `neurokit-broker`, and its command is `neurokit`. Each part owns one concern:
