@@ -81,60 +81,70 @@ def call_over_stdio(tmp_path, tool_file, command, args):
     return asyncio.run(call())
 
 
-def test_mcp_call_audits_as_flag_person(tmp_path):
-    """A call over stdio runs as --person and writes its audit row.
+class TestMcpCommand:
+    """``neurokit mcp`` started as a real stdio process."""
 
-    Hermes sends no person, so a call that ran as nobody, or failed to
-    audit, would make every chat call unaccountable.
-    """
-    tool_file = tmp_path / "counter.py"
-    tool_file.write_text(COUNTER_TOOL)
+    def test_call_audits_as_flag_person(self, tmp_path):
+        """A call over stdio runs as --person and writes its audit row.
 
-    result = call_over_stdio(tmp_path, tool_file, "count_word", {"word": "tv"})
+        Hermes sends no person, so a call that ran as nobody, or failed to
+        audit, would make every chat call unaccountable.
+        """
+        tool_file = tmp_path / "counter.py"
+        tool_file.write_text(COUNTER_TOOL)
 
-    assert not result.is_error
-    assert result.structured_content == {
-        "result": {"person": "person-1", "letters": 2},
-        "write": "verified",
-    }
-    with closing(sqlite3.connect(tmp_path / "kit.db")) as db:
-        rows = db.execute("SELECT app, person, command FROM audit").fetchall()
-    assert rows == [("hermes", "person-1", "count_word")]
+        result = call_over_stdio(
+            tmp_path, tool_file, "count_word", {"word": "tv"}
+        )
 
+        assert not result.is_error
+        assert result.structured_content == {
+            "result": {"person": "person-1", "letters": 2},
+            "write": "verified",
+        }
+        with closing(sqlite3.connect(tmp_path / "kit.db")) as db:
+            rows = db.execute(
+                "SELECT app, person, command FROM audit"
+            ).fetchall()
+        assert rows == [("hermes", "person-1", "count_word")]
 
-def test_mcp_returns_refusal_as_plain_result(tmp_path):
-    """A Fail comes back as text with its code, not as an error result.
+    def test_returns_refusal_as_plain_result(self, tmp_path):
+        """A Fail comes back as text with its code, not as an error result.
 
-    Hermes stops using a server after a few error results in a row, so a
-    refusal sent as an error would cut chat off from every tool.
-    """
-    tool_file = tmp_path / "counter.py"
-    tool_file.write_text(COUNTER_TOOL)
+        Hermes stops using a server after a few error results in a row, so a
+        refusal sent as an error would cut chat off from every tool.
+        """
+        tool_file = tmp_path / "counter.py"
+        tool_file.write_text(COUNTER_TOOL)
 
-    result = call_over_stdio(tmp_path, tool_file, "count_word", {"word": ""})
+        result = call_over_stdio(
+            tmp_path, tool_file, "count_word", {"word": ""}
+        )
 
-    assert not result.is_error
-    assert result.content[0].text == "There was no word to count."
-    assert result.structured_content["code"] == "empty-word"
+        assert not result.is_error
+        assert result.content[0].text == "There was no word to count."
+        assert result.structured_content["code"] == "empty-word"
 
+    def test_refuses_tool_needing_approval(self, tmp_path):
+        """The command exits 1 when a tool has a command marked for approval.
 
-def test_mcp_refuses_tool_needing_approval(tmp_path):
-    """The command exits 1 when a tool has a command marked for approval.
+        The client's yes would count as the person's yes, so serving such a
+        command would let the model approve its own risky call.
+        """
+        completed = subprocess.run(
+            [
+                sys.executable,
+                *build_mcp_args(tmp_path, SAMPLE_TOOLS / "notes.py"),
+            ],
+            cwd=PYTHON_DIR,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
 
-    The client's yes would count as the person's yes, so serving such a
-    command would let the model approve its own risky call.
-    """
-    completed = subprocess.run(
-        [sys.executable, *build_mcp_args(tmp_path, SAMPLE_TOOLS / "notes.py")],
-        cwd=PYTHON_DIR,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-
-    assert completed.returncode == 1
-    assert completed.stderr == (
-        "neurokit mcp: clear_notes needs approval, which neurokit mcp"
-        " cannot ask for\n"
-    )
+        assert completed.returncode == 1
+        assert completed.stderr == (
+            "neurokit mcp: clear_notes needs approval, which neurokit mcp"
+            " cannot ask for\n"
+        )
