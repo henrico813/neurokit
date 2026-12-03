@@ -23,8 +23,8 @@ class ChatApp:
     max_file_bytes: int
 
 
-# Keyed by Hermes's platform name. The 20 MiB file cap is a decided limit;
-# no test has checked it against Discord's real limit yet.
+# Keyed by Hermes's platform name. max_file_bytes (20 MiB for discord) is a
+# chosen limit, not one read from Discord.
 CHAT_APPS = {
     "discord": ChatApp(
         name="discord",

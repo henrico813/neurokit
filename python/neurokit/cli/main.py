@@ -23,7 +23,7 @@ tools         write a tool's tools file from its module file
 mcp           serve tool files over stdio to one MCP client, as one person
 
 Tool server mode serves an app's tools over MCP to an agentic app someone
-else runs. So far only its mcp command is built."""
+else runs. Its only command is mcp."""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
