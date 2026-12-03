@@ -117,6 +117,16 @@ with serve_broker("manifest.json") as url:
     monkeypatch.setenv("GREETER_URL", url)
 ```
 
+## App provider mode
+
+App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. This version only checks the app's setup. It does not install or start Hermes, or check that it is installed.
+
+You need neurokit installed with Python 3.12 or later.
+
+`neurokit app-provider check <app folder>` reads the app's `app.toml`, the admin's `install.toml` and the host's `people.toml`, and prints one line per problem. [Check an app](docs/how-to/check-an-app.md) writes the three files and runs the check, step by step.
+
+`neurokit --help` lists every subcommand with one line on what it does.
+
 ## Serving tools to an MCP client
 
 `neurokit mcp` serves tool files over stdio to one MCP client that starts it, such as a chat agent's MCP server config. It needs the `mcp` extra:
@@ -135,10 +145,13 @@ The command refuses to start when a tool has a command marked `approval=True`, s
 The distribution is `neurokit-broker`, and its command is `neurokit`. Each part owns one concern:
 
 - `python/neurokit`: the library: writes a tool's manifest, answers broker requests for a tool module through `python -m neurokit handle`, and calls a broker in process with `neurokit.call`.
-- `python/neurokit/cli`: the `neurokit` command: `serve`, `run`, `call`, `help` and `health`.
+- `python/neurokit/cli`: the `neurokit` command: `app-provider`, `serve`, `run`, `call`, `help`, `health`, `tools` and `mcp`.
 - `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
 - `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
-- `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries.
+- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check`.
+- `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
+- `python/neurokit/hermes`: the Hermes side: `CHAT_APPS`, the one table that names a chat app.
+- `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check tests run on.
 - `test/container`: runs `serve` in a tool-shaped Docker image.
 
 Modules import in one direction only. `python/tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.
