@@ -22,10 +22,14 @@ jobs:
         with:
           python-version: "3.12"
       # pydantic, pytest and ruff are pinned, so a new release cannot change
-      # the checks.
+      # the checks. pydantic is the oldest version a tool image may keep.
       - run: pip install ./python pydantic==2.11.9 pytest==9.1.1 ruff==0.14.14
       - run: ruff check python
       - run: ruff format --check python
+      # The app tests need the mcp extra, which the last two steps add.
+      - run: python -m pytest python/tests --ignore=python/tests/test_app_calls.py
+      # fastmcp needs pydantic 2.12 or later.
+      - run: pip install "./python[mcp]" fastmcp==4.2.6 pydantic==2.14.4
       - run: python -m pytest python/tests
 
   container:
