@@ -97,13 +97,14 @@ def run_gateway(
     """Runs ``hermes gateway run`` on the profile; returns its exit code.
 
     The child gets only PATH, HOME, LANG, HERMES_HOME and each variable in
-    passed_names, such as an MCP server's URL and token. SIGTERM and
-    SIGINT pass on to it. A child killed by signal N gives 128 + N.
+    passed_names. SIGTERM and SIGINT pass on to it.
 
     Args:
         hermes: The path of the hermes program.
         profile_dir: The Hermes profile folder, passed to the child as
             HERMES_HOME.
+        passed_names: More variables the child gets when they are set,
+            such as an MCP server's URL and token variables.
 
     Returns:
         The child's exit code, or 128 plus the signal number when a signal
@@ -163,11 +164,22 @@ def load_app_tools(
 ) -> AppTools:
     """Loads the app's tools, with app.toml's approve marks.
 
-    A tool behind an MCP server loads from its tools file, with its URL
-    and token from environ. Each name in approve, such as ``clear_notes``,
-    marks that in-process command for approval. Raises ConfigError for a
-    tool that does not load, a command name two tools share, or an approve
-    name that is no in-process command.
+    A tool behind an MCP server loads from its tools file. Each name in
+    approve, such as ``clear_notes``, marks that in-process command for
+    approval.
+
+    Args:
+        app_dir: The app folder that holds app.toml and the tool files.
+        app: The parsed app.toml.
+        environ: The variables that hold each server's URL and token.
+
+    Returns:
+        The in-process brokers, in app.toml order, and each command behind
+        an MCP server.
+
+    Raises:
+        ConfigError: A tool does not load, two tools share a command name,
+            or an approve name is no in-process command.
     """
     app_toml = app_dir / "app.toml"
     brokers = []
@@ -216,7 +228,21 @@ def load_app_tools(
 def _load_server_tool(
     app_dir: Path, index: int, tool: ToolRef, environ: Mapping[str, str]
 ) -> "ServerTool":
-    """Loads one server entry; raises ConfigError naming its tools entry."""
+    """Loads one server entry of app.toml.
+
+    Args:
+        app_dir: The app folder that holds app.toml.
+        index: The entry's place in app.toml's tools, named in errors.
+        tool: The entry, with its tools file and variable names.
+        environ: The variables that hold the server's URL and token.
+
+    Returns:
+        The server's URL, token and commands.
+
+    Raises:
+        ConfigError: The tools file is missing or malformed, or a variable
+            is unset or empty. The message names the tools entry.
+    """
     # Imported here, so check and init run without the mcp extra.
     from neurokit.app.server_calls import load_server_tool
 

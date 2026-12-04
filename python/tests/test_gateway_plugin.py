@@ -156,14 +156,23 @@ def tv_app(tmp_path, monkeypatch) -> Path:
 
 
 def _find_free_port() -> int:
-    """A local port that no server listens on right now."""
+    """Finds a local port that no server listens on right now.
+
+    Returns:
+        The port number.
+    """
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
 
 
 def _wait_for_port(port: int, process: subprocess.Popen) -> None:
-    """Returns once port takes connections; fails if the server exits."""
+    """Returns once port takes connections; fails if the server exits.
+
+    Args:
+        port: The local port the server listens on.
+        process: The server process, checked while waiting.
+    """
     give_up = time.monotonic() + 15
     while time.monotonic() < give_up:
         assert process.poll() is None, "neurokit mcp exited"
@@ -288,7 +297,14 @@ def _call(ctx: FakeContext, tool: str, args: dict, choice=None):
 
 
 def _audit_rows(tmp_path: Path) -> list[tuple]:
-    """Returns each audit row's person, command, code and write."""
+    """Reads kit.db's audit rows.
+
+    Args:
+        tmp_path: The folder that holds data/kit.db.
+
+    Returns:
+        Each row's person, command, code and write.
+    """
     db = sqlite3.connect(tmp_path / "data" / "kit.db")
     query = "SELECT person, command, code, write FROM audit"
     rows = db.execute(query).fetchall()

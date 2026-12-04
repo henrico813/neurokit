@@ -59,6 +59,11 @@ def register_app(ctx: object, settings_path: Path) -> None:
     A server's URL and token come from the gateway's environment, which
     start fills. A config error raises, and the plugin's ``register`` then
     blocks tools.
+
+    Args:
+        ctx: The Hermes plugin context that receives each registration.
+        settings_path: The settings.json file that names the app folder
+            and the install config.
     """
     settings = json.loads(settings_path.read_text())
     app_dir = Path(settings["app_dir"])
@@ -128,9 +133,18 @@ def make_tool_handler(
 ) -> Callable[..., str]:
     """Returns the Hermes tool body that runs command for the turn's person.
 
-    The body runs only a call that check_tool_call stored, through send.
-    It returns the result or the refusal as JSON text, since Hermes wants
-    a string.
+    The body runs only a call that check_tool_call stored. It returns the
+    result or the refusal as JSON text, since Hermes wants a string.
+
+    Args:
+        served: The app's ServedApp, which holds the stored turns.
+        command: The name of the command that this tool body runs.
+        send: Starts the checked call, in process or on an MCP server.
+        loop: The event loop, on its own thread, that runs the call.
+
+    Returns:
+        The tool body. Hermes calls it with the arguments and gets JSON
+        text back.
     """
 
     def run_command(args: dict, *, session_id: str = "", **_: object) -> str:
@@ -190,6 +204,17 @@ def _send_in_process(
     """Returns the call through the in-process server.
 
     A marked command's ask is answered from the record's approval choice.
+
+    Args:
+        command: The name of the command to run.
+        args: The command's arguments from the model.
+        request: Who asked, and through which platform.
+        record: The stored call, with its approval choice.
+        server: The in-process FastMCP server that runs the command.
+
+    Returns:
+        The coroutine that runs the call; it gives the result or raises
+        Fail.
     """
     return call_command(
         command, args, request, HermesAsker(record), server=server
@@ -207,7 +232,21 @@ def _send_to_server(
 ) -> Coroutine[Any, Any, object]:
     """Returns the call to the command's MCP server, audited in state.
 
-    No server command is marked, so the record's choice goes unused.
+    No server command is marked, so the record's choice goes unused. The
+    call gets at most ``_SERVER_CALL_SECONDS``.
+
+    Args:
+        command: The name of the command to run.
+        args: The command's arguments from the model.
+        request: Who asked, and through which platform; sent to the
+            server.
+        record: The stored call, unused here.
+        tool: The server's URL, token and commands.
+        state: kit.db's store, which gets the audit row.
+
+    Returns:
+        The coroutine that runs the call; it gives the result or raises
+        Fail.
     """
     return call_server_command(
         command,
@@ -241,6 +280,13 @@ async def _open_app_server(
     """Opens kit.db on the loop's thread; returns the server and its state.
 
     Calls to MCP servers write their audit rows to the same state.
+
+    Args:
+        tools: The app's in-process commands.
+        db_path: The kit.db file.
+
+    Returns:
+        The in-process FastMCP server and kit.db's store.
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     state = StateStore(db_path)

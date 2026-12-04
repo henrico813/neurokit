@@ -127,7 +127,14 @@ def _write_server_app(tmp_path: Path, approve: str = "[]") -> Path:
     """Writes an app whose notes tool runs behind an MCP server.
 
     The server's URL and token come from TV_SERVER_URL and
-    TV_SERVER_TOKEN. Returns the app folder.
+    TV_SERVER_TOKEN.
+
+    Args:
+        tmp_path: The folder that gets the app folder.
+        approve: app.toml's approve list, as TOML text.
+
+    Returns:
+        The app folder.
     """
     tools_file = _SAMPLE_APP.parent / "sample_tools" / "notes.tools.json"
     app_dir = tmp_path / "app"
