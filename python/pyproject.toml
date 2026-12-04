@@ -13,8 +13,9 @@ requires-python = ">=3.12"
 dependencies = ["pydantic>=2.11.9,<3"]
 
 [project.optional-dependencies]
-# An app that runs commands in process installs neurokit-broker[mcp]. A
-# tool image that only serves leaves it out.
+# An app that runs commands in process, and a tool image that runs
+# neurokit mcp, install neurokit-broker[mcp]. A tool image that runs
+# only neurokit serve leaves it out.
 mcp = ["fastmcp>=4.2.6,<5"]
 
 # Tool authors, the parity CLI cases and the health CPU test run this

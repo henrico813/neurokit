@@ -1,0 +1,215 @@
+# Serve a tool over MCP
+
+This page puts a tool that holds a secret, such as a TV's key, in its own container behind `neurokit mcp`. The app reaches the tool only over HTTP with a token, so the secret never enters the agent's container, where the model works.
+
+The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. No app calls the server in this version; a later version wires the NeuroKit plugin in Hermes to make these calls.
+
+## How a call travels
+
+`neurokit mcp` serves one or more tool files over MCP. It checks a token on every call and runs each call in its own process, which it kills at the call's deadline.
+
+The app reads the tool's commands from its tools file, so it needs no running server to start. With each call it sends the person, the app and the time left. It writes an audit row with the person for each call that changes something.
+
+## Write the tool
+
+The tool is an ordinary neurokit tool module with one `Broker`, as [Write a Python tool](write-a-python-tool.md) shows. Its commands read the secret from the environment when they run, so only the server's container needs it:
+
+```python
+# tv.py
+"""Reads and sets the TV's volume."""
+
+import json
+import os
+from typing import Annotated
+from urllib.request import Request, urlopen
+
+from neurokit import (
+    SENT,
+    VERIFIED,
+    Broker,
+    Done,
+    Fail,
+)
+from pydantic import Field
+
+Level = Annotated[int, Field(ge=0, le=100)]
+
+broker = Broker(
+    "tv",
+    broker_url_env="TV_URL",
+    max_handlers=2,
+)
+LIMITS = dict(
+    deadline_ms=5_000,
+    max_body_bytes=1_000,
+    max_response_bytes=1_000,
+)
+
+
+def build_volume_url():
+    """Returns the TV's volume address."""
+    return os.environ["TV_API"] + "/volume"
+
+
+def ask_tv(request):
+    """Sends a request to the TV with its key."""
+    key = os.environ["TV_KEY"]
+    request.add_header("X-Key", key)
+    with urlopen(request, timeout=2) as reply:
+        return json.loads(reply.read())
+
+
+@broker.command(title="Read the volume", **LIMITS)
+def read_volume() -> dict:
+    """Returns the TV's volume, 0 to 100."""
+    return ask_tv(Request(build_volume_url()))
+
+
+@broker.command(
+    title="Set the volume",
+    mutating=True,
+    **LIMITS,
+)
+def set_volume(level: Level) -> Done:
+    """Sets the TV's volume and reads it back."""
+    body = json.dumps({"level": level}).encode()
+    request = Request(
+        build_volume_url(), body, method="PUT"
+    )
+    ask_tv(request)
+    now = ask_tv(Request(build_volume_url()))
+    if now.get("level") != level:
+        raise Fail(
+            "verification-failed",
+            "the volume did not read back",
+            write=SENT,
+        )
+    return Done(now, write=VERIFIED)
+```
+
+- `TV_KEY` holds the secret, and `TV_API` holds the TV's address, such as `http://192.0.2.10:8080`.
+- `Broker` needs `broker_url_env`, but `neurokit mcp` does not read it.
+- `set_volume` reads the volume back before it says `write=VERIFIED`, as [Write a Python tool](write-a-python-tool.md) explains. A failed request is a crash, which the caller gets as `change-unknown`.
+
+The server refuses to start on a tool that sets `state`, has a command with `approval=True` or has a command with a `Call` parameter. It keeps no state, cannot ask a person for a yes, and cannot fill a Call.
+
+## Write its tools file
+
+On your own machine, install neurokit from a clone, as the Install section of [Check an app](check-an-app.md) shows. Then write the tools file from the module:
+
+```sh
+neurokit tools tv.py
+```
+
+That writes `tv.tools.json` beside `tv.py`; copy it into the app folder. The app reads each command, and whether it changes anything, from this file without asking the server. Write and copy it again after each change to a command, or the app and the server disagree.
+
+## Build the server's image
+
+`neurokit mcp` arrives in the next release, so until then the image installs neurokit from a clone of the repository that [Write a Python tool](write-a-python-tool.md) installs from. Put `tv.py` in a folder named `tv-server` beside the `compose.yaml` that runs Hermes. From the folder that holds both, clone that repository and copy its `python` folder into `tv-server`:
+
+```sh
+git clone <neurokit repository URL> neurokit
+cp -r neurokit/python tv-server/neurokit
+```
+
+Save this as `tv-server/Dockerfile`:
+
+```dockerfile
+FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM python:3.12-slim
+COPY --from=uv /uv /usr/local/bin/uv
+ENV UV_TOOL_DIR=/opt/uv-tools \
+    UV_TOOL_BIN_DIR=/usr/local/bin \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_NO_CACHE=1
+COPY neurokit /opt/neurokit
+RUN uv tool install "/opt/neurokit[mcp]"
+COPY tv.py /opt/tv/
+WORKDIR /opt/tv
+```
+
+- The `mcp` extra brings fastmcp, which the server needs.
+- The `ENV` lines put neurokit's environment under `/opt` and use the image's Python. The server runs as `nobody`, which cannot read anything under `/root`.
+- Keep the tool in one file, since the server imports only `tv.py`. Each call's process runs in neurokit's environment, so add `--with <package>` to the `uv tool install` line for each package `tv.py` imports. `tv.py` needs none, since neurokit brings pydantic.
+
+## Start it in its own container
+
+Make the token, a long random value, in a file beside `compose.yaml` that only the admin can read:
+
+```sh
+openssl rand -hex 32 > tv_server_token
+chmod 600 tv_server_token
+```
+
+Give the server its own service in the `compose.yaml` that runs Hermes, and add two variables to the Hermes service. Leave out `ports:`, so only containers on the same compose network reach the server:
+
+```yaml
+services:
+  tv-server:
+    build: ./tv-server
+    init: true
+    command:
+      - sh
+      - -c
+      - >-
+        TV_SERVER_TOKEN=$$(cat
+        /run/secrets/tv_server_token)
+        exec setpriv --reuid=65534
+        --regid=65534 --clear-groups
+        neurokit mcp
+        --host 0.0.0.0 --port 8000
+        --token-env TV_SERVER_TOKEN tv.py
+    secrets:
+      - tv_server_token
+    environment:
+      TV_KEY: ${TV_KEY}
+      TV_API: ${TV_API}
+  hermes:
+    environment:
+      TV_SERVER_URL: http://tv-server:8000/mcp
+      TV_SERVER_TOKEN: ${TV_SERVER_TOKEN}
+secrets:
+  tv_server_token:
+    file: ./tv_server_token
+```
+
+- `init: true` starts a small init process first, since the server refuses to run as PID 1.
+- The server reads its token from the secret file, so neither the init process nor the shell holds it in its environment. `setpriv` then runs the server as `nobody`, user 65534, and each call's process runs as `nobody` too. So a call's process can read neither the secret file nor the server's environment.
+- Keep the `setpriv` part, since a call's process that runs as root can read the secret file. A tool file's top-level code runs inside the server at start, where it can read the token, so it must be code you trust.
+- `--token-env` names the variable that holds the token, never the token itself. `--host 0.0.0.0` lets other containers reach the server; the default, `127.0.0.1`, takes calls only from inside its own container.
+- `TV_KEY` goes only to `tv-server`. The Hermes container never holds it, so nothing there can read it, the model included.
+- The token lets its holder call any command as any person, so give it only to these two containers. Hermes gets it from `TV_SERVER_TOKEN` in the `.env` file, so put the same value there.
+- Compose fills each `${...}` from the shell or from a `.env` file beside `compose.yaml`. Keep that file readable only by the admin.
+
+Each call's process ends at the call's deadline. If the server itself stops, the container stops with it and takes any running call's process along. A started server prints nothing until its first call; `docker compose ps tv-server` shows whether it runs.
+
+## List it in app.toml
+
+In the app's `app.toml`, a tool behind an MCP server names the variables that hold its URL and token instead of a `path`:
+
+```toml
+[[tools]]
+server_url_env = "TV_SERVER_URL"
+server_token_env = "TV_SERVER_TOKEN"
+tools_file = "tv.tools.json"
+```
+
+Both variables must be set where the app runs, which is the Hermes container. [Check an app](check-an-app.md) writes the rest of the app.
+
+A call the server cannot finish comes back as a refusal:
+
+- A server that is down, or that refuses the token, gives `not-ready`. For a command that changes something it adds `write: not-sent`, so trying again is safe.
+- A call that passes its deadline gives `deadline-exceeded`. If a command that changes something had already started, its process is killed and the call gives `change-unknown`.
+- A server that drops the connection after the call went out gives `change-unknown` for a command that changes something, and `unexpected` for one that does not.
+
+## Check it
+
+In the Hermes container, once its neurokit has this check, run it on the app folder. Until then, run it from a clone as the Install section of [Check an app](check-an-app.md) shows, with both variables set:
+
+```sh
+neurokit app-provider check tv-app
+```
+
+The check refuses an unset or empty `TV_SERVER_URL` or `TV_SERVER_TOKEN` by name, such as `tv-app/app.toml: tools.0: TV_SERVER_URL is unset or empty, so the app cannot reach its MCP server`. It does not call the server, so a clean check does not mean the server is up.
+
+When the server refuses to start, it exits 1 and prints one line that starts with `neurokit mcp:`, such as `neurokit mcp: TV_SERVER_TOKEN is unset or empty`. A wrong or missing flag makes it exit 2 and print its `usage: neurokit mcp ...` line instead. Read the container's log with `docker compose logs tv-server`.

@@ -553,6 +553,39 @@ class TestInit:
         assert config.is_dir()
         assert blocker.read_text() == "a file, where a folder must go"
 
+    def test_app_check_refuses_unset_server_variables(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A server entry's unset or empty URL or token variable is refused.
+
+        The app could not reach the tool's MCP server, so every call to it
+        would fail in chat with no word of why.
+        """
+
+        monkeypatch.delenv("NEVER_SET_SERVER_URL", raising=False)
+        monkeypatch.setenv("EMPTY_SERVER_TOKEN", "")
+        app_dir = tmp_path / "app"
+        app_dir.mkdir()
+        (app_dir / "app.toml").write_text(
+            """format = 1
+name = "server-app"
+instructions = "Fetches pages."
+
+[[tools]]
+server_url_env = "NEVER_SET_SERVER_URL"
+server_token_env = "EMPTY_SERVER_TOKEN"
+tools_file = "fetch.tools.json"
+"""
+        )
+        install = _write_install(tmp_path)
+
+        code, out, err = _run_check(app_dir, install, capsys)
+
+        assert code == 1
+        assert err.count("\n") == 2
+        assert "tools.0: NEVER_SET_SERVER_URL is unset or empty" in err
+        assert "tools.0: EMPTY_SERVER_TOKEN is unset or empty" in err
+
 
 class TestAppProviderUsage:
     """The app-provider command's help and usage mistakes."""

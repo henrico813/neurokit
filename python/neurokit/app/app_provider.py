@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TextIO
 
 from neurokit.app.config import (
+    AppConfig,
     DEFAULT_PEOPLE,
     ConfigError,
     InstallConfig,
@@ -121,6 +122,7 @@ def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
     except ConfigError as error:
         return CheckReport((str(error),), ())
     refusals = _find_chat_app_problems(install_path, install, people)
+    refusals += _find_server_problems(app_dir, app)
     warnings = []
     size = len(app.instructions.encode())
     if size > _MAX_INSTRUCTIONS_BYTES:
@@ -447,4 +449,23 @@ def _find_chat_app_problems(
                 f"{install.people}: no admin has a {name}: ID, which leaves "
                 f"/yolo and /approvals open to everyone on {name}"
             )
+    return problems
+
+
+def _find_server_problems(app_dir: Path, app: AppConfig) -> list[str]:
+    """Returns a refusal for each unset or empty variable of a server entry.
+
+    The app reads its MCP server's URL and token from these variables.
+    """
+
+    problems = []
+    for index, tool in enumerate(app.tools):
+        if tool.path is not None:
+            continue
+        for name in (tool.server_url_env, tool.server_token_env):
+            if not os.environ.get(name):
+                problems.append(
+                    f"{app_dir / 'app.toml'}: tools.{index}: {name} is "
+                    "unset or empty, so the app cannot reach its MCP server"
+                )
     return problems

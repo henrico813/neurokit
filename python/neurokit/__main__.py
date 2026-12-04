@@ -1,20 +1,24 @@
-"""Writes a tool's manifest, and runs its commands for serve.
+"""Writes a tool's manifest, and runs its commands for serve and mcp.
 
 The manifest tells serve to run ``handle`` once per request and
-``check`` once at start.
+``check`` once at start. ``neurokit mcp`` runs ``handle-file`` once per
+call, with the tool's file path instead of a module name.
 """
 
 import importlib
 import json
 import os
 import sys
+from pathlib import Path
 
 from neurokit.answer import answer_request
 from neurokit.broker import Broker
 from neurokit.manifest import build_manifest
+from neurokit.tools import load_tool_broker
 
 USAGE = """usage: python -m neurokit manifest MODULE PATH
        python -m neurokit handle MODULE
+       python -m neurokit handle-file PATH
        python -m neurokit check MODULE"""
 
 
@@ -38,6 +42,10 @@ def main(argv):
             # for it.
             os.set_inheritable(3, False)
             answer_request(find_broker(module_name))
+        case ["handle-file", path]:
+            # The answer pipe stays out of the tool's programs, as for handle.
+            os.set_inheritable(3, False)
+            answer_request(load_tool_broker(Path(path)))
         case ["check", module_name]:
             check_function = find_broker(module_name).check_function
             if check_function:

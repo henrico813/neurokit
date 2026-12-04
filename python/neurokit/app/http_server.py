@@ -1,0 +1,324 @@
+"""``neurokit mcp``: serve tool files over MCP streamable HTTP.
+
+The server runs in its own container, so the tools' secrets stay out of
+the agent's process. Each call needs the bearer token, and runs in a
+handler process killed at its deadline. Read ``run_mcp_command`` first,
+then ``build_http_server``.
+"""
+
+import asyncio
+import ctypes
+import hmac
+import json
+import os
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TextIO
+
+from fastmcp import FastMCP
+from fastmcp.server.auth.providers.debug import DebugTokenVerifier
+from fastmcp.server.dependencies import get_context
+from fastmcp.tools import Tool, ToolResult
+from mcp.types import TextContent, ToolAnnotations
+from pydantic import PrivateAttr
+
+from neurokit.answer import Fail
+from neurokit.app.mcp_server import ToolSet, _read_request
+from neurokit.app.server_calls import DEADLINE_META_KEY
+from neurokit.broker import Broker
+from neurokit.cli.flags import FlagError, FlagParser
+from neurokit.server.audit import JsonLog, Level
+from neurokit.server.limits import HandlerSlots, SlotWait, count_slots_needed
+from neurokit.server.manifest_checks import Command
+from neurokit.server.routes import (
+    CallerReply,
+    Job,
+    RunResult,
+    build_reply_from_handler_run,
+    generate_request_id,
+    refuse_before_run,
+)
+from neurokit.server.runner import Process, run_handler
+from neurokit.tools import _RefusalError, load_tool_broker
+
+_PROG = "neurokit mcp"
+_PR_SET_DUMPABLE = 4
+USAGE = (
+    f"usage: {_PROG} --port <n> --token-env <VAR> [--host <addr>]"
+    " <tool file>..."
+)
+
+
+def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
+    """Serves the tool files over HTTP until the process is stopped.
+
+    The token comes from the variable --token-env names, never from a
+    flag. Returns 2 after USAGE and 1 after ``neurokit mcp: <reason>``,
+    such as an unset token variable.
+    """
+    parser = FlagParser(_PROG)
+    parser.add_argument("--port", required=True, type=int)
+    parser.add_argument("--token-env", required=True)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("tool_files", nargs="+", type=Path)
+    try:
+        flags = parser.parse_args(list(args))
+    except FlagError:
+        print(USAGE, file=stderr)
+        return 2
+    if os.getpid() == 1:
+        print(
+            f"{_PROG}: refusing to run as PID 1, where finished handler"
+            " processes are never cleaned up; start the container with an"
+            " init process (docker run --init, or init: true in Compose)",
+            file=stderr,
+        )
+        return 1
+    # Popped so handlers, which inherit os.environ, never get the token. A
+    # tool file's top-level code still runs here at load and is trusted.
+    token = os.environ.pop(flags.token_env, "")
+    if not token:
+        print(f"{_PROG}: {flags.token_env} is unset or empty", file=stderr)
+        return 1
+    try:
+        tool_files = [
+            (path.resolve(), load_tool_broker(path))
+            for path in flags.tool_files
+        ]
+        server = build_http_server(
+            tool_files, token=token, log=JsonLog(sys.stderr)
+        )
+    except (_RefusalError, ValueError) as error:
+        print(f"{_PROG}: {error}", file=stderr)
+        return 1
+    try:
+        _make_process_undumpable()
+    except OSError as error:
+        print(
+            f"{_PROG}: cannot hide the token from handlers: {error}",
+            file=stderr,
+        )
+        return 1
+    asyncio.run(
+        server.run_http_async(
+            show_banner=False,
+            transport="http",
+            host=flags.host,
+            port=flags.port,
+            log_level="warning",
+        )
+    )
+    return 0
+
+
+def build_http_server(
+    tool_files: Sequence[tuple[Path, Broker]], *, token: str, log: JsonLog
+) -> FastMCP:
+    """Returns a server of one MCP tool per command, only for calls with token.
+
+    Raises ValueError for a tool it cannot serve: one that sets state, has
+    an approval command, or has a command that takes a Call.
+
+    Example::
+
+        server = build_http_server([(path, broker)], token=token, log=log)
+        asyncio.run(server.run_http_async(transport="http", port=8000))
+    """
+    for _, broker in tool_files:
+        if broker.state is not None:
+            raise ValueError(
+                f"{broker.name} sets state, which {_PROG} does not keep"
+            )
+    tools = ToolSet(broker for _, broker in tool_files)
+    names = sorted(tools._commands)
+    for name in names:
+        if tools._requires_approval(name):
+            raise ValueError(
+                f"{name} needs approval, which {_PROG} cannot ask for"
+            )
+        if tools._commands[name].call_parameter is not None:
+            raise ValueError(f"{name} takes a Call, which {_PROG} cannot fill")
+    by_route = {}
+    for path, broker in tool_files:
+        served = _ServedFile(
+            path, HandlerSlots(broker.max_handlers), broker.max_handlers
+        )
+        for route in broker.commands:
+            by_route[route] = served
+    verifier = DebugTokenVerifier(
+        validate=lambda sent: hmac.compare_digest(
+            sent.encode(), token.encode()
+        )
+    )
+    # Masking keeps an uncaught error's text out of the reply, in the
+    # server's log only.
+    server = FastMCP("neurokit", auth=verifier, mask_error_details=True)
+    for name in names:
+        definition = tools._find_definition(name)
+        tool = _ServedTool(
+            name=name,
+            title=definition["title"],
+            description=definition["description"],
+            parameters=definition["inputSchema"],
+            annotations=ToolAnnotations(**definition["annotations"]),
+        )
+        tool._tools = tools
+        # The broker routes add_note as add-note.
+        tool._file = by_route[name.replace("_", "-")]
+        tool._log = log
+        server.add_tool(tool)
+    return server
+
+
+def _make_process_undumpable() -> None:
+    """Keeps same-user processes, such as handlers, out of this one's /proc.
+
+    Without it, a handler could read the token from the server's
+    /proc/<pid>/environ. Raises OSError where prctl fails or is missing.
+    """
+    libc = ctypes.CDLL(None, use_errno=True)
+    prctl = getattr(libc, "prctl", None)
+    if prctl is None or prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE, 0) failed")
+
+
+@dataclass(frozen=True)
+class _ServedFile:
+    """One tool file and the handler slots its commands share."""
+
+    path: Path
+    slots: HandlerSlots
+    max_handlers: int
+
+
+class _ServedTool(Tool):
+    """One command as an MCP tool: checks the call and runs its handler.
+
+    A refusal reaches the client as an error result whose structured
+    content holds its code and write, as ``build_server``'s tools send.
+    """
+
+    _tools: ToolSet | None = PrivateAttr(default=None)
+    _file: _ServedFile | None = PrivateAttr(default=None)
+    _log: JsonLog | None = PrivateAttr(default=None)
+
+    async def run(self, arguments: dict[str, object]) -> ToolResult:
+        """Runs one call and returns its result or its refusal."""
+        ctx = get_context()
+        meta = ctx.request_context.meta if ctx.request_context else None
+        limits = self._tools._commands[self.name].limits
+        request_id = generate_request_id()
+        log = self._log.bind(request_id=request_id, command=self.name)
+        try:
+            request = _read_request(meta)
+            log = log.bind(person=request.person, app=request.app)
+            left_ms = _read_time_left(meta)
+            self._tools._check_args(self.name, arguments)
+        except Fail as failure:
+            reply = refuse_before_run(limits, failure.code, failure.message)
+        else:
+            job = Job(
+                command=self.name.replace("_", "-"),
+                request_id=request_id,
+                mutating=limits.mutating,
+                stdin=json.dumps(dict(arguments), ensure_ascii=False).encode(),
+                max_response_bytes=limits.max_response_bytes,
+                deadline=time.monotonic()
+                + min(left_ms, limits.deadline_ms) / 1000,
+            )
+            # One thread waits and runs, so a cancelled call cannot free
+            # the slots while its handler still runs.
+            reply = await asyncio.to_thread(
+                _run_handler_in_slots, job, limits, self._file, log
+            )
+        log.write_entry(Level.INFO, "call", code=reply.code, write=reply.write)
+        return _to_tool_result(reply)
+
+
+def _read_time_left(meta: Mapping[str, object] | None) -> int:
+    """Returns the call's time left in milliseconds, from its meta.
+
+    Raises Fail("invalid-request") when the meta holds no whole number.
+    """
+    left_ms = (meta or {}).get(DEADLINE_META_KEY)
+    # An exact type check, since isinstance would take True as 1.
+    if type(left_ms) is not int:
+        raise Fail(
+            "invalid-request", "The call did not say how long it may take."
+        )
+    return left_ms
+
+
+def _run_handler_in_slots(
+    job: Job, limits: Command, served: _ServedFile, log: JsonLog
+) -> CallerReply:
+    """Waits for slots, runs the handler and returns its reply.
+
+    The slots are freed only after ``run_handler`` has killed the
+    handler's group. A deadline that passes first refuses the call.
+    """
+    count = count_slots_needed(limits.lock, served.max_handlers)
+    wait = served.slots.acquire_slots(
+        count,
+        job.deadline,
+        is_stopped=lambda: False,
+        is_client_gone=lambda: False,
+    )
+    if wait is not SlotWait.TAKEN:
+        return refuse_before_run(
+            limits,
+            "deadline-exceeded",
+            "the deadline passed before the command could start",
+        )
+    try:
+        result = run_handler(
+            Process(
+                argv=[
+                    sys.executable,
+                    "-P",
+                    "-m",
+                    "neurokit",
+                    "handle-file",
+                    str(served.path),
+                ],
+                env={
+                    "NEUROKIT_COMMAND": job.command,
+                    "NEUROKIT_REQUEST_ID": job.request_id,
+                    "NEUROKIT_DEADLINE_MS": str(
+                        int((job.deadline - time.monotonic()) * 1000)
+                    ),
+                    "NEUROKIT_MUTATING": "1" if job.mutating else "0",
+                },
+                log=log,
+                stdin=job.stdin,
+                max_answer_bytes=job.max_response_bytes,
+                deadline=job.deadline,
+            )
+        )
+    finally:
+        served.slots.release_slots(count)
+    run = RunResult(exit_code=result.exit_code, answer=result.answer)
+    timed_out = time.monotonic() >= job.deadline
+    return build_reply_from_handler_run(limits, run, timed_out)
+
+
+def _to_tool_result(reply: CallerReply) -> ToolResult:
+    """Returns reply as the ToolResult that ``call_server_command`` reads.
+
+    A refusal always holds a write, None for a read-only command. A
+    success holds one only for a mutating command.
+    """
+    write = None if reply.write is None else str(reply.write)
+    if reply.code is not None:
+        return ToolResult(
+            content=[TextContent(type="text", text=reply.message)],
+            structured_content={"code": reply.code, "write": write},
+            is_error=True,
+        )
+    content = {"result": json.loads(reply.result)}
+    if write is not None:
+        content["write"] = write
+    return ToolResult(structured_content=content)
