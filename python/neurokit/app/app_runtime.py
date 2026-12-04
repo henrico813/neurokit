@@ -155,7 +155,7 @@ class AppTools:
     the server tool that runs it.
     """
 
-    brokers: list[Broker]
+    local_tools: list[Broker]
     server_commands: Mapping[str, "ServerTool"]
 
 
@@ -174,7 +174,7 @@ def load_app_tools(
         environ: The variables that hold each server's URL and token.
 
     Returns:
-        The in-process brokers, in app.toml order, and each command behind
+        The in-process tools, in app.toml order, and each command behind
         an MCP server.
 
     Raises:
@@ -222,7 +222,7 @@ def load_app_tools(
             f"{app_toml}: approve: no command is named "
             f"{', '.join(sorted(unknown))}"
         )
-    return AppTools(brokers=brokers, server_commands=server_commands)
+    return AppTools(local_tools=brokers, server_commands=server_commands)
 
 
 def _load_server_tool(

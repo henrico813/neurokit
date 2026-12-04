@@ -70,7 +70,7 @@ def register_app(ctx: object, settings_path: Path) -> None:
     app = load_app_config(app_dir / "app.toml")
     install = load_install_config(Path(settings["install"]))
     app_tools = load_app_tools(app_dir, app, os.environ)
-    tools = ToolSet(app_tools.brokers)
+    tools = ToolSet(app_tools.local_tools)
     loop = _start_loop_thread()
     server, state = asyncio.run_coroutine_threadsafe(
         _open_app_server(tools, install.data_dir / "kit.db"), loop

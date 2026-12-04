@@ -37,10 +37,10 @@ from pydantic import Field
 
 from neurokit import VERIFIED, Broker, Done
 
-broker = Broker("tv", broker_url_env="TV_URL", max_handlers=1)
+tool = Broker("tv", broker_url_env="TV_URL", max_handlers=1)
 
 
-@broker.command(
+@tool.command(
     title="Open a link",
     mutating=True,
     deadline_ms=5_000,
