@@ -134,7 +134,7 @@ EOF
 - `token_env` names the variable that holds the bot token, never the token itself.
 - `model_key_env` names the variable that holds the model's API key. Hermes picks its built-in provider by that variable, so use the provider's own name, such as `OPENROUTER_API_KEY`.
 - For your own endpoint, add `model_url_env = "MODEL_URL"` below `model`, and set `MODEL_URL` to the endpoint's URL. `model_key_env` is then optional, and its name is yours to pick.
-- `channels` lists the channels where the bot answers in your server. Direct messages reach it from any listed person.
+- `channels` lists the channels where the bot answers in your server. Direct messages reach it from any listed person. The first channel, in text order, becomes Hermes's home channel, so Hermes does not ask for `/sethome`.
 - `start` refuses a file with no `model`, and an `_env` setting whose variable is unset or empty in the shell.
 
 ## Set the secrets

@@ -111,6 +111,8 @@ def _build_config(
         "platform_toolsets": {},
         "agent": {"disabled_toolsets": disabled},
         "memory": {"memory_enabled": False, "user_profile_enabled": False},
+        # Hermes would offer to build a user profile on the first message.
+        "onboarding": {"profile_build": "off"},
         "display": {"busy_input_mode": "queue"},
         "approvals": {"mode": "manual"},
         # The model may send no file from the host.
@@ -167,8 +169,9 @@ def _build_model(install: InstallConfig) -> dict:
 def _build_env(install: InstallConfig, people: People) -> list[str]:
     """Returns .env's lines: bot tokens, allow lists, model URL and key.
 
-    write_profile calls it before any file is written, so a refused secret
-    stops the write.
+    A chat app with channels also gets its first channel ID, in text
+    order, as Hermes's home channel. write_profile calls it before any
+    file is written, so a refused secret or channel stops the write.
 
     Args:
         install: The parsed install.toml.
@@ -176,6 +179,9 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
 
     Returns:
         The lines, each as NAME=value with no newline.
+
+    Raises:
+        ConfigError: When the home channel ID holds a line break.
     """
     lines = []
     for name, chat_app in sorted(install.gateway.chat_apps.items()):
@@ -183,6 +189,11 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
         lines.append(f"{CHAT_APP_BLOCKS[name].token_env}={token}")
         allowed = _list_bare_ids(people, name, admins_only=False)
         lines.append(f"{CHAT_APPS[name].allow_list_env}={','.join(allowed)}")
+        if chat_app.channels:
+            home = min(chat_app.channels)
+            if "\n" in home or "\r" in home:
+                raise ConfigError(f"{name}: a channel holds a line break")
+            lines.append(f"{CHAT_APPS[name].home_channel_env}={home}")
     for model_env in (install.model_url_env, install.gateway.model_key_env):
         if model_env is not None:
             lines.append(f"{model_env}={_read_secret(model_env)}")

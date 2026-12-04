@@ -98,6 +98,7 @@ def _add_other_chat_app(
         ChatApp(
             name="otherchat",
             allow_list_env="OTHER_ALLOWED_USERS",
+            home_channel_env="OTHER_HOME_CHANNEL",
             admin_keys=(),
             own_toolsets=(),
             max_file_bytes=1024,
@@ -222,6 +223,45 @@ class TestStart:
         lines = (profile / ".env").read_text().splitlines()
         assert "DISCORD_ALLOWED_USERS=111,222" in lines
         assert "DISCORD_BOT_TOKEN=sample-token" in lines
+
+    def test_start_turns_off_hermes_setup_prompts(self, tmp_path, capsys):
+        """Hermes gets a home channel and no profile offer.
+
+        Without them the bot offers to build a profile of the user on its
+        first message, and asks for /sethome at the start of each chat.
+        NeuroKit keeps no user profile and runs no cron jobs that would
+        report to a home channel.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(_INSTALL + 'channels = ["555", "444"]\n')
+        profile = tmp_path / "data" / "hermes"
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        config = json.loads((profile / "config.yaml").read_text())
+        assert config["onboarding"] == {"profile_build": "off"}
+        lines = (profile / ".env").read_text().splitlines()
+        assert "DISCORD_HOME_CHANNEL=444" in lines
+
+    def test_start_refuses_channel_with_line_break(self, tmp_path, capsys):
+        """A channel ID with a line break is refused before .env is written.
+
+        The home channel goes into .env, so a line break could add a line
+        such as one that opens the bot to everyone.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(
+            _INSTALL + 'channels = ["1\\nDISCORD_ALLOWED_USERS=*"]\n'
+        )
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert "discord: a channel holds a line break" in err
+        assert not (tmp_path / "data" / "hermes" / ".env").exists()
 
     def test_start_resets_env_to_owner_only(self, tmp_path, capsys):
         """A second start makes .env private again after it was opened.
