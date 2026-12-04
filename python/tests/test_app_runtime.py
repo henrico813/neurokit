@@ -350,6 +350,52 @@ class TestStart:
         assert code == 1
         assert "otherchat:111 is not a valid otherchat user ID" in err
 
+    def test_start_adds_variable_channels_and_home(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """Channels from channels_env join the listed ones in the profile.
+
+        A container that sets its channel only in a variable would
+        otherwise run a bot that answers in every channel, and Hermes
+        would ask for /sethome, since the first channel is its home.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(
+            _INSTALL + 'channels = ["666"]\nchannels_env = "SAMPLE_CHANNELS"\n'
+        )
+        monkeypatch.setenv("SAMPLE_CHANNELS", "555, 444")
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        profile = tmp_path / "data" / "hermes"
+        config = json.loads((profile / "config.yaml").read_text())
+        assert config["discord"]["allowed_channels"] == ["444", "555", "666"]
+        lines = (profile / ".env").read_text().splitlines()
+        assert "DISCORD_HOME_CHANNEL=444" in lines
+
+    def test_start_refuses_bad_channel_in_variable(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A channels_env item that is not a channel ID stops start unshown.
+
+        Hermes reads "*" in its user allow list as everyone, so only real
+        IDs may reach its channel list. The refusal names the item's place,
+        so a mistyped variable never puts a secret in the log.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(_INSTALL + 'channels_env = "SAMPLE_CHANNELS"\n')
+        monkeypatch.setenv("SAMPLE_CHANNELS", "444,*sk-secret")
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert "SAMPLE_CHANNELS: item 2 is not a valid discord" in err
+        assert "sk-secret" not in err
+        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
+
     def test_model_key_stays_out_of_config(
         self, tmp_path, capsys, monkeypatch
     ):

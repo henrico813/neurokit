@@ -115,6 +115,7 @@ ids = ["discord:222"]
 - `name` starts with a lowercase letter and uses only `a-z`, `0-9` and `-`, like the app's name, and each name appears once.
 - `role` is `admin` or `user`. For each chat app in `install.toml`, the check refuses a file with no admin ID on that chat app, since Hermes then lets everyone there use the approval commands `/yolo` and `/approvals`.
 - `ids` holds each chat app ID as `<platform>:<id>`, such as `discord:111`. An ID belongs to one person only.
+- `neurokit app-provider write-people <file> --chat-app discord --ids-env DISCORD_USER_IDS` replaces the file with one person per ID in that variable, such as `111,222`. The first becomes the admin, and each is named after its ID, such as `discord-111`.
 
 ### Edit install.toml
 
@@ -133,4 +134,5 @@ channels = ["9002"]
 - `people` is the path to `people.toml`, by default `~/.config/neurokit/people.toml`; `data_dir` is the folder for the app's own data, kept outside the app folder.
 - Each `[gateway.chat_apps.<name>]` table turns on one chat app, by Hermes's name for it. This version supports `discord`.
 - `token_env` names the variable that holds the bot token, never the token itself. The check refuses a value that is not a variable name, such as a pasted token, without printing it. `channels` lists the channel IDs where the bot answers.
+- `channels_env` names a variable that holds more channel IDs, comma-separated, such as `channels_env = "DISCORD_CHANNEL_ID"`. Its IDs join `channels`, and the check refuses it when the variable is unset or empty. start also refuses an item that is not a channel ID.
 - `model` and `model_url_env` go at the top of the file, and `model_key_env` goes in the `[gateway]` table. The check accepts the file with or without these three settings, but `neurokit app-provider start` needs `model`.

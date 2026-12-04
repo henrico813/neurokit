@@ -263,6 +263,8 @@ class ChatAppInstall(_StrictModel):
     token_env: _TomlEnvName
     # Channel IDs where the bot answers.
     channels: _TomlSet = frozenset()
+    # The name of a variable holding more channel IDs, such as "333,444".
+    channels_env: _TomlEnvName | None = None
 
 
 class GatewayInstall(_StrictModel):
@@ -340,8 +342,9 @@ def load_app_config(path: Path) -> AppConfig:
 def load_install_config(path: Path) -> InstallConfig:
     """Reads install.toml, refusing an unknown field or a bad variable name.
 
-    ``token_env``, ``model_url_env`` and ``model_key_env`` must be variable
-    names, such as ``NOTES_BOT_TOKEN``, so a pasted secret is refused
+    ``token_env``, ``channels_env``, ``model_url_env`` and
+    ``model_key_env`` must be variable names, such as
+    ``NOTES_BOT_TOKEN``, so a pasted secret is refused
     without being printed. A relative people or
     data_dir path is taken from install.toml's folder, and ``~`` is
     expanded.
