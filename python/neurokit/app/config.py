@@ -1,98 +1,206 @@
 """Reads the three files that set one app.
 
 Read ``load_app_config``, ``load_install_config`` and ``load_people``
-first. Each raises ConfigError with one line that names the file, such
-as ``install.toml: hermes.chat_apps.discord.channel: unknown field``.
+first. Each raises ConfigError with one line that starts with the file's
+path, such as ``<path>: gateway.chat_apps.discord.channel: unknown field``.
 """
 
 import re
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 # App and person names, such as notes-app, used with fullmatch.
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
+# A token variable's name, never the token itself, used with fullmatch.
+_TOKEN_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _FORMAT = 1
-_DEFAULT_PEOPLE = "~/.config/neurokit/people.toml"
+DEFAULT_PEOPLE = "~/.config/neurokit/people.toml"
 
 
 class ConfigError(ValueError):
     """A config file that does not load; the message starts with its path."""
 
 
-@dataclass(frozen=True)
-class ToolRef:
-    """One tool the app uses, run in process or behind an MCP server.
+def is_valid_app_or_person_name(name: str) -> bool:
+    """Tells whether name can name an app or a person in a config file."""
 
-    ``path`` is an in-process tool's module file and ``tools_file`` its
-    tools file, each relative to the app folder, such as
-    ``../sample_tools/notes.py``. A tool behind an MCP server has no
-    path; its two fields name the variables holding the server's URL and
-    token.
+    return _NAME.fullmatch(name) is not None
+
+
+def is_valid_env_variable_name(name: str) -> bool:
+    """Tells whether name can name the variable that holds a token."""
+
+    return _TOKEN_ENV.fullmatch(name) is not None
+
+
+class _StrictModel(BaseModel):
+    """Refuses an unknown key and a wrong TOML type; the model is frozen."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+def _check_name(name: str) -> str:
+    """Returns name, or raises when it is not a valid app or person name."""
+
+    if not is_valid_app_or_person_name(name):
+        raise ValueError(
+            f"{name} must start with a lowercase letter and use only "
+            "a-z, 0-9 and -"
+        )
+    return name
+
+
+def _check_token_env(token_env: str) -> str:
+    """Returns token_env, or raises when it is not a variable name."""
+
+    if not is_valid_env_variable_name(token_env):
+        # A bad value can itself be a pasted token, so it is not echoed.
+        raise ValueError(
+            "must be a variable name, such as NOTES_BOT_TOKEN, never "
+            "the token itself"
+        )
+    return token_env
+
+
+def _as_path(raw: object) -> object:
+    """Turns a TOML string into a Path; any other type fails like a str."""
+
+    if isinstance(raw, str):
+        return Path(raw)
+    if isinstance(raw, Path):
+        return raw
+    raise ValueError("Input should be a valid string")
+
+
+def _require_list(raw: object) -> object:
+    """Passes a TOML array on to be checked and built into a frozenset.
+
+    Any other type fails like a list. The elements are checked as strings
+    before the set is built, so an unhashable element fails with a message.
     """
 
-    path: Path | None
-    server_url_env: str | None
-    server_token_env: str | None
-    tools_file: Path
+    if isinstance(raw, (list, tuple, frozenset, set)):
+        return raw
+    raise ValueError("Input should be a valid list")
 
 
-@dataclass(frozen=True)
-class AppConfig:
+def _as_tuple(raw: object) -> object:
+    """Turns a TOML array into a tuple; any other type fails like a list."""
+
+    if isinstance(raw, list):
+        return tuple(raw)
+    if isinstance(raw, tuple):
+        return raw
+    raise ValueError("Input should be a valid list")
+
+
+# TOML gives strings and arrays. _TomlPath and _TomlSet convert them to the
+# public types, which strict mode would not, and the name types only check.
+_TomlPath = Annotated[Path, BeforeValidator(_as_path)]
+_TomlSet = Annotated[
+    frozenset[str], BeforeValidator(_require_list), Field(strict=False)
+]
+_TomlName = Annotated[str, AfterValidator(_check_name)]
+_TomlEnvName = Annotated[str, AfterValidator(_check_token_env)]
+
+
+class ToolRef(_StrictModel):
+    """One tool the app uses, run in process or behind an MCP server.
+
+    ``tools_file`` is the tool's tools file, which every entry needs.
+    ``path`` is an in-process tool's module file. Both are relative to the
+    app folder, such as ``../sample_tools/notes.py``. A tool behind an MCP
+    server has no ``path``; its two fields name the variables holding the
+    server's URL and token.
+    """
+
+    path: _TomlPath | None = None
+    server_url_env: _TomlEnvName | None = None
+    server_token_env: _TomlEnvName | None = None
+    tools_file: _TomlPath
+
+    @model_validator(mode="after")
+    def refuse_mixed_tool_kinds(self) -> "ToolRef":
+        """Refuses an entry that mixes kinds, or sets half a server pair."""
+
+        server_envs = (self.server_url_env, self.server_token_env)
+        in_process = self.path is not None and server_envs == (None, None)
+        on_server = self.path is None and None not in server_envs
+        if not (in_process or on_server):
+            raise ValueError(
+                "set path, or both server_url_env and server_token_env"
+            )
+        return self
+
+
+class AppConfig(_StrictModel):
     """What the app author sets in app.toml.
 
     ``instructions`` goes to the model on every turn. ``skills`` is the
     folder of SKILL.md files, relative to the app folder.
     """
 
-    name: str
+    format: Literal[1]
+    name: _TomlName
     instructions: str
-    tools: tuple[ToolRef, ...]
-    approve: frozenset[str] = frozenset()
-    skills: Path = Path("skills")
+    tools: Annotated[tuple[ToolRef, ...], BeforeValidator(_as_tuple)]
+    approve: _TomlSet = frozenset()
+    skills: _TomlPath = Path("skills")
 
 
-@dataclass(frozen=True)
-class ChatAppInstall:
-    """One [hermes.chat_apps.<name>] table of install.toml."""
+class ChatAppInstall(_StrictModel):
+    """One [gateway.chat_apps.<name>] table of install.toml."""
 
     # The name of the variable that holds the bot token, never the token.
-    token_env: str
+    token_env: _TomlEnvName
     # Channel IDs where the bot answers.
-    channels: frozenset[str] = frozenset()
+    channels: _TomlSet = frozenset()
 
 
-@dataclass(frozen=True)
-class InstallConfig:
+class GatewayInstall(_StrictModel):
+    """The [gateway] table of install.toml."""
+
+    model_key_env: _TomlEnvName | None = None
+    # Chat app name, such as "discord", to its token variable and channels.
+    chat_apps: Mapping[str, ChatAppInstall] = {}
+
+
+class InstallConfig(_StrictModel):
     """What the admin sets in install.toml.
 
-    ``people`` and ``data_dir`` are absolute: a relative path in the file
-    is taken from install.toml's folder.
+    ``people`` and ``data_dir`` are absolute after load_install_config:
+    a relative path in the file is taken from install.toml's folder.
     """
 
-    people: Path
-    data_dir: Path
+    format: Literal[1]
+    people: _TomlPath = Path(DEFAULT_PEOPLE)
+    data_dir: _TomlPath
     model: str | None = None
-    model_url_env: str | None = None
-    model_key_env: str | None = None
-    # Chat app name, such as "discord", to its token variable and channels.
-    chat_apps: Mapping[str, ChatAppInstall] = field(default_factory=dict)
+    model_url_env: _TomlEnvName | None = None
+    gateway: GatewayInstall = Field(default_factory=GatewayInstall)
 
 
-@dataclass(frozen=True)
-class Person:
-    """One name from people.toml, with its role."""
+class Person(_StrictModel):
+    """One name from people.toml, with its role and chat app IDs."""
 
-    name: str
+    name: _TomlName
     role: Literal["admin", "user"]
+    ids: Annotated[tuple[str, ...], BeforeValidator(_as_tuple)]
 
 
-@dataclass(frozen=True)
-class People:
+class People(_StrictModel):
     """The people file: each ``<platform>:<id>`` maps to one person.
 
     A class, not a dict of persons, so a function that takes People says
@@ -102,39 +210,20 @@ class People:
     by_platform_id: Mapping[str, Person]
 
 
+class _PeopleToml(_StrictModel):
+    """people.toml as TOML gives it, before the IDs are mapped."""
+
+    format: Literal[1]
+    people: list[Person]
+
+
 def load_app_config(path: Path) -> AppConfig:
     """Reads app.toml, refusing an unknown field, a bad name or tool entry.
 
     A tool entry sets path, or both server_url_env and server_token_env.
     """
 
-    model = _read_toml(path, _AppModel)
-    _refuse_bad_name(path, "name", model.name)
-    tools = []
-    for index, tool in enumerate(model.tools):
-        server_envs = (tool.server_url_env, tool.server_token_env)
-        in_process = tool.path is not None and server_envs == (None, None)
-        on_server = tool.path is None and None not in server_envs
-        if not (in_process or on_server):
-            raise ConfigError(
-                f"{path}: tools.{index}: set path, or both server_url_env "
-                "and server_token_env"
-            )
-        tools.append(
-            ToolRef(
-                path=None if tool.path is None else Path(tool.path),
-                server_url_env=tool.server_url_env,
-                server_token_env=tool.server_token_env,
-                tools_file=Path(tool.tools_file),
-            )
-        )
-    return AppConfig(
-        name=model.name,
-        instructions=model.instructions,
-        tools=tuple(tools),
-        approve=frozenset(model.approve),
-        skills=Path(model.skills),
-    )
+    return _read_toml(path, AppConfig)
 
 
 def load_install_config(path: Path) -> InstallConfig:
@@ -146,42 +235,31 @@ def load_install_config(path: Path) -> InstallConfig:
     expanded.
     """
 
-    model = _read_toml(path, _InstallModel)
-    return InstallConfig(
-        people=_resolve_path(path, model.people),
-        data_dir=_resolve_path(path, model.data_dir),
-        model=model.model,
-        model_url_env=model.model_url_env,
-        model_key_env=model.hermes.model_key_env,
-        chat_apps={
-            name: ChatAppInstall(
-                token_env=chat_app.token_env,
-                channels=frozenset(chat_app.channels),
-            )
-            for name, chat_app in model.hermes.chat_apps.items()
-        },
+    config = _read_toml(path, InstallConfig)
+    return config.model_copy(
+        update={
+            "people": _resolve_path(path, config.people),
+            "data_dir": _resolve_path(path, config.data_dir),
+        }
     )
 
 
 def load_people(path: Path) -> People:
     """Reads the host's people.toml, refusing a name or ID listed twice.
 
-    It also refuses an ID not in ``<platform>:<id>`` form and a bad name,
-    such as ``2nd-friend``.
+    It also refuses an ID not in ``<platform>:<id>`` form; the ``Person``
+    model refuses a bad name, such as ``2nd-friend``, as the file loads.
     """
 
-    model = _read_toml(path, _PeopleModel)
     by_platform_id: dict[str, Person] = {}
     names: set[str] = set()
-    for index, entry in enumerate(model.people):
+    for index, entry in enumerate(_read_toml(path, _PeopleToml).people):
         where = f"people.{index}"
-        _refuse_bad_name(path, f"{where}.name", entry.name)
         if entry.name in names:
             raise ConfigError(
                 f"{path}: {where}.name: {entry.name} is listed twice"
             )
         names.add(entry.name)
-        person = Person(name=entry.name, role=entry.role)
         for platform_id in entry.ids:
             platform, _, chat_id = platform_id.partition(":")
             if not platform or not chat_id:
@@ -193,74 +271,8 @@ def load_people(path: Path) -> People:
                 raise ConfigError(
                     f"{path}: {where}.ids: {platform_id} is listed twice"
                 )
-            by_platform_id[platform_id] = person
+            by_platform_id[platform_id] = entry
     return People(by_platform_id=by_platform_id)
-
-
-class _StrictModel(BaseModel):
-    """Refuses an unknown key and a value of the wrong TOML type."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-
-class _ToolModel(_StrictModel):
-    """One [[tools]] entry of app.toml."""
-
-    path: str | None = None
-    server_url_env: str | None = None
-    server_token_env: str | None = None
-    tools_file: str
-
-
-class _AppModel(_StrictModel):
-    """app.toml as TOML gives it."""
-
-    format: Literal[1]
-    name: str
-    instructions: str
-    tools: list[_ToolModel]
-    approve: list[str] = []
-    skills: str = "skills"
-
-
-class _ChatAppModel(_StrictModel):
-    """One [hermes.chat_apps.<name>] table."""
-
-    token_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    channels: list[str] = []
-
-
-class _HermesModel(_StrictModel):
-    """The [hermes] table of install.toml."""
-
-    model_key_env: str | None = None
-    chat_apps: dict[str, _ChatAppModel] = {}
-
-
-class _InstallModel(_StrictModel):
-    """install.toml as TOML gives it."""
-
-    format: Literal[1]
-    people: str = _DEFAULT_PEOPLE
-    data_dir: str
-    model: str | None = None
-    model_url_env: str | None = None
-    hermes: _HermesModel = Field(default_factory=_HermesModel)
-
-
-class _PersonModel(_StrictModel):
-    """One [[people]] entry of people.toml."""
-
-    name: str
-    role: Literal["admin", "user"]
-    ids: list[str]
-
-
-class _PeopleModel(_StrictModel):
-    """people.toml as TOML gives it."""
-
-    format: Literal[1]
-    people: list[_PersonModel]
 
 
 def _read_toml[M: _StrictModel](path: Path, model: type[M]) -> M:
@@ -292,26 +304,17 @@ def _read_toml[M: _StrictModel](path: Path, model: type[M]) -> M:
         problem = (
             "unknown field"
             if first["type"] == "extra_forbidden"
-            else first["msg"]
+            # pydantic prefixes a validator's message with its own words.
+            else first["msg"].removeprefix("Value error, ")
         )
         raise ConfigError(f"{path}: {where}: {problem}") from error
 
 
-def _refuse_bad_name(path: Path, where: str, name: str) -> None:
-    """Raises ConfigError when name does not match _NAME."""
-
-    if not _NAME.fullmatch(name):
-        raise ConfigError(
-            f"{path}: {where}: {name} must start with a lowercase letter "
-            "and use only a-z, 0-9 and -"
-        )
-
-
-def _resolve_path(install_path: Path, raw: str) -> Path:
+def _resolve_path(install_path: Path, raw: Path) -> Path:
     """Expands ``~`` and takes a relative path from install.toml's folder."""
 
     try:
-        path = Path(raw).expanduser()
+        path = raw.expanduser()
     except RuntimeError as error:
         raise ConfigError(
             f"{install_path}: {raw}: cannot find the home folder"

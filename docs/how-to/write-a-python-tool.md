@@ -10,15 +10,16 @@ A tool has two halves. The broker side runs in the broker container, holds the t
 
 ## Install
 
-You need Python 3.12 or later. This installs the library and the `neurokit` command:
+You need Python 3.12 or later and [uv](https://docs.astral.sh/uv/) 0.5.29 or later, which `uv init --bare` needs. Run these commands in your tool's folder; they make it a uv project and install the library and the `neurokit` command into it:
 
 ```sh
 nk=github.com/henrico813/neurokit
 url=https://$nk/archive/v1.0.0.tar.gz
-pip install "$url#subdirectory=python"
+uv init --bare --python 3.12 .
+uv add "$url#subdirectory=python"
 ```
 
-`neurokit.call` sends from inside your own process, so it needs nothing on `PATH`. `serve_broker` runs each handler with the `python3` on `PATH`, which must have the library installed, such as an activated virtual environment's.
+`neurokit.call` sends from inside your own process, so it needs nothing on `PATH`. `serve_broker` runs each handler with the `python3` on `PATH`, which must have the library installed, so run your commands with `uv run`.
 
 ## Write the commands
 
@@ -112,7 +113,8 @@ A command with `mutating=True` changes something outside the broker, so it must 
 The broker and the caller both read the tool's `manifest.json`. Generate it from the module, and commit it next to the code:
 
 ```sh
-python -m neurokit manifest notes manifest.json
+uv run python -m neurokit manifest \
+  notes manifest.json
 ```
 
 Run this again after you change a command, its arguments or a limit. In the broker container, run `neurokit serve manifest.json` from the folder that holds `notes.py`. The `python3` that serve runs needs neurokit installed, and `NOTES_DIR` must be set.
@@ -211,8 +213,9 @@ def test_missing_note_reads_as_none(broker):
     assert notes_cli.read("todo") is None
 ```
 
-Run the tests from the folder that holds `notes.py`, because the broker's handlers import it from there:
+Add pytest as a dev dependency, then run the tests from the folder that holds `notes.py`, because the broker's handlers import it from there:
 
 ```sh
-python -m pytest test_notes.py
+uv add --dev pytest
+uv run python -m pytest test_notes.py
 ```

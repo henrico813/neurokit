@@ -38,7 +38,7 @@ A mutation that gets no usable reply after connecting is `change-unknown`, becau
 
 ## Python tools
 
-`python/neurokit` is a Python library for writing a tool as plain functions. It writes the tool's manifest and answers the broker's requests, so the tool has no code of its own for either. `pip install ./python` installs the library and the `neurokit` command; it needs Python 3.12 or later, brings pydantic, and shows in pip as `neurokit-broker`.
+`python/neurokit` is a Python library for writing a tool as plain functions; it writes the tool's manifest and answers the broker's requests, so the tool has no code of its own for either. uv installs the library with the `neurokit` command and pydantic. The distribution is `neurokit-broker`, and it needs Python 3.12 or later.
 
 [Write a Python tool](docs/how-to/write-a-python-tool.md) builds a small tool from start to finish: its commands, its manifest, a caller and tests against a real broker.
 
@@ -119,11 +119,11 @@ with serve_broker("manifest.json") as url:
 
 ## App provider mode
 
-App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. This version only checks the app's setup. It does not install or start Hermes, or check that it is installed.
+App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. This version can set up and check an app. It does not install or start Hermes, or check that it is installed.
 
 You need neurokit installed with Python 3.12 or later.
 
-`neurokit app-provider check <app folder>` reads the app's `app.toml`, the admin's `install.toml` and the host's `people.toml`, and prints one line per problem. [Check an app](docs/how-to/check-an-app.md) writes the three files and runs the check, step by step.
+`neurokit app-provider init <app folder> --chat-app <name> --token-env <VAR> --admin-id <id>` writes `app.toml` and `install.toml`, plus `people.toml` only if the host has none, then checks them. `neurokit app-provider check <app folder>` reads the same three files and prints one line per problem. [Set up and check an app](docs/how-to/check-an-app.md) runs init and fixes what the check reports, step by step.
 
 `neurokit --help` lists every subcommand with one line on what it does.
 
@@ -148,7 +148,7 @@ The distribution is `neurokit-broker`, and its command is `neurokit`. Each part 
 - `python/neurokit/cli`: the `neurokit` command: `app-provider`, `serve`, `run`, `call`, `help`, `health`, `tools` and `mcp`.
 - `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
 - `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
-- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check`.
+- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check` and `init`.
 - `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
 - `python/neurokit/hermes`: the Hermes side: `CHAT_APPS`, the one table that names a chat app.
 - `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check tests run on.
@@ -158,9 +158,11 @@ Modules import in one direction only. `python/tests/test_imports.py` lists what 
 
 ## Moving from v0.1.0
 
-`v1.0.0` replaces the Go binary with the Python package. Install it with pip, as the Install section of `docs/how-to/write-a-python-tool.md` shows, and the `neurokit` command arrives with the library. Never install by the bare name `neurokit`, which an unrelated PyPI project uses.
+`v1.0.0` replaces the Go binary with the Python package. Install it with uv, as the Install section of `docs/how-to/write-a-python-tool.md` shows, and the `neurokit` command arrives with the library. Never install by the bare name `neurokit`, which an unrelated PyPI project uses.
 
-A caller that only runs the `neurokit` command may use `uv tool install`, which keeps the library in an environment of its own. A broker container needs pip instead, into the `python3` that runs its handlers, because a handler built with the library runs as `python3 -m neurokit handle`.
+A caller that only runs the `neurokit` command may use `uv tool install`, which keeps the library in an environment of its own. A broker container must instead install the library inside the `python3` that runs its handlers, because a handler built with the library runs as `python3 -m neurokit handle`.
+
+In the image, run `uv init --bare` and `uv add` the library, then put the environment's `bin` folder first on `PATH`. `test/container/Dockerfile` does this.
 
 Manifests and handler programs do not change. Scripts that call `run` or `serve` need two dashes on each flag, so `-listen` becomes `--listen`. A flag value that starts with `-` goes after an equals sign, as in `--name=-x`.
 
@@ -168,14 +170,14 @@ To go back, run the Install commands of `docs/how-to/write-a-python-tool.md` at 
 
 ## Development
 
-Run the same checks as CI. Install the package in editable mode with pytest and ruff, then lint, format-check and test:
+Run lint, the format check and the tests, all with uv. CI's python job runs these commands too, but it runs the tests twice, once without the `mcp` extra:
 
 ```sh
-pip install -e "./python[mcp]" \
-  pytest==9.1.1 ruff==0.14.14
-ruff check python
-ruff format --check python
-python -m pytest python/tests
+uvx ruff@0.14.14 check python
+uvx ruff@0.14.14 format --check python
+uv run --with-editable "./python[mcp]" \
+  --with pytest==9.1.1 \
+  python -m pytest python/tests
 ```
 
 The pytest and ruff pins follow the python job in `.github/workflows/ci.yml`, so a new release cannot change the checks. That job also pins fastmcp and pydantic; install its versions too when a test here disagrees with CI. CI runs the checks on every pull request and every push to `main`.

@@ -18,23 +18,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      # uv uses the runner's Python 3.12, or downloads it when missing.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-      # pydantic, pytest and ruff are pinned, so a new release cannot change
-      # the checks. pydantic is the oldest version a tool image may keep.
-      - run: pip install ./python pydantic==2.11.9 pytest==9.1.1 ruff==0.14.14
-      - run: ruff check python
-      - run: ruff format --check python
+          version: "0.9.5"
+      # uv, pydantic, pytest and ruff are pinned, so a new release cannot
+      # change the checks. pydantic is the oldest version a tool image may
+      # keep.
+      - run: uvx ruff@0.14.14 check python
+      - run: uvx ruff@0.14.14 format --check python
       # The app and mcp command tests need the mcp extra, which a later step
       # installs.
       - run: >-
+          uv run --isolated --python 3.12 --with-editable ./python
+          --with pydantic==2.11.9 --with pytest==9.1.1
           python -m pytest python/tests
           --ignore=python/tests/test_app_calls.py
           --ignore=python/tests/test_mcp_command.py
       # fastmcp needs pydantic 2.12 or later.
-      - run: pip install "./python[mcp]" fastmcp==4.2.6 pydantic==2.14.4
-      - run: python -m pytest python/tests
+      - run: >-
+          uv run --isolated --python 3.12 --with-editable "./python[mcp]"
+          --with fastmcp==4.2.6 --with pydantic==2.14.4 --with pytest==9.1.1
+          python -m pytest python/tests
 
   container:
     runs-on: ubuntu-24.04

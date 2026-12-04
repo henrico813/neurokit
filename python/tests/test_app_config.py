@@ -1,5 +1,6 @@
 """Tests for the loaders of app.toml, install.toml and people.toml."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from neurokit.app.config import (
     AppConfig,
     ChatAppInstall,
     ConfigError,
+    GatewayInstall,
     InstallConfig,
     People,
     Person,
@@ -57,8 +59,8 @@ class TestConfig:
     ):
         """An app or person named 2nd-name is refused at load, naming the file.
 
-        The default install path uses the app name, so a bad name must stop
-        the load.
+        One rule covers both files. For an app it also keeps the default
+        install path, which is built from the app name, to plain letters.
         """
 
         path = tmp_path / "config.toml"
@@ -73,29 +75,161 @@ class TestConfig:
         )
 
     @pytest.mark.parametrize(
-        "load, text",
+        "load, text, field",
         [
             pytest.param(
-                load_app_config, _SAMPLE_APP_TOML.read_text(), id="app.toml"
+                load_app_config,
+                'colour = "blue"\n' + _SAMPLE_APP_TOML.read_text(),
+                "colour",
+                id="app.toml",
             ),
-            pytest.param(load_install_config, _INSTALL, id="install.toml"),
-            pytest.param(load_people, _PEOPLE, id="people.toml"),
+            pytest.param(
+                load_install_config,
+                'colour = "blue"\n' + _INSTALL,
+                "colour",
+                id="install.toml",
+            ),
+            pytest.param(
+                load_people,
+                'colour = "blue"\n' + _PEOPLE,
+                "colour",
+                id="people.toml",
+            ),
+            pytest.param(
+                load_install_config,
+                _INSTALL
+                + """
+[gateway.chat_apps.discord]
+token_env = "T"
+channel = ["1"]
+""",
+                "gateway.chat_apps.discord.channel",
+                id="install.toml-nested-table",
+            ),
         ],
     )
-    def test_unknown_config_field_is_refused(self, load, text, tmp_path):
-        """A misspelled top-level field is refused with its name.
+    def test_unknown_config_field_is_refused(
+        self, load, text, field, tmp_path
+    ):
+        """A misspelled field is refused with its name, however nested.
 
         A field the loader ignored would leave a setting quietly unset,
         and the admin would not learn why the app behaves differently.
         """
 
         path = tmp_path / "config.toml"
-        path.write_text('colour = "blue"\n' + text)
+        path.write_text(text)
 
         with pytest.raises(ConfigError) as refused:
             load(path)
 
-        assert str(refused.value) == f"{path}: colour: unknown field"
+        assert str(refused.value) == f"{path}: {field}: unknown field"
+
+    @pytest.mark.parametrize(
+        "table, where, value",
+        [
+            pytest.param(
+                "[gateway.chat_apps.discord]\ntoken_env = {}",
+                "gateway.chat_apps.discord.token_env",
+                "T\n",
+                id="newline",
+            ),
+            pytest.param(
+                "[gateway.chat_apps.discord]\ntoken_env = {}",
+                "gateway.chat_apps.discord.token_env",
+                "MTE4.Gx7-pasted.token",
+                id="pasted-token",
+            ),
+            pytest.param(
+                "[gateway]\nmodel_key_env = {}",
+                "gateway.model_key_env",
+                "sk-pasted.key",
+                id="pasted-model-key",
+            ),
+        ],
+    )
+    def test_load_install_refuses_unechoed_env_name(
+        self, table, where, value, tmp_path
+    ):
+        """A variable name setting that is not a name is refused, unechoed.
+
+        A pattern ending in $ matches before a trailing newline, so
+        ``"T\\n"`` once passed the check that a pasted bot token fails.
+        The refusal names the field but not the value, which may be a secret.
+        """
+
+        path = tmp_path / "install.toml"
+        path.write_text(
+            _INSTALL + "\n" + table.format(json.dumps(value)) + "\n"
+        )
+
+        with pytest.raises(ConfigError) as refused:
+            load_install_config(path)
+
+        message = str(refused.value)
+        assert where in message
+        assert value not in message
+
+    @pytest.mark.parametrize(
+        "load, text, where",
+        [
+            pytest.param(
+                load_app_config,
+                _SAMPLE_APP_TOML.read_text().replace(
+                    "[[tools]]", "approve = [[1]]\n\n[[tools]]"
+                ),
+                "approve.0",
+                id="app-approve",
+            ),
+            pytest.param(
+                load_install_config,
+                _INSTALL
+                + """
+[gateway.chat_apps.discord]
+token_env = "T"
+channels = [{ a = 1 }]
+""",
+                "gateway.chat_apps.discord.channels.0",
+                id="install-channels",
+            ),
+        ],
+    )
+    def test_loaders_refuse_non_string_set_element(
+        self, load, text, where, tmp_path
+    ):
+        """A list holding a non-string is refused in one line, not a crash.
+
+        Elements that cannot be hashed once raised a TypeError out of the
+        loader, so check and init printed a traceback instead of the file
+        and field to fix.
+        """
+
+        path = tmp_path / "config.toml"
+        path.write_text(text)
+
+        with pytest.raises(ConfigError) as refused:
+            load(path)
+
+        assert str(refused.value) == (
+            f"{path}: {where}: Input should be a valid string"
+        )
+
+    def test_config_refuses_newer_format(self, tmp_path):
+        """A file with format = 2 is refused by its number, not a field.
+
+        An admin with a file from a newer neurokit must learn the install
+        is old, not that some field is unknown.
+        """
+
+        path = tmp_path / "install.toml"
+        path.write_text(_INSTALL.replace("format = 1", "format = 2"))
+
+        with pytest.raises(ConfigError) as refused:
+            load_install_config(path)
+
+        assert str(refused.value) == (
+            f"{path}: format is 2; this neurokit reads only format = 1"
+        )
 
     @pytest.mark.parametrize(
         "tool_fields",
@@ -135,12 +269,13 @@ class TestConfig:
         )
         assert str(refused.value) == message
 
-    def test_loaders_return_every_field_as_written(self, tmp_path):
-        """Each loader returns every field of a full file as written.
+    def test_loaders_return_every_field_of_file(self, tmp_path):
+        """Each loader returns every field of a full file, paths resolved.
 
-        Later code reads tools, channels and people only through these
-        results, so a dropped or swapped field would break it with no
-        refusal at load.
+        Later code reads tools, channels, people and the model settings
+        only through these results, so a dropped or swapped field would
+        break it with no refusal at load. Install paths come back absolute,
+        taken from install.toml's folder.
         """
 
         app_toml = tmp_path / "app.toml"
@@ -166,8 +301,13 @@ tools_file = "fetch.tools.json"
             """format = 1
 people = "people.toml"
 data_dir = "data"
+model = "some-model"
+model_url_env = "MODEL_URL"
 
-[hermes.chat_apps.discord]
+[gateway]
+model_key_env = "MODEL_KEY"
+
+[gateway.chat_apps.discord]
 token_env = "NOTES_BOT_TOKEN"
 channels = ["333", "444"]
 """
@@ -180,17 +320,15 @@ channels = ["333", "444"]
         people = load_people(people_toml)
 
         assert app == AppConfig(
+            format=1,
             name="notes-app",
             instructions="Keep notes.",
             tools=(
                 ToolRef(
                     path=Path("../sample_tools/notes.py"),
-                    server_url_env=None,
-                    server_token_env=None,
                     tools_file=Path("notes.tools.json"),
                 ),
                 ToolRef(
-                    path=None,
                     server_url_env="FETCH_SERVER_URL",
                     server_token_env="FETCH_SERVER_TOKEN",
                     tools_file=Path("fetch.tools.json"),
@@ -200,48 +338,27 @@ channels = ["333", "444"]
             skills=Path("my-skills"),
         )
         assert install == InstallConfig(
+            format=1,
             people=tmp_path / "people.toml",
             data_dir=tmp_path / "data",
-            chat_apps={
-                "discord": ChatAppInstall(
-                    token_env="NOTES_BOT_TOKEN",
-                    channels=frozenset({"333", "444"}),
-                )
-            },
+            model="some-model",
+            model_url_env="MODEL_URL",
+            gateway=GatewayInstall(
+                model_key_env="MODEL_KEY",
+                chat_apps={
+                    "discord": ChatAppInstall(
+                        token_env="NOTES_BOT_TOKEN",
+                        channels=frozenset({"333", "444"}),
+                    )
+                },
+            ),
         )
-        admin = Person(name="admin", role="admin")
+        admin = Person(name="admin", role="admin", ids=("discord:111",))
         assert people == People(by_platform_id={"discord:111": admin})
 
 
 class TestInstall:
     """The rules only install.toml has."""
-
-    def test_model_settings_are_kept(self, tmp_path):
-        """An install.toml with all three model settings loads as written.
-
-        The how-to says check accepts the file with or without each of
-        the three, so a loader that dropped a field would refuse a good
-        file with "unknown field".
-        """
-
-        path = tmp_path / "install.toml"
-        path.write_text(
-            """format = 1
-people = "people.toml"
-data_dir = "data"
-model = "some-model"
-model_url_env = "MODEL_URL"
-
-[hermes]
-model_key_env = "MODEL_KEY"
-"""
-        )
-
-        config = load_install_config(path)
-
-        assert config.model == "some-model"
-        assert config.model_url_env == "MODEL_URL"
-        assert config.model_key_env == "MODEL_KEY"
 
     def test_people_path_defaults_to_config_folder(
         self, tmp_path, monkeypatch

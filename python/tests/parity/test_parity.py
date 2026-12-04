@@ -1249,7 +1249,9 @@ def find_neurokit_script() -> list[str]:
 
     script = Path(sysconfig.get_path("scripts")) / "neurokit"
     if not script.exists():
-        pytest.fail(f"{script} is missing; run pip install -e ./python")
+        pytest.fail(
+            f"{script} is missing; run with uv run --with-editable ./python"
+        )
     return [str(script)]
 
 

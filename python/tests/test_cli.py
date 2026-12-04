@@ -758,7 +758,9 @@ class TestHealthCommand:
         env = {**os.environ, "PYTHONPATH": str(PY_DIR)}
 
         script = Path(sysconfig.get_path("scripts")) / "neurokit"
-        assert script.exists(), f"{script} is missing; pip install -e ./python"
+        assert script.exists(), (
+            f"{script} is missing; run with uv run --with-editable ./python"
+        )
 
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         finished = subprocess.run(

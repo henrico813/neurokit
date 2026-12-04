@@ -9,11 +9,14 @@ import sys
 from collections.abc import Sequence
 
 USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
+       neurokit app-provider init <app folder> --chat-app <name>
+           --token-env <VAR> --admin-id <id> [--channel <id>]...
+           [--install <file>]
        neurokit serve|run|call|help|health <manifest> ...
        neurokit tools <module file>
        neurokit mcp --person <name> --app <name> --db <kit.db> <tool file>...
 
-app-provider  app provider mode: check an app people use through a chat app
+app-provider  app provider mode: set up or check an app in a chat app
 serve         start a broker, which runs a tool's commands for callers
 run           send one command to a broker, with flags
 call          send one command to a broker, with JSON arguments
