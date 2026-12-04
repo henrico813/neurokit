@@ -33,10 +33,10 @@ USAGE = (
 def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     """Serves the tool files until the client closes stdin.
 
-    Each call runs as --person through --app, with way in chat, and keeps
-    tool state and audit rows in --db. Only trusted config, never model
-    text, may set these flags. Returns 2 after USAGE and 1 after
-    ``neurokit mcp: <reason>``, such as a tool that needs approval.
+    Each call runs as --person through --app, marked as made in a chat,
+    and keeps tool state and audit rows in --db. Only trusted config,
+    never model text, may set these flags. Returns 2 after USAGE and 1
+    after ``neurokit mcp: <reason>``, such as a tool that needs approval.
     """
     parser = FlagParser("neurokit mcp")
     parser.add_argument("--person", required=True)

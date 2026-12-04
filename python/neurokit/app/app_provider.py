@@ -1,0 +1,450 @@
+"""App provider mode, which runs an app for people in a chat app.
+
+This version has two subcommands, ``check`` and ``init``. Read
+``main`` and ``check_app`` first.
+"""
+
+import contextlib
+import os
+from argparse import Namespace
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TextIO
+
+from neurokit.app.config import (
+    DEFAULT_PEOPLE,
+    ConfigError,
+    InstallConfig,
+    People,
+    is_valid_app_or_person_name,
+    is_valid_env_variable_name,
+    load_app_config,
+    load_install_config,
+    load_people,
+)
+from neurokit.cli.flags import FlagError, FlagParser
+from neurokit.hermes.profile import CHAT_APPS
+
+_CHECK_PROG = "neurokit app-provider check"
+_INIT_PROG = "neurokit app-provider init"
+_USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
+       neurokit app-provider init <app folder> --chat-app <name>
+           --token-env <VAR> --admin-id <id> [--channel <id>]...
+           [--install <file>]
+
+Checks or sets up the files an app people use through a chat app needs.
+
+In app provider mode, neurokit runs an app on Hermes, and people use
+the app through a chat app, such as Discord."""
+_CHECK_USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
+Checks the app folder's app.toml, the install.toml and the people.toml
+that file names, and prints one line per problem. Without --install it
+reads ~/.config/neurokit-apps/<app name>/install.toml. It does not
+check that Hermes is installed.
+
+In app provider mode, neurokit runs an app on Hermes, and people use
+the app through a chat app, such as Discord."""
+_INIT_USAGE = """usage: neurokit app-provider init <app folder> --chat-app <name>
+           --token-env <VAR> --admin-id <id> [--channel <id>]...
+           [--install <file>]
+Writes app.toml in the app folder, whose name becomes the app name,
+and install.toml under ~/.config/neurokit-apps/<app name>/ or at
+--install; a missing app folder is created. When the host has no
+people.toml yet, writes one holding the one admin named by
+--admin-id; otherwise leaves it untouched. Refuses, writing nothing,
+a bad folder name or flag value, an existing app.toml or install.toml,
+or an --install that names app.toml or people.toml, so it never
+overwrites a setup. Then runs the check and prints its lines."""
+
+# The starting files init writes; the admin edits them afterwards. Each
+# value, and the chat app key in the table header, goes through
+# _quote_toml_string, because TOML rejects some raw text.
+_APP_TOML = """format = 1
+name = {name}
+instructions = "Describe what this app does."
+tools = []
+"""
+_INSTALL_TOML = """format = 1
+people = {people}
+data_dir = {data_dir}
+
+[gateway.chat_apps.{chat_app}]
+token_env = {token_env}
+channels = [{channels}]
+"""
+_PEOPLE_TOML = """format = 1
+
+[[people]]
+name = "admin"
+role = "admin"
+ids = [{platform_id}]
+"""
+
+# The model reads the instructions on every turn, so each byte costs
+# tokens on every message.
+_MAX_INSTRUCTIONS_BYTES = 8 * 1024
+
+_EXIT_SUCCESS = 0
+_EXIT_REFUSAL = 1
+_EXIT_USAGE_ERROR = 2
+
+
+@dataclass(frozen=True)
+class CheckReport:
+    """The lines ``neurokit app-provider check`` prints, split by kind.
+
+    The command exits 1 when ``refusals`` holds a line, and 0 otherwise,
+    even with warnings.
+    """
+
+    refusals: tuple[str, ...]
+    warnings: tuple[str, ...]
+
+
+def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
+    """Returns one line per setup problem, each a refusal or a warning.
+
+    Files are checked in order, and one that does not load ends the check
+    with one line naming that file. The admin fixes it and runs check
+    again. Nothing here checks that Hermes is installed.
+    """
+
+    try:
+        app = load_app_config(app_dir / "app.toml")
+        if install_path is None:
+            install_path = _resolve_default_install(app.name)
+        else:
+            install_path = Path(install_path).expanduser()
+        install = load_install_config(install_path)
+        people = load_people(install.people)
+    except ConfigError as error:
+        return CheckReport((str(error),), ())
+    refusals = _find_chat_app_problems(install_path, install, people)
+    warnings = []
+    size = len(app.instructions.encode())
+    if size > _MAX_INSTRUCTIONS_BYTES:
+        warnings.append(
+            f"{app_dir / 'app.toml'}: instructions are {size} bytes, over "
+            f"the {_MAX_INSTRUCTIONS_BYTES}-byte limit; the model reads "
+            "them on every turn"
+        )
+    return CheckReport(tuple(refusals), tuple(warnings))
+
+
+def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
+    """Runs ``neurokit app-provider <subcommand>``; returns its exit code.
+
+    A refusal returns 1. A usage mistake prints the usage on stderr and
+    returns 2; ``--help`` prints it on stdout and returns 0.
+    """
+
+    args = list(argv)
+    if args[:1] == ["check"]:
+        return _run_check(args[1:], stdout, stderr)
+    if args[:1] == ["init"]:
+        return _run_init(args[1:], stdout, stderr)
+    if args[-1:] in (["-h"], ["--help"]):
+        print(_USAGE, file=stdout)
+        return _EXIT_SUCCESS
+    print(_USAGE, file=stderr)
+    return _EXIT_USAGE_ERROR
+
+
+def _run_check(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
+    """Runs ``app-provider check``; returns its exit code."""
+
+    if args[-1:] in (["-h"], ["--help"]):
+        print(_CHECK_USAGE, file=stdout)
+        return _EXIT_SUCCESS
+    parser = FlagParser(_CHECK_PROG)
+    parser.add_argument("app_dir", metavar="<app folder>", type=Path)
+    parser.add_argument("--install", type=Path)
+    try:
+        flags = parser.parse_args(args)
+    except FlagError as error:
+        print(f"{_CHECK_PROG}: {error}", file=stderr)
+        print(_CHECK_USAGE, file=stderr)
+        return _EXIT_USAGE_ERROR
+    report = check_app(flags.app_dir, flags.install)
+    return _print_report(_CHECK_PROG, flags.app_dir, report, stdout, stderr)
+
+
+def _run_init(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
+    """Runs ``app-provider init``; returns its exit code."""
+
+    if args[-1:] in (["-h"], ["--help"]):
+        print(_INIT_USAGE, file=stdout)
+        return _EXIT_SUCCESS
+    parser = FlagParser(_INIT_PROG)
+    parser.add_argument("app_dir", metavar="<app folder>", type=Path)
+    parser.add_argument("--chat-app", required=True)
+    parser.add_argument("--token-env", required=True)
+    parser.add_argument("--admin-id", required=True)
+    parser.add_argument("--channel", action="append", default=[])
+    parser.add_argument("--install", type=Path)
+    try:
+        flags = parser.parse_args(args)
+    except FlagError as error:
+        print(f"{_INIT_PROG}: {error}", file=stderr)
+        print(_INIT_USAGE, file=stderr)
+        return _EXIT_USAGE_ERROR
+    return _init_app(flags, stdout, stderr)
+
+
+def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
+    """Writes the app's files, then runs the check on what it wrote.
+
+    Refuses and writes nothing when the folder's name or a flag value is
+    bad, or app.toml or install.toml already exists. A failed write removes
+    what this run created, so the same command can be run again. Returns the
+    check's exit code, so an unset token variable returns 1 after the writes.
+    """
+
+    # resolve() names the real folders for "init ." and "init ..".
+    app_dir = flags.app_dir.resolve()
+    name = app_dir.name
+    refusal = _find_flag_refusal(flags, name)
+    if refusal is not None:
+        print(f"{_INIT_PROG}: {refusal}", file=stderr)
+        return _EXIT_REFUSAL
+    app_path = app_dir / "app.toml"
+    people_path = Path(DEFAULT_PEOPLE).expanduser()
+    install_path = (
+        _resolve_default_install(name)
+        if flags.install is None
+        else Path(flags.install).expanduser()
+    )
+    if install_path.resolve() in (app_path.resolve(), people_path.resolve()):
+        print(
+            f"{_INIT_PROG}: --install {install_path} is the file init "
+            "writes app.toml or people.toml to; pick another path",
+            file=stderr,
+        )
+        return _EXIT_REFUSAL
+    for path in (app_path, install_path):
+        if os.path.lexists(path):
+            print(f"{_INIT_PROG}: {path} already exists", file=stderr)
+            return _EXIT_REFUSAL
+    files = [
+        (app_path, _APP_TOML.format(name=_quote_toml_string(name))),
+        (install_path, _render_install_toml(flags, name)),
+    ]
+    keeps_people = os.path.lexists(people_path)
+    if not keeps_people:
+        platform_id = f"{flags.chat_app}:{flags.admin_id}"
+        files.append(
+            (
+                people_path,
+                _PEOPLE_TOML.format(
+                    platform_id=_quote_toml_string(platform_id)
+                ),
+            )
+        )
+    try:
+        _write_new_files(files)
+    except FileExistsError as error:
+        print(f"{_INIT_PROG}: {error.filename} already exists", file=stderr)
+        return _EXIT_REFUSAL
+    except OSError as error:
+        print(
+            f"{_INIT_PROG}: cannot write {error.filename}: {error.strerror}",
+            file=stderr,
+        )
+        return _EXIT_REFUSAL
+    if keeps_people:
+        print(f"{_INIT_PROG}: keeping {people_path}", file=stdout)
+    report = check_app(app_dir, install_path)
+    return _print_report(_INIT_PROG, app_dir, report, stdout, stderr)
+
+
+def _find_flag_refusal(flags: Namespace, name: str) -> str | None:
+    """Returns the first line refusing the app name or a flag, else None.
+
+    No line repeats a --token-env value, which may be a pasted token.
+    """
+
+    if not is_valid_app_or_person_name(name):
+        return (
+            f"app name {name} must start with a lowercase letter and use "
+            "only a-z, 0-9 and -"
+        )
+    if flags.chat_app not in CHAT_APPS:
+        return (
+            f"--chat-app {flags.chat_app}: this neurokit supports "
+            f"{', '.join(CHAT_APPS)}"
+        )
+    if not is_valid_env_variable_name(flags.token_env):
+        return "--token-env is not a variable name, such as NOTES_BOT_TOKEN"
+    if not flags.admin_id:
+        return "--admin-id is empty"
+    if not _is_plain_id(flags.admin_id):
+        return "--admin-id must have no space or unprintable character"
+    if "" in flags.channel:
+        return "--channel is empty"
+    if not all(_is_plain_id(channel) for channel in flags.channel):
+        return "--channel must have no space or unprintable character"
+    return None
+
+
+def _is_plain_id(value: str) -> bool:
+    """Tells whether value has no whitespace or unprintable character.
+
+    Unprintable characters include control and zero-width format
+    characters, and a lone surrogate, which no file can store.
+    """
+
+    return all(char.isprintable() and not char.isspace() for char in value)
+
+
+def _render_install_toml(flags: Namespace, name: str) -> str:
+    """Returns the text of install.toml for the app called name."""
+
+    return _INSTALL_TOML.format(
+        people=_quote_toml_string(DEFAULT_PEOPLE),
+        data_dir=_quote_toml_string(f"~/.local/state/{name}"),
+        chat_app=_quote_toml_string(flags.chat_app),
+        token_env=_quote_toml_string(flags.token_env),
+        channels=", ".join(
+            _quote_toml_string(channel) for channel in flags.channel
+        ),
+    )
+
+
+def _write_new_files(files: Sequence[tuple[Path, str]]) -> None:
+    """Creates each file and its missing folders, in order.
+
+    Each file is created only when absent. When any step fails, it removes
+    the files and folders this call created, never one that existed before,
+    and raises the error again, naming the current file when it names none.
+    """
+
+    created_files: list[Path] = []
+    created_folders: list[Path] = []
+    try:
+        for path, text in files:
+            for folder in _list_missing_folders(path.parent):
+                folder.mkdir()
+                created_folders.append(folder)
+            with open(path, "x", encoding="utf-8") as file:
+                # Listed before the write, so a partial file is removed too.
+                created_files.append(path)
+                file.write(text)
+    except BaseException as error:
+        _remove_created(created_files, created_folders)
+        # A failure at close, such as a full disk, names no file.
+        if isinstance(error, OSError) and error.filename is None:
+            error.filename = path
+        raise
+
+
+def _list_missing_folders(folder: Path) -> list[Path]:
+    """Returns folder and its missing parents, the topmost first."""
+
+    missing: list[Path] = []
+    while not os.path.lexists(folder):
+        missing.append(folder)
+        folder = folder.parent
+    return missing[::-1]
+
+
+def _remove_created(files: list[Path], folders: list[Path]) -> None:
+    """Removes the files and folders just created, newest first.
+
+    A folder that now holds another file stays.
+    """
+
+    for path in reversed(files):
+        with contextlib.suppress(OSError):
+            path.unlink()
+    for folder in reversed(folders):
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+
+
+def _quote_toml_string(value: str) -> str:
+    """Returns value as a TOML basic string.
+
+    TOML refuses a raw quote, backslash, control character or DEL, so
+    those are escaped; every other character, an emoji included, stays.
+    """
+
+    quoted = ['"']
+    for char in value:
+        code = ord(char)
+        if char in {'"', "\\"}:
+            quoted.append(f"\\{char}")
+        elif code < 0x20 or code == 0x7F:
+            quoted.append(f"\\u{code:04x}")
+        else:
+            quoted.append(char)
+    quoted.append('"')
+    return "".join(quoted)
+
+
+def _print_report(
+    prog: str,
+    app_dir: Path,
+    report: CheckReport,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> int:
+    """Prints a report's lines naming prog; returns the exit code."""
+
+    for line in report.refusals:
+        print(f"{prog}: {line}", file=stderr)
+    for line in report.warnings:
+        print(f"{prog}: warning: {line}", file=stderr)
+    if report.refusals:
+        return _EXIT_REFUSAL
+    if not report.warnings:
+        print(f"{prog}: no problems found in {app_dir}", file=stdout)
+    return _EXIT_SUCCESS
+
+
+def _resolve_default_install(name: str) -> Path:
+    """Returns the install.toml that check and init use without --install."""
+
+    return Path("~/.config/neurokit-apps", name, "install.toml").expanduser()
+
+
+def _find_chat_app_problems(
+    install_path: Path, install: InstallConfig, people: People
+) -> list[str]:
+    """Returns the refusals about install.toml's chat apps.
+
+    It refuses an install.toml with no chat app table, and a chat app that
+    is not in CHAT_APPS, has an unset or empty token, or has no admin ID in
+    people.toml.
+    """
+
+    if not install.gateway.chat_apps:
+        return [
+            f"{install_path}: no [gateway.chat_apps.<name>] table, so no "
+            "chat app can reach the app"
+        ]
+    # A people ID leads with the platform, which is a chat app name.
+    admin_platforms = {
+        platform_id.partition(":")[0]
+        for platform_id, person in people.by_platform_id.items()
+        if person.role == "admin"
+    }
+    problems = []
+    for name, chat_app in sorted(install.gateway.chat_apps.items()):
+        if name not in CHAT_APPS:
+            problems.append(
+                f"{install_path}: chat app {name} has no entry in the chat "
+                f"app table; this neurokit supports {', '.join(CHAT_APPS)}"
+            )
+            continue
+        if not os.environ.get(chat_app.token_env):
+            problems.append(
+                f"{install_path}: chat app {name}: {chat_app.token_env} is "
+                "unset or empty, so Hermes cannot sign in the bot"
+            )
+        if name not in admin_platforms:
+            problems.append(
+                f"{install.people}: no admin has a {name}: ID, which leaves "
+                f"/yolo and /approvals open to everyone on {name}"
+            )
+    return problems

@@ -23,7 +23,13 @@ mcp = ["fastmcp>=4.2.6,<5"]
 neurokit = "neurokit.cli.main:main"
 
 [tool.setuptools]
-packages = ["neurokit", "neurokit.app", "neurokit.server", "neurokit.cli"]
+packages = [
+    "neurokit",
+    "neurokit.app",
+    "neurokit.hermes",
+    "neurokit.server",
+    "neurokit.cli",
+]
 
 [tool.setuptools.package-data]
 neurokit = ["py.typed"]
