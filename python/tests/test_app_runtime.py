@@ -123,6 +123,25 @@ def _add_other_chat_app(
     )
 
 
+def _write_server_app(tmp_path: Path, approve: str = "[]") -> Path:
+    """Writes an app whose notes tool runs behind an MCP server.
+
+    The server's URL and token come from TV_SERVER_URL and
+    TV_SERVER_TOKEN. Returns the app folder.
+    """
+    tools_file = _SAMPLE_APP.parent / "sample_tools" / "notes.tools.json"
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "app.toml").write_text(
+        'format = 1\nname = "tv-app"\ninstructions = "TV."\n'
+        f"approve = {approve}\n\n[[tools]]\n"
+        'server_url_env = "TV_SERVER_URL"\n'
+        'server_token_env = "TV_SERVER_TOKEN"\n'
+        f'tools_file = "{tools_file}"\n'
+    )
+    return app_dir
+
+
 def _run_start(app_dir: Path, install: Path, capsys) -> tuple[int, str]:
     """Runs neurokit app-provider start in process; returns code and stderr."""
     code = main.main(
@@ -410,6 +429,99 @@ class TestStart:
         assert err.startswith("neurokit app-provider start: ")
         assert err.count("\n") == 1
         assert "approve: no command is named clear-notes" in err
+        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
+
+    def test_start_passes_server_variables_to_gateway(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """The gateway gets the MCP server's URL and token variables.
+
+        The NeuroKit plugin reads them inside the gateway, so without them
+        start would run but every call to the server would fail.
+        """
+        pytest.importorskip("fastmcp")
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        monkeypatch.setenv("TV_SERVER_URL", "http://tv-server:8000/mcp")
+        monkeypatch.setenv("TV_SERVER_TOKEN", "tv-token")
+
+        code, err = _run_start(_write_server_app(tmp_path), install, capsys)
+
+        assert (code, err) == (0, "")
+        child_file = tmp_path / "data" / "hermes" / "child.json"
+        env = json.loads(child_file.read_text())["env"]
+        assert env["TV_SERVER_URL"] == "http://tv-server:8000/mcp"
+        assert env["TV_SERVER_TOKEN"] == "tv-token"
+
+    def test_start_refuses_approve_on_server_command(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """An approve name on a command behind an MCP server says why.
+
+        The command exists, so the old refusal, no command is named
+        add_note, would send the admin looking for a typo that is not
+        there.
+        """
+        pytest.importorskip("fastmcp")
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        monkeypatch.setenv("TV_SERVER_URL", "http://tv-server:8000/mcp")
+        monkeypatch.setenv("TV_SERVER_TOKEN", "tv-token")
+        app_dir = _write_server_app(tmp_path, approve='["add_note"]')
+
+        code, err = _run_start(app_dir, install, capsys)
+
+        assert code == 1
+        assert "approve: add_note runs behind an MCP server" in err
+        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
+
+    @pytest.mark.parametrize(
+        ("other_tool", "refusal"),
+        [
+            pytest.param(
+                "server",
+                "add_note is in an earlier tool too",
+                id="two-servers",
+            ),
+            pytest.param(
+                "in-process",
+                "add_note is in process and behind an MCP server",
+                id="in-process-and-server",
+            ),
+        ],
+    )
+    def test_start_refuses_name_in_two_tools(
+        self, tmp_path, capsys, monkeypatch, other_tool, refusal
+    ):
+        """Two tools with one command name are refused with one line.
+
+        The gateway keeps one tool per name, so one command would silently
+        hide the other.
+        """
+        pytest.importorskip("fastmcp")
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        monkeypatch.setenv("TV_SERVER_URL", "http://tv-server:8000/mcp")
+        monkeypatch.setenv("TV_SERVER_TOKEN", "tv-token")
+        app_dir = _write_server_app(tmp_path)
+        tools_dir = _SAMPLE_APP.parent / "sample_tools"
+        other = (
+            'server_url_env = "TV_SERVER_URL"\n'
+            'server_token_env = "TV_SERVER_TOKEN"\n'
+            if other_tool == "server"
+            else f'path = "{tools_dir / "notes.py"}"\n'
+        )
+        with (app_dir / "app.toml").open("a") as app_toml:
+            app_toml.write(
+                f"\n[[tools]]\n{other}"
+                f'tools_file = "{tools_dir / "notes.tools.json"}"\n'
+            )
+
+        code, err = _run_start(app_dir, install, capsys)
+
+        assert code == 1
+        assert err.count("\n") == 1
+        assert refusal in err
         assert not (tmp_path / "data" / "hermes" / "child.json").exists()
 
     def test_start_refuses_folder_not_its_own(self, tmp_path, capsys):

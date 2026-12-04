@@ -2,25 +2,55 @@
 
 A fake plugin context stands in for Hermes. The helpers call the hooks
 and tool bodies with the keywords Hermes v2026.8.19 passes, in its
-order; no test runs a real Hermes.
+order; no test runs a real Hermes. The server command test starts a real
+``neurokit mcp`` process.
 """
 
 import importlib.util
 import json
+import os
 import shutil
+import socket
 import sqlite3
+import subprocess
 import sys
+import time
 import types
 import uuid
 from pathlib import Path
 
 import pytest
 
+import neurokit.gateway.plugin as plugin_module
 import neurokit.gateway.plugin_files as plugin_files
 from neurokit.gateway.plugin import register_app
 from neurokit.gateway.profile import PLUGIN_NAME
+from neurokit.tools import build_tools_file, load_tool_broker
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
+_PYTHON_DIR = Path(__file__).resolve().parents[1]
+_SERVER_TOKEN = "test-token-not-a-secret"
+_TV_TOOL = '''
+from typing import Annotated
+
+from pydantic import Field
+
+from neurokit import VERIFIED, Broker, Done
+
+broker = Broker("tv", broker_url_env="TV_URL", max_handlers=1)
+
+
+@broker.command(
+    title="Open a link",
+    mutating=True,
+    deadline_ms=5_000,
+    max_body_bytes=1_000,
+    max_response_bytes=1_000,
+)
+def open_link(link: Annotated[str, Field(max_length=200)]) -> Done:
+    """Pretends to open the link on the TV."""
+    return Done({"opened": link}, write=VERIFIED)
+'''
 _SESSION = "session-1"
 _TURN = "turn-1"
 _FRIEND = "222"
@@ -76,6 +106,73 @@ class FakeContext:
 def ctx(tmp_path) -> FakeContext:
     """The sample app, registered as Hermes loads it from the profile."""
     return _register(tmp_path, _SAMPLE_APP)
+
+
+@pytest.fixture
+def tv_app(tmp_path, monkeypatch) -> Path:
+    """An app whose one tool runs behind a real neurokit mcp process.
+
+    Sets the server's URL and token variables, as start does for the
+    gateway, and returns the app folder. The server stops after the test.
+    """
+    app_dir = tmp_path / "tv-app"
+    app_dir.mkdir()
+    (app_dir / "tv.py").write_text(_TV_TOOL)
+    tools_file = build_tools_file(load_tool_broker(app_dir / "tv.py"))
+    (app_dir / "tv.tools.json").write_text(json.dumps(tools_file))
+    (app_dir / "app.toml").write_text(
+        'format = 1\nname = "tv-app"\ninstructions = "TV."\n\n[[tools]]\n'
+        'server_url_env = "TV_SERVER_URL"\n'
+        'server_token_env = "TV_SERVER_TOKEN"\n'
+        'tools_file = "tv.tools.json"\n'
+    )
+    port = _find_free_port()
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(_PYTHON_DIR),
+        "TV_SERVER_TOKEN": _SERVER_TOKEN,
+    }
+    argv = [
+        sys.executable,
+        "-m",
+        "neurokit.cli",
+        "mcp",
+        "--port",
+        str(port),
+        "--token-env",
+        "TV_SERVER_TOKEN",
+        str(app_dir / "tv.py"),
+    ]
+    with open(tmp_path / "server.log", "wb") as log:
+        server = subprocess.Popen(argv, env=env, stderr=log)
+    try:
+        _wait_for_port(port, server)
+        monkeypatch.setenv("TV_SERVER_URL", f"http://127.0.0.1:{port}/mcp")
+        monkeypatch.setenv("TV_SERVER_TOKEN", _SERVER_TOKEN)
+        yield app_dir
+    finally:
+        server.terminate()
+        server.wait(10)
+
+
+def _find_free_port() -> int:
+    """A local port that no server listens on right now."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _wait_for_port(port: int, process: subprocess.Popen) -> None:
+    """Returns once port takes connections; fails if the server exits."""
+    give_up = time.monotonic() + 15
+    while time.monotonic() < give_up:
+        assert process.poll() is None, "neurokit mcp exited"
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.2).close()
+            return
+        except OSError:
+            time.sleep(0.1)
+    pytest.fail("neurokit mcp did not start listening")
 
 
 def _register(tmp_path: Path, app_dir: Path) -> FakeContext:
@@ -188,6 +285,15 @@ def _call(ctx: FakeContext, tool: str, args: dict, choice=None):
             session_id=_SESSION,
         )
     return _run_body(ctx, tool, args)
+
+
+def _audit_rows(tmp_path: Path) -> list[tuple]:
+    """Returns each audit row's person, command, code and write."""
+    db = sqlite3.connect(tmp_path / "data" / "kit.db")
+    query = "SELECT person, command, code, write FROM audit"
+    rows = db.execute(query).fetchall()
+    db.close()
+    return rows
 
 
 class TestApprovalMessage:
@@ -378,6 +484,94 @@ class TestToolCalls:
         rows = db.execute("SELECT person, command FROM audit").fetchall()
         db.close()
         assert rows == [("friend1", "add_note")]
+
+
+class TestServerCommands:
+    """A command behind an MCP server, called through the hooks and body."""
+
+    def test_server_call_runs_and_audits_person(self, tv_app, tmp_path):
+        """A listed person's call runs on the server and is audited as them.
+
+        This is how a chat user reaches a tool whose secret stays in the
+        server's container, such as the TV's key. Without the row, a change
+        made there would have no record of who asked for it.
+        """
+        context = _register(tmp_path, tv_app)
+        _send(context, _FRIEND)
+
+        opened = _call(context, "open_link", {"link": "https://example.com"})
+
+        assert opened == {
+            "result": {"opened": "https://example.com"},
+            "write": "verified",
+        }
+        db = sqlite3.connect(tmp_path / "data" / "kit.db")
+        query = "SELECT app, person, command, write FROM audit"
+        rows = db.execute(query).fetchall()
+        db.close()
+        assert rows == [("tv-app", "friend1", "open_link", "verified")]
+
+    def test_server_refusal_returns_reason_and_audits(self, tv_app, tmp_path):
+        """The server's refusal and its reason reach the model, with a row.
+
+        The model can only fix its call when it sees why the server said
+        no, and the row records that the asked change never ran.
+        """
+        context = _register(tmp_path, tv_app)
+        _send(context, _FRIEND)
+
+        refused = _call(context, "open_link", {"link": "x" * 300})
+
+        assert refused["code"] == "invalid-request"
+        assert (
+            "link must be text of at most 200 characters" in (refused["error"])
+        )
+        assert _audit_rows(tmp_path) == [
+            ("friend1", "open_link", "invalid-request", "not-sent")
+        ]
+
+    def test_server_call_unreachable_reports_not_sent(
+        self, tv_app, tmp_path, monkeypatch
+    ):
+        """A server that does not answer gives a refusal, not a crash.
+
+        A stopped container is the likely failure in use. The row says
+        nothing was sent, so no one goes looking for a change on the TV.
+        """
+        free_port = _find_free_port()
+        monkeypatch.setenv(
+            "TV_SERVER_URL", f"http://127.0.0.1:{free_port}/mcp"
+        )
+        context = _register(tmp_path, tv_app)
+        _send(context, _FRIEND)
+
+        lost = _call(context, "open_link", {"link": "https://example.com"})
+
+        assert lost == {
+            "error": "The tool's server could not be reached.",
+            "code": "not-ready",
+            "write": "not-sent",
+        }
+        assert _audit_rows(tmp_path) == [
+            ("friend1", "open_link", "not-ready", "not-sent")
+        ]
+
+    def test_server_call_stops_at_time_limit(
+        self, tv_app, tmp_path, monkeypatch
+    ):
+        """A server call gets no more time than the plugin's limit.
+
+        Without the limit a hung server would hold the chat turn open.
+        The limit is set to 0 here, so the call stops before it is sent.
+        """
+        monkeypatch.setattr(plugin_module, "_SERVER_CALL_SECONDS", 0)
+        context = _register(tmp_path, tv_app)
+        _send(context, _FRIEND)
+
+        late = _call(context, "open_link", {"link": "https://example.com"})
+
+        assert late["code"] == "deadline-exceeded"
+        assert late["write"] == "not-sent"
 
 
 class TestRegisterApp:

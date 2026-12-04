@@ -133,7 +133,7 @@ You need Python 3.12 or later and neurokit installed from a clone of this reposi
 
 `neurokit mcp` serves tool files over HTTP from the tool's own container, so the tool's secret stays out of the app's container. It checks a token on every call and runs each call in its own process, which it kills at the call's deadline. It needs the `mcp` extra, which a clone installs until the next release.
 
-Its caller is the NeuroKit plugin in Hermes, which cannot call these servers yet, so `neurokit app-provider start` refuses an app that lists such a tool. [Serve a tool over MCP](docs/how-to/serve-a-tool-over-mcp.md) writes such a tool and starts its server.
+Its caller is the NeuroKit plugin in the gateway: `neurokit app-provider start` runs an app that lists such a tool, and the plugin calls its server as the asking person. [Serve a tool over MCP](docs/how-to/serve-a-tool-over-mcp.md) writes such a tool and starts its server.
 
 ## Layout
 

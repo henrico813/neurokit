@@ -2,13 +2,15 @@
 
 This page puts a tool that holds a secret, such as a TV's key, in its own container behind `neurokit mcp`. The app reaches the tool only over HTTP with a token, so the secret never enters the agent's container, where the model works.
 
-The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. No app calls the server in this version: the NeuroKit plugin in Hermes cannot make these calls yet, so `neurokit app-provider start` refuses an app that lists such a tool.
+The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. `neurokit app-provider start` then runs the app, and the NeuroKit plugin in the gateway calls the server for each of the tool's commands.
 
 ## How a call travels
 
 `neurokit mcp` serves one or more tool files over MCP. It checks a token on every call and runs each call in its own process, which it kills at the call's deadline.
 
 The app reads the tool's commands from its tools file, so it needs no running server to start. With each call it sends the person, the app and the time left. It writes an audit row with the person for each call that changes something.
+
+Each call gets at most 120 seconds. The server stops a call sooner when the command's own `deadline_ms` is shorter.
 
 ## Write the tool
 
@@ -194,7 +196,9 @@ server_token_env = "TV_SERVER_TOKEN"
 tools_file = "tv.tools.json"
 ```
 
-Both variables must be set where the app runs, which is the Hermes container. [Check an app](check-an-app.md) writes the rest of the app.
+Both variables must be set where the app runs, which is the Hermes container. `start` passes both to the gateway, where the plugin reads them. [Check an app](check-an-app.md) writes the rest of the app.
+
+The server cannot ask for approval, so `approve` in `app.toml` cannot name one of its commands. `start` refuses such an app with a line such as `approve: open_link runs behind an MCP server, which cannot ask for approval`.
 
 A call the server cannot finish comes back as a refusal:
 
