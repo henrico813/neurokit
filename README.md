@@ -121,7 +121,7 @@ with serve_broker("manifest.json") as url:
 
 App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. This version can set up and check an app. It does not install or start Hermes, or check that it is installed.
 
-You need neurokit installed with Python 3.12 or later.
+You need Python 3.12 or later and neurokit installed from a clone of this repository, as [Set up and check an app](docs/how-to/check-an-app.md) shows; the v1.0.0 release has no `app-provider` command.
 
 `neurokit app-provider init <app folder> --chat-app <name> --token-env <VAR> --admin-id <id>` writes `app.toml` and `install.toml`, plus `people.toml` only if the host has none, then checks them. `neurokit app-provider check <app folder>` reads the same three files and prints one line per problem. [Set up and check an app](docs/how-to/check-an-app.md) runs init and fixes what the check reports, step by step.
 
@@ -175,7 +175,8 @@ Run lint, the format check and the tests, all with uv. CI's python job runs thes
 ```sh
 uvx ruff@0.14.14 check python
 uvx ruff@0.14.14 format --check python
-uv run --with-editable "./python[mcp]" \
+uv run --python 3.12 \
+  --with-editable "./python[mcp]" \
   --with pytest==9.1.1 \
   python -m pytest python/tests
 ```

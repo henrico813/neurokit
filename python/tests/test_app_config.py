@@ -126,30 +126,40 @@ channel = ["1"]
         assert str(refused.value) == f"{path}: {field}: unknown field"
 
     @pytest.mark.parametrize(
-        "table, where, value",
+        "load, text, where, value",
         [
             pytest.param(
-                "[gateway.chat_apps.discord]\ntoken_env = {}",
+                load_install_config,
+                _INSTALL + "\n[gateway.chat_apps.discord]\ntoken_env = {}\n",
                 "gateway.chat_apps.discord.token_env",
                 "T\n",
                 id="newline",
             ),
             pytest.param(
-                "[gateway.chat_apps.discord]\ntoken_env = {}",
+                load_install_config,
+                _INSTALL + "\n[gateway.chat_apps.discord]\ntoken_env = {}\n",
                 "gateway.chat_apps.discord.token_env",
                 "MTE4.Gx7-pasted.token",
                 id="pasted-token",
             ),
             pytest.param(
-                "[gateway]\nmodel_key_env = {}",
+                load_install_config,
+                _INSTALL + "\n[gateway]\nmodel_key_env = {}\n",
                 "gateway.model_key_env",
                 "sk-pasted.key",
                 id="pasted-model-key",
             ),
+            pytest.param(
+                load_app_config,
+                _SAMPLE_APP_TOML.read_text() + "server_token_env = {}\n",
+                "tools.0.server_token_env",
+                "sk-pasted.key",
+                id="pasted-server-token",
+            ),
         ],
     )
-    def test_load_install_refuses_unechoed_env_name(
-        self, table, where, value, tmp_path
+    def test_loaders_refuse_env_name_without_echo(
+        self, load, text, where, value, tmp_path
     ):
         """A variable name setting that is not a name is refused, unechoed.
 
@@ -158,13 +168,11 @@ channel = ["1"]
         The refusal names the field but not the value, which may be a secret.
         """
 
-        path = tmp_path / "install.toml"
-        path.write_text(
-            _INSTALL + "\n" + table.format(json.dumps(value)) + "\n"
-        )
+        path = tmp_path / "config.toml"
+        path.write_text(text.replace("{}", json.dumps(value)))
 
         with pytest.raises(ConfigError) as refused:
-            load_install_config(path)
+            load(path)
 
         message = str(refused.value)
         assert where in message

@@ -23,8 +23,8 @@ from pydantic import (
 
 # App and person names, such as notes-app, used with fullmatch.
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
-# A token variable's name, never the token itself, used with fullmatch.
-_TOKEN_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# An environment variable's name, never its value, used with fullmatch.
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _FORMAT = 1
 DEFAULT_PEOPLE = "~/.config/neurokit/people.toml"
 
@@ -40,9 +40,9 @@ def is_valid_app_or_person_name(name: str) -> bool:
 
 
 def is_valid_env_variable_name(name: str) -> bool:
-    """Tells whether name can name the variable that holds a token."""
+    """Tells whether name can name an environment variable."""
 
-    return _TOKEN_ENV.fullmatch(name) is not None
+    return _ENV_NAME.fullmatch(name) is not None
 
 
 class _StrictModel(BaseModel):
@@ -62,16 +62,15 @@ def _check_name(name: str) -> str:
     return name
 
 
-def _check_token_env(token_env: str) -> str:
-    """Returns token_env, or raises when it is not a variable name."""
+def _check_env_name(env_name: str) -> str:
+    """Returns env_name, or raises when it is not a variable name."""
 
-    if not is_valid_env_variable_name(token_env):
-        # A bad value can itself be a pasted token, so it is not echoed.
+    if not is_valid_env_variable_name(env_name):
+        # A bad value can itself be a pasted secret, so it is not echoed.
         raise ValueError(
-            "must be a variable name, such as NOTES_BOT_TOKEN, never "
-            "the token itself"
+            "must be a variable name, such as NOTES_BOT_TOKEN, never its value"
         )
-    return token_env
+    return env_name
 
 
 def _as_path(raw: object) -> object:
@@ -85,10 +84,9 @@ def _as_path(raw: object) -> object:
 
 
 def _require_list(raw: object) -> object:
-    """Passes a TOML array on to be checked and built into a frozenset.
+    """Refuses any value but an array, so the message says list.
 
-    Any other type fails like a list. The elements are checked as strings
-    before the set is built, so an unhashable element fails with a message.
+    Pydantic then checks each element as a string and builds the frozenset.
     """
 
     if isinstance(raw, (list, tuple, frozenset, set)):
@@ -113,7 +111,7 @@ _TomlSet = Annotated[
     frozenset[str], BeforeValidator(_require_list), Field(strict=False)
 ]
 _TomlName = Annotated[str, AfterValidator(_check_name)]
-_TomlEnvName = Annotated[str, AfterValidator(_check_token_env)]
+_TomlEnvName = Annotated[str, AfterValidator(_check_env_name)]
 
 
 class ToolRef(_StrictModel):
@@ -227,10 +225,11 @@ def load_app_config(path: Path) -> AppConfig:
 
 
 def load_install_config(path: Path) -> InstallConfig:
-    """Reads install.toml, refusing an unknown field or a bad token_env.
+    """Reads install.toml, refusing an unknown field or a bad variable name.
 
-    ``token_env`` must be a variable name, such as ``NOTES_BOT_TOKEN``, so
-    a pasted token is refused without being printed. A relative people or
+    ``token_env``, ``model_url_env`` and ``model_key_env`` must be variable
+    names, such as ``NOTES_BOT_TOKEN``, so a pasted secret is refused
+    without being printed. A relative people or
     data_dir path is taken from install.toml's folder, and ``~`` is
     expanded.
     """

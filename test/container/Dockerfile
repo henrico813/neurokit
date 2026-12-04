@@ -3,7 +3,8 @@
 FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /uvx /bin/
 # uv installs into /app/.venv, whose bin folder comes first on PATH, so the
-# python3 that runs handlers has the library. The image's own Python stays.
+# python3 that runs handlers has the library. UV_PYTHON_DOWNLOADS=never makes
+# uv use the image's Python instead of fetching one.
 ENV UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 PATH=/app/.venv/bin:$PATH
 WORKDIR /app
 RUN uv init --bare .

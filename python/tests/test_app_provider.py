@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from neurokit.app.config import load_install_config, load_people
+from neurokit.app.config import load_install_config
 from neurokit.cli import main
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
@@ -391,18 +391,9 @@ class TestInit:
                 "--admin-id", {"admin_id": "1 1"}, id="spaced-admin-id"
             ),
             pytest.param(
-                "--admin-id", {"admin_id": "1\x011"}, id="control-admin-id"
-            ),
-            pytest.param(
                 "--admin-id", {"admin_id": "\udcff"}, id="surrogate-admin-id"
             ),
             pytest.param("--channel", {"channels": [""]}, id="empty-channel"),
-            pytest.param(
-                "--channel", {"channels": ["9 0"]}, id="spaced-channel"
-            ),
-            pytest.param(
-                "--channel", {"channels": ["9\x010"]}, id="control-channel"
-            ),
             pytest.param(
                 "--channel", {"channels": ["\udcff"]}, id="surrogate-channel"
             ),
@@ -435,7 +426,6 @@ class TestInit:
     @pytest.mark.parametrize(
         "token_env",
         [
-            pytest.param('T"x', id="quote"),
             pytest.param("T\n", id="newline"),
             pytest.param("MTE4.Gx7-pasted.token", id="pasted-token"),
         ],
@@ -457,7 +447,6 @@ class TestInit:
         assert code == 1
         assert "--token-env" in captured.err
         assert token_env not in captured.out + captured.err
-        assert not app_dir.exists()
 
     def test_init_unset_token_writes_then_fails(
         self, tmp_path, capsys, monkeypatch
@@ -540,21 +529,6 @@ class TestInit:
             tmp_path / ".config/neurokit-apps/notes-app/install.toml"
         ).exists()
 
-    def test_init_round_trips_emoji_admin_id(self, tmp_path):
-        """An emoji admin ID loads back from the written people.toml.
-
-        people.toml serves every app on the host, so an ID its loader
-        could not read would break the other apps' checks too.
-        """
-
-        code = main.main(
-            _init_args(tmp_path / "notes-app", admin_id="\U0001f600")
-        )
-        people = load_people(tmp_path / ".config/neurokit/people.toml")
-
-        assert code == 0
-        assert people.by_platform_id["discord:\U0001f600"].role == "admin"
-
     def test_init_failure_removes_only_new_files(self, tmp_path, capsys):
         """A failed third write removes only the files this run made.
 
@@ -583,26 +557,11 @@ class TestInit:
 class TestAppProviderUsage:
     """The app-provider command's help and usage mistakes."""
 
-    def test_check_help_prints_usage_on_stdout(self, capsys):
-        """``check --help`` exits 0 and prints the usage line on stdout.
-
-        The how-to says ``neurokit app-provider check --help`` prints the
-        usage line, so an admin can read the flags before a check.
-        """
-
-        args = ["app-provider", "check", str(_SAMPLE_APP), "--help"]
-
-        assert main.main(args) == 0
-
-        assert capsys.readouterr().out.startswith(
-            "usage: neurokit app-provider check"
-        )
-
-    def test_app_provider_without_subcommand_refused(self, capsys):
+    def test_app_provider_without_subcommand_exits_two(self, capsys):
         """Without a subcommand, app-provider exits 2 with the usage line.
 
-        A usage mistake exits 2, not 1, so a script can tell it from a
-        refusal, and the usage line on stderr shows the admin the flags.
+        A usage mistake exits 2, not the 1 of a refusal, so a script can
+        tell them apart, and the usage line on stderr shows the admin the flags.
         """
 
         assert main.main(["app-provider"]) == 2

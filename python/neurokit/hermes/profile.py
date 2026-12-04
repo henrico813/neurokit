@@ -13,8 +13,8 @@ class ChatApp:
 
     ``admin_keys`` are the Hermes config.yaml key paths that list admin
     IDs. ``own_toolsets`` are the chat app's own Hermes toolsets. This
-    version only holds these fields; a later version will read them to
-    write Hermes's profile.
+    version reads none of these fields yet; a later version will use them
+    to write Hermes's profile.
     """
 
     name: str
