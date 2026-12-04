@@ -14,7 +14,7 @@ USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
            [--install <file>]
        neurokit serve|run|call|help|health <manifest> ...
        neurokit tools <module file>
-       neurokit mcp --person <name> --app <name> --db <kit.db> <tool file>...
+       neurokit mcp --port <n> --token-env <VAR> [--host <addr>] <tool file>...
 
 app-provider  app provider mode: set up or check an app in a chat app
 serve         start a broker, which runs a tool's commands for callers
@@ -23,10 +23,10 @@ call          send one command to a broker, with JSON arguments
 help          list a manifest's commands, or one command's flags
 health        ask whether a broker is ready
 tools         write a tool's tools file from its module file
-mcp           serve tool files over stdio to one MCP client, as one person
+mcp           serve tool files over HTTP, each call in its own process
 
-Tool server mode serves an app's tools over MCP to an agentic app someone
-else runs. Its only command is mcp."""
+Tool server mode serves an app's tool files to NeuroKit's plugin. Its only
+command is mcp."""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -75,7 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             return run_tools_command(args[1:], sys.stdout, sys.stderr)
         case "mcp":
-            from neurokit.app.stdio_server import run_mcp_command
+            from neurokit.app.http_server import run_mcp_command
 
             return run_mcp_command(args[1:], sys.stderr)
     print(USAGE, file=sys.stderr)

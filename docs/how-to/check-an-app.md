@@ -63,6 +63,7 @@ init and check print one line per problem on stderr, each naming the file or fla
 - A usage mistake, such as leaving out the app folder, exits 2 and prints the usage line. `--help` prints it too.
 - The check reads files in order and stops at the first that does not load, such as one with a bad name, an unknown field or a newer format.
 - It also refuses an `install.toml` with no chat app table, a chat app this version does not support, a token variable that is unset or empty, and a chat app with no admin ID in `people.toml`.
+- It refuses a `server_url_env` or `server_token_env` variable that is unset or empty too. [Serve a tool over MCP](serve-a-tool-over-mcp.md) sets up the server and its variables.
 
 ## The three files
 
@@ -90,7 +91,7 @@ tools_file = "notes.tools.json"
 
 - `instructions` is one paragraph that the model reads on every turn; replace init's placeholder. The check warns when it passes 8 KB, since every byte costs tokens on every message.
 - Each `[[tools]]` entry names one tool. An in-process tool sets `path`, its module file, and a tool behind an MCP server sets `server_url_env` and `server_token_env` instead, the variables that hold the server's URL and token.
-- Every entry also sets `tools_file`, the file `neurokit tools` writes. Both paths are relative to the app folder. This version checks neither file, nor any MCP server.
+- Every entry also sets `tools_file`, the file `neurokit tools` writes. Both paths are relative to the app folder. The check reads neither file and never calls an MCP server.
 - `approve` is an optional list of command names that need a person's yes before they run, such as `approve = ["add-note"]`. This version reads the list but does not enforce it yet.
 
 ### Edit people.toml

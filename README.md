@@ -127,18 +127,11 @@ You need Python 3.12 or later and neurokit installed from a clone of this reposi
 
 `neurokit --help` lists every subcommand with one line on what it does.
 
-## Serving tools to an MCP client
+## Serving tools to NeuroKit's plugin
 
-`neurokit mcp` serves tool files over stdio to one MCP client that starts it, such as a chat agent's MCP server config. It needs the `mcp` extra:
+`neurokit mcp` serves tool files over HTTP from the tool's own container, so the tool's secret stays out of the app's container. It checks a token on every call and runs each call in its own process, which it kills at the call's deadline. It needs the `mcp` extra, which a clone installs until the next release.
 
-```sh
-neurokit mcp --person chat-user --app chat \
-  --db /data/kit.db tools/notes.py
-```
-
-The client sends no person with its calls, so every call runs as `--person` through `--app`. Set these flags only in config the model cannot change. Tool state and audit rows go to `--db`.
-
-The command refuses to start when a tool has a command marked `approval=True`, since the client's yes would count as the person's yes. A command's refusal comes back as an ordinary result: its text is the message, and its code is in the structured content.
+Its caller is the NeuroKit plugin in Hermes, which a later version wires in; no app calls the server yet. [Serve a tool over MCP](docs/how-to/serve-a-tool-over-mcp.md) writes such a tool and starts its server.
 
 ## Layout
 

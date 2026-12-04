@@ -27,7 +27,7 @@ jobs:
       # keep.
       - run: uvx ruff@0.14.14 check python
       - run: uvx ruff@0.14.14 format --check python
-      # The app and mcp command tests need the mcp extra, which a later step
+      # The app and mcp tests need the mcp extra, which a later step
       # installs.
       - run: >-
           uv run --isolated --python 3.12 --with-editable ./python
@@ -40,6 +40,24 @@ jobs:
           uv run --isolated --python 3.12 --with-editable "./python[mcp]"
           --with fastmcp==4.2.6 --with pydantic==2.14.4 --with pytest==9.1.1
           python -m pytest python/tests
+
+  # The Hermes image pins fastmcp 4.1.1 and mcp 2.0.0, below the mcp
+  # extra's range, so this job installs those and runs the MCP server test.
+  fastmcp-4-1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.9.5"
+      - run: >-
+          uv run --isolated --no-project --python 3.12
+          --with ./python --with fastmcp==4.1.1 --with mcp==2.0.0
+          --with pydantic==2.14.4 --with pytest==9.1.1
+          pytest python/tests/test_mcp_command.py
 
   container:
     runs-on: ubuntu-24.04
