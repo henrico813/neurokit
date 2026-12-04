@@ -1,7 +1,7 @@
 """App provider mode, which runs an app for people in a chat app.
 
-This version has two subcommands, ``check`` and ``init``. Read
-``main`` and ``check_app`` first.
+It has three subcommands, ``check``, ``init`` and ``start``. Read
+``main`` and ``check_app`` first, then ``start_app`` in ``app_runtime``.
 """
 
 import contextlib
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+from neurokit.app.app_runtime import start_app
 from neurokit.app.config import (
     AppConfig,
     DEFAULT_PEOPLE,
@@ -25,16 +26,18 @@ from neurokit.app.config import (
     load_people,
 )
 from neurokit.cli.flags import FlagError, FlagParser
-from neurokit.hermes.profile import CHAT_APPS
+from neurokit.gateway.profile import CHAT_APPS
 
 _CHECK_PROG = "neurokit app-provider check"
 _INIT_PROG = "neurokit app-provider init"
+_START_PROG = "neurokit app-provider start"
 _USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
        neurokit app-provider init <app folder> --chat-app <name>
            --token-env <VAR> --admin-id <id> [--channel <id>]...
            [--install <file>]
+       neurokit app-provider start <app folder> [--install <file>]
 
-Checks or sets up the files an app people use through a chat app needs.
+Sets up, checks or starts an app people use through a chat app.
 
 In app provider mode, neurokit runs an app on Hermes, and people use
 the app through a chat app, such as Discord."""
@@ -57,6 +60,14 @@ people.toml yet, writes one holding the one admin named by
 a bad folder name or flag value, an existing app.toml or install.toml,
 or an --install that names app.toml or people.toml, so it never
 overwrites a setup. Then runs the check and prints its lines."""
+_START_USAGE = """usage: neurokit app-provider start <app folder> [--install <file>]
+Runs inside the Hermes container. Checks the app as check does, writes
+the Hermes profile at <data_dir>/hermes, where data_dir is
+install.toml's, and runs the Hermes gateway until it stops, then exits
+with the gateway's exit code.
+
+In app provider mode, neurokit runs an app on Hermes, and people use
+the app through a chat app, such as Discord."""
 
 # The starting files init writes; the admin edits them afterwards. Each
 # value, and the chat app key in the table header, goes through
@@ -137,8 +148,9 @@ def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
 def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
     """Runs ``neurokit app-provider <subcommand>``; returns its exit code.
 
-    A refusal returns 1. A usage mistake prints the usage on stderr and
-    returns 2; ``--help`` prints it on stdout and returns 0.
+    A refusal returns 1, and start otherwise returns the gateway's exit
+    code. A usage mistake prints the usage on stderr and returns 2;
+    ``--help`` prints it on stdout and returns 0.
     """
 
     args = list(argv)
@@ -146,6 +158,8 @@ def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
         return _run_check(args[1:], stdout, stderr)
     if args[:1] == ["init"]:
         return _run_init(args[1:], stdout, stderr)
+    if args[:1] == ["start"]:
+        return _run_start(args[1:], stdout, stderr)
     if args[-1:] in (["-h"], ["--help"]):
         print(_USAGE, file=stdout)
         return _EXIT_SUCCESS
@@ -170,6 +184,30 @@ def _run_check(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
         return _EXIT_USAGE_ERROR
     report = check_app(flags.app_dir, flags.install)
     return _print_report(_CHECK_PROG, flags.app_dir, report, stdout, stderr)
+
+
+def _run_start(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
+    """Runs ``app-provider start``; returns its exit code.
+
+    After a check with no refusal, returns the gateway's exit code.
+    """
+
+    if args[-1:] in (["-h"], ["--help"]):
+        print(_START_USAGE, file=stdout)
+        return _EXIT_SUCCESS
+    parser = FlagParser(_START_PROG)
+    parser.add_argument("app_dir", metavar="<app folder>", type=Path)
+    parser.add_argument("--install", type=Path)
+    try:
+        flags = parser.parse_args(args)
+    except FlagError as error:
+        print(f"{_START_PROG}: {error}", file=stderr)
+        print(_START_USAGE, file=stderr)
+        return _EXIT_USAGE_ERROR
+    report = check_app(flags.app_dir, flags.install)
+    if _print_problems(_START_PROG, report, stderr):
+        return _EXIT_REFUSAL
+    return start_app(flags.app_dir, flags.install, stderr)
 
 
 def _run_init(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
@@ -393,19 +431,25 @@ def _print_report(
 ) -> int:
     """Prints a report's lines naming prog; returns the exit code."""
 
-    for line in report.refusals:
-        print(f"{prog}: {line}", file=stderr)
-    for line in report.warnings:
-        print(f"{prog}: warning: {line}", file=stderr)
-    if report.refusals:
+    if _print_problems(prog, report, stderr):
         return _EXIT_REFUSAL
     if not report.warnings:
         print(f"{prog}: no problems found in {app_dir}", file=stdout)
     return _EXIT_SUCCESS
 
 
+def _print_problems(prog: str, report: CheckReport, stderr: TextIO) -> bool:
+    """Prints a report's refusals and warnings; tells whether it refused."""
+
+    for line in report.refusals:
+        print(f"{prog}: {line}", file=stderr)
+    for line in report.warnings:
+        print(f"{prog}: warning: {line}", file=stderr)
+    return bool(report.refusals)
+
+
 def _resolve_default_install(name: str) -> Path:
-    """Returns the install.toml that check and init use without --install."""
+    """Returns the install.toml that check, init and start use by default."""
 
     return Path("~/.config/neurokit-apps", name, "install.toml").expanduser()
 

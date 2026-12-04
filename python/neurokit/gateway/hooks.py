@@ -1,0 +1,273 @@
+"""The Hermes hooks that tie each tool call to a person in people.toml.
+
+Read ``remember_sender``, ``check_tool_call`` and ``record_human_choice``
+first, in the order Hermes calls them on a turn.
+"""
+
+import hashlib
+import json
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from neurokit.app.people import find_person
+from neurokit.gateway.profile import PLUGIN_NAME
+
+_RECORD_SECONDS = 3600
+# Hermes serves the plugin's skills under the plugin's name.
+_SKILL_PREFIX = f"{PLUGIN_NAME}:"
+# Starts each rule key. Hermes puts plugin_rule before it in the pattern key.
+_RULE_PREFIX = "neurokit:"
+_PATTERN_PREFIX = f"plugin_rule:{_RULE_PREFIX}"
+_SKILL_TOOLS = frozenset({"skills_list", "skill_view"})
+_APPROVED_CHOICES = frozenset({"once", "session", "always"})
+_OUTSIDE_APP = "Only the app's tools can be used here."
+_SKILL_EDIT = "The app's skills cannot be edited."
+_NOT_LISTED = "The person who sent this message is not on the app's list."
+
+
+@dataclass(frozen=True)
+class TurnInfo:
+    """Who sent one turn; conversation is the Hermes session ID."""
+
+    person: str
+    platform: str
+    conversation: str
+
+
+@dataclass(frozen=True)
+class CallRecord:
+    """One tool call check_tool_call let through, waiting for its body.
+
+    ``choice`` is "approved" or "denied" once the approval message is
+    answered.
+    """
+
+    tool_call_id: str
+    session_id: str
+    command: str
+    args_digest: str
+    turn: TurnInfo
+    choice: str | None = None
+
+
+class TurnStore:
+    """The turns and calls the hooks stored in the last hour.
+
+    Hermes runs hooks and tool bodies on several agent threads, so each
+    method holds one lock.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        """Starts empty; clock gives the seconds used to drop old entries."""
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._turns: dict[str, tuple[float, TurnInfo]] = {}
+        self._calls: dict[tuple[str, str, str], tuple[float, CallRecord]] = {}
+
+    def add_turn(self, turn_id: str, turn: TurnInfo) -> None:
+        """Stores the sender of the turn."""
+        with self._lock:
+            now = self._clock()
+            self._drop_old(now)
+            self._turns[turn_id] = (now, turn)
+
+    def find_turn(self, turn_id: str) -> TurnInfo | None:
+        """Returns the turn's sender, or None for a turn not stored."""
+        with self._lock:
+            found = self._turns.get(turn_id)
+        return None if found is None else found[1]
+
+    def add_call(self, record: CallRecord) -> None:
+        """Stores the call, replacing one with the same key.
+
+        The key is the session, the command and the arguments. Hermes runs
+        no call after a No or a timeout, and that call's record would
+        otherwise refuse the next identical call for an hour.
+        """
+        key = (record.session_id, record.command, record.args_digest)
+        with self._lock:
+            now = self._clock()
+            self._drop_old(now)
+            self._calls[key] = (now, record)
+
+    def record_choice(
+        self, session_id: str, tool_call_id: str, choice: str
+    ) -> None:
+        """Sets the choice on the session's call with that ID, if stored."""
+        with self._lock:
+            for key, (stored_at, record) in self._calls.items():
+                if (
+                    record.session_id == session_id
+                    and record.tool_call_id == tool_call_id
+                ):
+                    chosen = replace(record, choice=choice)
+                    self._calls[key] = (stored_at, chosen)
+                    return
+
+    def take_call(
+        self, session_id: str, command: str, args_digest: str
+    ) -> CallRecord | None:
+        """Removes and returns the matching call, so it runs only once."""
+        with self._lock:
+            found = self._calls.pop((session_id, command, args_digest), None)
+        return None if found is None else found[1]
+
+    def _drop_old(self, now: float) -> None:
+        """Drops each turn and call stored over _RECORD_SECONDS ago."""
+        cutoff = now - _RECORD_SECONDS
+        self._turns = {
+            turn_id: entry
+            for turn_id, entry in self._turns.items()
+            if entry[0] >= cutoff
+        }
+        self._calls = {
+            key: entry
+            for key, entry in self._calls.items()
+            if entry[0] >= cutoff
+        }
+
+
+@dataclass(frozen=True)
+class ServedApp:
+    """The one app the plugin serves, as the hooks and tool bodies see it.
+
+    ``titles`` maps each command to its title, and ``marked`` holds the
+    commands that run only after an approval message.
+    """
+
+    app_name: str
+    instructions: str
+    people_path: Path
+    titles: Mapping[str, str]
+    marked: frozenset[str]
+    skill_names: tuple[str, ...]
+    turns: TurnStore
+
+
+def remember_sender(
+    served: ServedApp,
+    *,
+    turn_id: str,
+    sender_id: str,
+    platform: str,
+    session_id: str,
+    **_: object,
+) -> dict | None:
+    """Stores the turn's person and returns the app's instructions.
+
+    An unlisted sender gets None and no stored turn, so check_tool_call
+    blocks the turn's calls. Hermes ignores a block from this hook.
+    """
+    person = find_person(served.people_path, platform, sender_id)
+    if person is None:
+        return None
+    served.turns.add_turn(turn_id, TurnInfo(person.name, platform, session_id))
+    context = served.instructions
+    if served.skill_names:
+        names = ", ".join(_SKILL_PREFIX + name for name in served.skill_names)
+        context += f"\n\nSkills to read with skill_view: {names}."
+    return {"context": context}
+
+
+def check_tool_call(
+    served: ServedApp,
+    *,
+    tool_name: str,
+    args: Mapping[str, object],
+    session_id: str,
+    tool_call_id: str,
+    turn_id: str,
+    **_: object,
+) -> dict | None:
+    """Blocks a tool outside the app, or asks for an approval message.
+
+    The call's record is stored last, after every check that can fail,
+    so a body runs only a call this hook let through.
+    """
+    if tool_name in _SKILL_TOOLS:
+        return None
+    if tool_name == "skill_manage":
+        return {"action": "block", "message": _SKILL_EDIT}
+    if tool_name not in served.titles:
+        return {"action": "block", "message": _OUTSIDE_APP}
+    turn = served.turns.find_turn(turn_id)
+    if turn is None:
+        return {"action": "block", "message": _NOT_LISTED}
+    record = CallRecord(
+        tool_call_id=tool_call_id,
+        session_id=session_id,
+        command=tool_name,
+        args_digest=digest_call_args(_coerce_like_hermes(tool_name, args)),
+        turn=turn,
+    )
+    served.turns.add_call(record)
+    if tool_name not in served.marked:
+        return None
+    return {
+        "action": "approve",
+        "message": served.titles[tool_name],
+        "rule_key": _RULE_PREFIX + tool_call_id,
+    }
+
+
+def record_human_choice(
+    served: ServedApp,
+    *,
+    pattern_key: str,
+    choice: str,
+    session_id: str,
+    **_: object,
+) -> None:
+    """Stores the answer to an approval message for one of the app's calls.
+
+    A timeout or a failed send stores nothing, so the call is refused.
+    """
+    if not pattern_key.startswith(_PATTERN_PREFIX):
+        return
+    if choice in _APPROVED_CHOICES:
+        outcome = "approved"
+    elif choice == "deny":
+        outcome = "denied"
+    else:
+        return
+    tool_call_id = pattern_key.removeprefix(_PATTERN_PREFIX)
+    served.turns.record_choice(session_id, tool_call_id, outcome)
+
+
+def digest_call_args(args: Mapping[str, object]) -> str:
+    """Returns a sha256 hex digest that is the same for equal arguments.
+
+    Hermes coerces arguments after the hook, such as "1" to 1 or 5 to [5],
+    so ``{"number": "1"}`` and ``{"number": 1}`` give the same digest.
+    """
+    loose = {key: _loosen_value(value) for key, value in args.items()}
+    text = json.dumps(loose, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _coerce_like_hermes(
+    tool_name: str, args: Mapping[str, object]
+) -> Mapping[str, object]:
+    """Returns args as Hermes passes them to the body, such as "1.0" as 1.
+
+    Outside Hermes, as in most tests, returns args as they are, and
+    ``digest_call_args`` evens out only "1" against 1 and one-item lists.
+    """
+    try:
+        from model_tools import coerce_tool_args
+    except ImportError:
+        return args
+    # coerce_tool_args changes the dict it gets.
+    return coerce_tool_args(tool_name, dict(args))
+
+
+def _loosen_value(value: object) -> str:
+    """Returns value as text, taking a one-item list as its item."""
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)

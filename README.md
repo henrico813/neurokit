@@ -119,11 +119,13 @@ with serve_broker("manifest.json") as url:
 
 ## App provider mode
 
-App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. This version can set up and check an app. It does not install or start Hermes, or check that it is installed.
+App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. `init` writes the app's setup, `check` reads it, and `start` runs the app inside the Hermes container. None of them installs Hermes.
 
 You need Python 3.12 or later and neurokit installed from a clone of this repository, as [Set up and check an app](docs/how-to/check-an-app.md) shows; the v1.0.0 release has no `app-provider` command.
 
 `neurokit app-provider init <app folder> --chat-app <name> --token-env <VAR> --admin-id <id>` writes `app.toml` and `install.toml`, plus `people.toml` only if the host has none, then checks them. `neurokit app-provider check <app folder>` reads the same three files and prints one line per problem. [Set up and check an app](docs/how-to/check-an-app.md) runs init and fixes what the check reports, step by step.
+
+`neurokit app-provider start <app folder>` checks the app the same way, writes Hermes's settings and runs Hermes's gateway, which connects the chat app's bot to Hermes. [Start an app in Discord](docs/how-to/start-an-app-in-discord.md) takes the sample app from a new Discord bot to a running app.
 
 `neurokit --help` lists every subcommand with one line on what it does.
 
@@ -131,7 +133,7 @@ You need Python 3.12 or later and neurokit installed from a clone of this reposi
 
 `neurokit mcp` serves tool files over HTTP from the tool's own container, so the tool's secret stays out of the app's container. It checks a token on every call and runs each call in its own process, which it kills at the call's deadline. It needs the `mcp` extra, which a clone installs until the next release.
 
-Its caller is the NeuroKit plugin in Hermes, which a later version wires in; no app calls the server yet. [Serve a tool over MCP](docs/how-to/serve-a-tool-over-mcp.md) writes such a tool and starts its server.
+Its caller is the NeuroKit plugin in Hermes, which cannot call these servers yet, so `neurokit app-provider start` refuses an app that lists such a tool. [Serve a tool over MCP](docs/how-to/serve-a-tool-over-mcp.md) writes such a tool and starts its server.
 
 ## Layout
 
@@ -141,10 +143,11 @@ The distribution is `neurokit-broker`, and its command is `neurokit`. Each part 
 - `python/neurokit/cli`: the `neurokit` command: `app-provider`, `serve`, `run`, `call`, `help`, `health`, `tools` and `mcp`.
 - `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
 - `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
-- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check` and `init`.
+- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check`, `init` and `start`.
+- `python/neurokit/app/app_runtime.py`: what `start` does after the check: writes the Hermes profile and runs the gateway.
 - `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
-- `python/neurokit/hermes`: the Hermes side: `CHAT_APPS`, the one table that names a chat app.
-- `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check tests run on.
+- `python/neurokit/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
+- `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check, start and plugin tests run on.
 - `test/container`: runs `serve` in a tool-shaped Docker image.
 
 Modules import in one direction only. `python/tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.

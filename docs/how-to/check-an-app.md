@@ -2,13 +2,13 @@
 
 This page sets up an app that people reach through a chat app, such as Discord, with `neurokit app-provider init`, and checks that setup with `neurokit app-provider check`. A missing admin or an unset bot token then shows up as one plain line instead of a silent bot.
 
-An app is a folder with an `app.toml`. It runs on Hermes, an agent that answers chat messages, with the app's tools. This version can set up and check an app; starting it comes in a later version.
+An app is a folder with an `app.toml`. It runs on Hermes, an agent that answers chat messages, with the app's tools. [Start an app in Discord](start-an-app-in-discord.md) starts one.
 
 ## Install
 
 You need Python 3.12 or later and [uv](https://docs.astral.sh/uv/).
 
-This version does not install or start Hermes, and the check does not look for it. A clean check does not mean that Hermes is installed.
+The check does not install Hermes or look for it, so a clean check does not mean that Hermes is installed.
 
 `neurokit app-provider init` is not in a release yet: clone this repository and install neurokit from the clone with uv to get it:
 
@@ -133,4 +133,4 @@ channels = ["9002"]
 - `people` is the path to `people.toml`, by default `~/.config/neurokit/people.toml`; `data_dir` is the folder for the app's own data, kept outside the app folder.
 - Each `[gateway.chat_apps.<name>]` table turns on one chat app, by Hermes's name for it. This version supports `discord`.
 - `token_env` names the variable that holds the bot token, never the token itself. The check refuses a value that is not a variable name, such as a pasted token, without printing it. `channels` lists the channel IDs where the bot answers.
-- `model` and `model_url_env` go at the top of the file, and `model_key_env` goes in the `[gateway]` table. The check accepts the file with or without these three settings.
+- `model` and `model_url_env` go at the top of the file, and `model_key_env` goes in the `[gateway]` table. The check accepts the file with or without these three settings, but `neurokit app-provider start` needs `model`.
