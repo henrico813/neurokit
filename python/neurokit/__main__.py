@@ -23,7 +23,15 @@ USAGE = """usage: python -m neurokit manifest MODULE PATH
 
 
 def main(argv):
-    """Runs the action that argv names, as USAGE shows."""
+    """Runs the action that argv names, as USAGE shows.
+
+    The ``python -m neurokit`` entry point calls it with the words after
+    the program name.
+
+    Args:
+        argv: The command-line words after the program name, such as
+            ``["check", "greeter"]``.
+    """
     match argv:
         case ["manifest", module_name, path]:
             broker = find_broker(module_name)
@@ -55,7 +63,17 @@ def main(argv):
 
 
 def find_broker(module_name):
-    """Returns the module's one Broker, or exits naming the module."""
+    """Returns the module's one Broker, or exits naming the module.
+
+    The module must define exactly one Broker at its top level. Otherwise
+    the process exits with a message that names the module.
+
+    Args:
+        module_name: The dotted name of the module to import.
+
+    Returns:
+        The Broker that the module defines.
+    """
     module = importlib.import_module(module_name)
     brokers = [
         value for value in vars(module).values() if isinstance(value, Broker)

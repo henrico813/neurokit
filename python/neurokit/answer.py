@@ -51,16 +51,20 @@ class Fail(Exception):  # noqa: N818
 
     On the caller's side, ``request_id`` finds the request in the broker's
     log.
-
-    Args:
-        code: A shared code such as ``invalid-request``, or one the
-            command lists in ``errors``.
-        message: Plain words for the caller; never a secret.
-        write: For a mutation, ``NOT_SENT`` or ``SENT``. Without it, or with
-            ``VERIFIED``, the broker reports change-unknown.
     """
 
     def __init__(self, code: str, message: str, *, write: str | None = None):
+        """Stores the code, message and write state of one failure.
+
+        answer_request reads these attributes when it writes the answer.
+
+        Args:
+            code: A shared code such as ``invalid-request``, or one the
+                command lists in ``errors``.
+            message: Plain words for the caller; never a secret.
+            write: For a mutation, ``NOT_SENT`` or ``SENT``. Without it, or
+                with ``VERIFIED``, the broker reports change-unknown.
+        """
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
@@ -69,12 +73,15 @@ class Fail(Exception):  # noqa: N818
 
 
 def answer_request(broker):
-    """Runs the command named in ``NEUROKIT_COMMAND`` with the JSON arguments
-    from stdin, and writes the answer to file 3, the answer pipe.
+    """Runs the command named by NEUROKIT_COMMAND and writes its answer.
 
-    Exits 0 after a result and 1 after a Fail. Any other exception exits 1
-    with nothing written, so the broker reports a crash and the traceback
-    stays in its log.
+    The arguments arrive as JSON on stdin, and the answer goes to file 3,
+    the answer pipe. The process exits 0 after a result and 1 after a Fail.
+    Any other exception exits 1 with nothing written, so the broker reports
+    a crash and the traceback stays in its log.
+
+    Args:
+        broker: The Broker whose commands hold the named command.
     """
     function = broker.commands[os.environ["NEUROKIT_COMMAND"]].function
     status = 0

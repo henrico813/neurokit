@@ -51,7 +51,11 @@ CREATE TABLE IF NOT EXISTS asks (
 
 
 class Outcome(StrEnum):
-    """How an ask ended."""
+    """How an ask ended.
+
+    build_elicitation_handler accepts the command only for YES. NO and
+    EXPIRED both refuse it, as read_approval reports.
+    """
 
     YES = "yes"
     NO = "no"
@@ -60,7 +64,11 @@ class Outcome(StrEnum):
 
 @dataclass(frozen=True)
 class Ask:
-    """One yes-or-no question for one person about one command."""
+    """One yes-or-no question for one person about one command.
+
+    build_elicitation_handler makes one Ask per server question and passes
+    it to the Asker. The handler stops waiting after timeout_seconds.
+    """
 
     person: str
     command: str
@@ -69,16 +77,32 @@ class Ask:
 
 
 class ApprovalUnavailable(Exception):
-    """The asker cannot reach this person, such as when a send fails."""
+    """The asker cannot reach this person, such as when a send fails.
+
+    The handler turns it into a cancel, which the server reports as
+    approval-unavailable.
+    """
 
 
 class Asker(Protocol):
-    """Asks one person a question and returns the answer."""
+    """Asks one person a question and returns the answer.
+
+    build_elicitation_handler calls ask on the Asker it gets. Any other
+    exception is logged and cancels the question.
+    """
 
     async def ask(self, question: Ask) -> Outcome:
         """Returns the outcome, or raises ApprovalUnavailable.
 
         The handler cancels this call after ``question.timeout_seconds``.
+
+        Args:
+            question: The person, the command, the question text and the
+                time allowed for the answer.
+
+        Returns:
+            The person's answer. Only YES accepts the command; any other
+            outcome refuses it.
         """
 
 
@@ -89,7 +113,13 @@ class AskStore:
     """
 
     def __init__(self, db_path: Path) -> None:
-        """Opens kit.db and creates the asks table when it is missing."""
+        """Opens kit.db and creates the asks table when it is missing.
+
+        The connection stays open until ``close`` is called.
+
+        Args:
+            db_path: The kit.db file. SQLite creates it when it is missing.
+        """
         self._db = sqlite3.connect(db_path)
         with self._db:
             self._db.execute(_CREATE_ASKS)
@@ -97,7 +127,16 @@ class AskStore:
     def _record_ask(
         self, ask_id: str, person: str, command: str, now: float
     ) -> None:
-        """Adds the ask as pending, with its expiry time."""
+        """Adds the ask as pending, with its expiry time.
+
+        The ask expires ``_ASK_SECONDS`` after ``now``.
+
+        Args:
+            ask_id: The ID that the answer must match.
+            person: The person the ask is for.
+            command: The name of the command that the ask guards.
+            now: The clock reading when the ask was made, in seconds.
+        """
         expires_at = now + _ASK_SECONDS
         with self._db:
             self._db.execute(
@@ -110,6 +149,13 @@ class AskStore:
 
         Returns False when the ask was not pending, so one Yes runs one
         call.
+
+        Args:
+            ask_id: The ID of the ask to close.
+            status: The new status, such as yes, no or expired.
+
+        Returns:
+            True when this call closed the pending ask, False otherwise.
         """
         with self._db:
             closed = self._db.execute(
@@ -120,7 +166,11 @@ class AskStore:
         return closed.rowcount == 1
 
     def close(self) -> None:
-        """Closes the connection to kit.db."""
+        """Closes the connection to kit.db.
+
+        The package does not call it yet, so the store's connection stays
+        open.
+        """
         self._db.close()
 
 
@@ -137,6 +187,17 @@ def ask_for_approval(
     text never reaches it, so a misled model cannot make a risky action
     look harmless. FastMCP seals the request state, so the app cannot
     change it before the next round.
+
+    Args:
+        command: The command's dict, with its name and title.
+        ctx: The request that makes the ask. Its fields are saved with
+            the ask state.
+        asks: The store that records the pending ask.
+        clock: Returns the current time in seconds.
+
+    Returns:
+        The round that asks the person, with the question and the state
+        that the next round needs.
     """
     ask_id = f"ask-{uuid.uuid4().hex[:12]}"
     asked_at = clock()
@@ -176,6 +237,23 @@ def read_approval(
     comes ``_ASK_SECONDS`` or more after the ask, or when the asker could
     not reach the person. An answer for another request or command, or one
     whose ask is already closed, is refused the same way.
+
+    Args:
+        command: The command's dict, with its name and title.
+        ctx: The request that the ask was made for.
+        request_state: The JSON state that ask_for_approval saved, or
+            None.
+        answers: The round's answers by key, or None.
+        asks: The store that closes the ask.
+        clock: Returns the current time in seconds.
+
+    Returns:
+        The audit label, which joins the platform, the person and the
+        ask ID with colons.
+
+    Raises:
+        Fail: With the code approval-unavailable or declined, and
+            write NOT_SENT.
     """
     title = command["title"]
     unavailable = Fail(
@@ -216,12 +294,36 @@ def build_elicitation_handler(
     error or a passed timeout cancels it, which the server reads as
     approval-unavailable, or as expired when the answer is late. Any other
     elicitation is cancelled, so it never gets a Yes it did not ask for.
+
+    Args:
+        asker: The asker that puts the question to the person, or None
+            when no one can be asked.
+        person: The person the question is for.
+        command: The name of the command that the question is about.
+
+    Returns:
+        The async handler that answers each elicitation request.
     """
 
     async def ask_person(
         message, response_type, params, context
     ) -> ElicitResult:
-        """Returns the person's Yes or No to the server's question."""
+        """Returns the person's Yes or No to the server's question.
+
+        A missing asker or a schema other than the Yes-or-No one is
+        cancelled, so no other prompt can get a Yes.
+
+        Args:
+            message: The question text that the server sends.
+            response_type: Not used here.
+            params: The elicitation parameters. Only the requested schema
+                is checked.
+            context: Not used here.
+
+        Returns:
+            Accept with a Yes, decline on any other outcome, and cancel
+            when the asker is missing, fails or times out.
+        """
         if asker is None or params.requested_schema != _YES_SCHEMA:
             return ElicitResult(action="cancel")
         ask = Ask(person=person, command=command, question=message)
@@ -248,6 +350,16 @@ def _build_refusal_message(code: str, *, title: str) -> str:
 
     Example: '"Clear all notes" was not run: the answer was No, so it must
     not be done another way.'
+
+    Args:
+        code: The refusal kind, declined or approval-unavailable.
+        title: The command's title, which the message quotes.
+
+    Returns:
+        The refusal text that the model reads.
+
+    Raises:
+        ValueError: When code is any other value.
     """
     if code == "declined":
         return (

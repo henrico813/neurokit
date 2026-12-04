@@ -13,8 +13,9 @@ broker = Broker("greeter", broker_url_env="GREETER_URL", max_handlers=1)
 
 @broker.check
 def check():
-    """Fails when the token file is missing, like a real tool whose secret
-    is missing.
+    """Fails when the token file is missing.
+
+    A real tool fails the same way when its secret is missing.
     """
     (Path(os.environ["GREETER_DIR"]) / "token").read_text()
 
@@ -42,8 +43,9 @@ def greet(
     max_response_bytes=1_000,
 )
 def save_greeting(text: Annotated[str, Field(max_length=20)]) -> Done:
-    """Saves text and reads it back to verify it; empty text fails with
-    not-sent.
+    """Saves text and reads it back to verify it.
+
+    Empty text fails with not-sent.
     """
     if not text:
         raise Fail("empty-greeting", "say something", write=NOT_SENT)

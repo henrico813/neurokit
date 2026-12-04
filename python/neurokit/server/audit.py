@@ -16,7 +16,11 @@ from typing import TextIO
 
 
 class Level(StrEnum):
-    """The level names slog writes."""
+    """The level names slog writes.
+
+    Callers pass these to write_entry, so the level field holds only these
+    names.
+    """
 
     INFO = "INFO"
     WARN = "WARN"
@@ -24,7 +28,11 @@ class Level(StrEnum):
 
 
 class JsonLog:
-    """Writes one JSON object per line to a stream."""
+    """Writes one JSON object per line to a stream.
+
+    cli/serve.py creates one on stderr, and the request handlers write
+    entries through it.
+    """
 
     def __init__(
         self,
@@ -36,20 +44,41 @@ class JsonLog:
 
         A log made by bind shares lock with this one, so entries from
         two bound logs never mix lines.
-        """
 
+        Args:
+            stream: The text stream to write to, usually stderr.
+            bound: The attributes added after msg on every line. None adds
+                none.
+            lock: The lock that guards writes. None makes a new lock.
+        """
         self._stream = stream
         self._bound = dict(bound) if bound else {}
         self._lock = lock or threading.Lock()
 
     def bind(self, **attrs: object) -> "JsonLog":
-        """Returns a log that adds attrs after msg on every line, as slog's With does."""
+        """Returns a log that adds attrs to every line, as slog's With does.
 
+        The attrs come after msg and before the entry's own attributes.
+
+        Args:
+            **attrs: The attributes to add to each line of the new log.
+
+        Returns:
+            A new JsonLog that shares this log's stream and lock.
+        """
         return JsonLog(self._stream, {**self._bound, **attrs}, self._lock)
 
     def write_entry(self, level: Level, msg: str, **attrs: object) -> None:
-        """Writes one line under a lock, so two threads never mix lines."""
+        """Writes one line under a lock, so two threads never mix lines.
 
+        The entry's own attributes follow the bound ones; an attribute with
+        a bound name replaces that value in place.
+
+        Args:
+            level: The level written in the line's level field.
+            msg: The message written in the line's msg field.
+            **attrs: The entry's own attributes, after the bound ones.
+        """
         entry = {"time": format_now_text(), "level": str(level), "msg": msg}
         entry.update(self._bound)
         entry.update(attrs)
@@ -63,8 +92,14 @@ class JsonLog:
 
 
 def format_now_text() -> str:
-    """Returns the local time as slog's RFC3339Nano, to the microsecond."""
+    """Returns the local time as slog's RFC3339Nano, to the microsecond.
 
+    write_entry calls it for each line, so each entry has the time it was
+    written.
+
+    Returns:
+        The time with its offset, written as Z for a zero offset.
+    """
     now = datetime.now().astimezone()
     offset = now.strftime("%z")
     offset = f"{offset[:-2]}:{offset[-2:]}"
@@ -87,8 +122,20 @@ def log_request(
     duration_ms: int,
     error: str,
 ) -> None:
-    """Writes the request entry; an empty value is written as "", as slog does."""
+    """Writes the request entry, writing an empty value as "".
 
+    routes.py calls it after each command request, with the reply's fields.
+
+    Args:
+        log: The log to write to.
+        request_id: The ID of the request.
+        command: The name of the command that ran.
+        path: The path of the request.
+        code: The reply's code, or "" when there is none.
+        write: The reply's write value as text, or "" when there is none.
+        duration_ms: How long the request took, in whole milliseconds.
+        error: The reply's detail text.
+    """
     log.write_entry(
         Level.INFO,
         "request",
@@ -111,8 +158,18 @@ def log_audit(
     code: str,
     write: str,
 ) -> None:
-    """Writes the audit entry for one mutating command."""
+    """Writes the audit entry for one mutating command.
 
+    routes.py calls it after a command runs, with the command's reply.
+
+    Args:
+        log: The log to write to.
+        request_id: The ID of the request.
+        command: The name of the command that ran.
+        approval: The body's approval label, or empty.
+        code: The reply's code, or "" when there is none.
+        write: The reply's write value as text, or "" when there is none.
+    """
     log.write_entry(
         Level.INFO,
         "audit",

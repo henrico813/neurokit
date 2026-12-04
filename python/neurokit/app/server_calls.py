@@ -46,9 +46,23 @@ def load_server_tool(
 ) -> ServerTool:
     """Returns the tool that an app.toml server entry names.
 
-    Raises ValueError naming the variable when the URL or token variable
-    is unset or empty, and OSError when the tools file cannot be read.
-    A malformed tools file raises ValueError or KeyError.
+    The URL and token come from environ under the names in ref. A tools
+    file that cannot be read raises OSError, and a malformed one raises
+    ValueError or KeyError.
+
+    Args:
+        ref: The app.toml server entry, with the variable names and the
+            tools file path.
+        app_dir: The folder that the entry's tools file path is relative
+            to.
+        environ: The environment to read the URL and token variables from.
+
+    Returns:
+        The ServerTool with its URL, token and commands.
+
+    Raises:
+        ValueError: When the URL or token variable is unset or empty. The
+            message names the variable.
     """
     values = []
     for name in (ref.server_url_env, ref.server_token_env):
@@ -78,6 +92,23 @@ async def call_server_command(
     mutating call writes one audit row, even when refused or lost. So
     does a call whose reply carries a write, since the tools file can be
     older than the server's.
+
+    Args:
+        command: The tools file name of the command, such as add_note.
+        args: The arguments to send, keyed by name.
+        ctx: The Request for the person who asked.
+        tool: The ServerTool that serves the command.
+        deadline: The time the call must end by, as a time.monotonic()
+            value.
+        state: The store where the audit row is written.
+        clock: Returns the current time in seconds, for the audit row.
+
+    Returns:
+        The command's result, as Done when its reply carries a write.
+
+    Raises:
+        Fail: When no command has the name, or the call fails. Its code
+            says why.
     """
     entry = tool.commands.get(command)
     if entry is None:
@@ -123,6 +154,22 @@ async def _send_call(
     A mutating call stopped before it was sent says write not-sent. A
     call lost after it was sent is change-unknown when mutating, since
     its handler may have run.
+
+    Args:
+        command: The tools file name of the command, such as add_note.
+        args: The arguments to send, keyed by name.
+        ctx: The Request that goes in the call's meta.
+        tool: The ServerTool that serves the command.
+        deadline: The time the call must end by, a time.monotonic() value.
+        mutating: True when the command changes state.
+
+    Returns:
+        The command's result, as Done when its reply carries a write.
+
+    Raises:
+        Fail: When the deadline passed before the call was sent, the server
+            could not be reached, the server did not answer, or the server
+            replied with an error. Its code says which.
     """
     not_sent = NOT_SENT if mutating else None
     late = Fail(

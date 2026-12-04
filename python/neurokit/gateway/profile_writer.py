@@ -31,6 +31,19 @@ def write_profile(
     Secrets come from os.environ, by the names install.toml gives; .env is
     mode 0600 before any is written. The skills folder is emptied, so the
     model reads only the app's skills.
+
+    Args:
+        profile_dir: The Hermes profile folder to replace.
+        app_dir: The app folder. Its absolute path goes into settings.json.
+        install_path: The install.toml file. Its absolute path goes into
+            settings.json.
+        app: The parsed app.toml.
+        install: The parsed install.toml.
+        people: The parsed people file.
+
+    Raises:
+        ConfigError: When profile_dir has files but no settings.json, so
+            neurokit did not write it.
     """
     plugin_dir = profile_dir / "plugins" / PLUGIN_NAME
     # Never overwrite a folder another program owns, such as a Hermes home.
@@ -75,7 +88,19 @@ def write_profile(
 def _build_config(
     app: AppConfig, install: InstallConfig, people: People
 ) -> dict:
-    """Returns config.yaml's settings, with one block per chat app."""
+    """Returns config.yaml's settings, with one block per chat app.
+
+    write_profile builds it before it writes any file, so a refusal leaves
+    the folder unchanged.
+
+    Args:
+        app: The parsed app.toml.
+        install: The parsed install.toml.
+        people: The parsed people file, which gives the admin and user IDs.
+
+    Returns:
+        The settings as a dict, ready to write as JSON.
+    """
     # Hermes may add kanban to a chat app's toolsets by itself.
     disabled = ["memory", "session_search", "kanban"]
     config: dict = {
@@ -119,6 +144,13 @@ def _build_model(install: InstallConfig) -> dict:
 
     Hermes expands ``${NAME}`` in config.yaml from .env, so the URL and
     the key stay out of config.yaml.
+
+    Args:
+        install: The parsed install.toml.
+
+    Returns:
+        The model table. Its provider is "custom" when install.toml names
+        a model URL variable, and "auto" otherwise.
     """
     if install.model_url_env is None:
         return {"default": install.model, "provider": "auto"}
@@ -133,7 +165,18 @@ def _build_model(install: InstallConfig) -> dict:
 
 
 def _build_env(install: InstallConfig, people: People) -> list[str]:
-    """Returns .env's lines: bot tokens, allow lists, model URL and key."""
+    """Returns .env's lines: bot tokens, allow lists, model URL and key.
+
+    write_profile calls it before any file is written, so a refused secret
+    stops the write.
+
+    Args:
+        install: The parsed install.toml.
+        people: The parsed people file.
+
+    Returns:
+        The lines, each as NAME=value with no newline.
+    """
     lines = []
     for name, chat_app in sorted(install.gateway.chat_apps.items()):
         token = _read_secret(chat_app.token_env)
@@ -147,7 +190,20 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
 
 
 def _read_secret(name: str) -> str:
-    """Returns os.environ[name], refusing a value with a line break."""
+    """Returns os.environ[name], refusing a value with a line break.
+
+    The .env writer puts one variable on each line, so a line break in a
+    value would add a line of its own.
+
+    Args:
+        name: The environment variable to read.
+
+    Returns:
+        The variable's value.
+
+    Raises:
+        ConfigError: When the value holds a line break.
+    """
     value = os.environ[name]
     # A line break would start a line of its own, such as one that
     # opens the bot to everyone.
@@ -161,6 +217,14 @@ def _check_people_ids(install: InstallConfig, people: People) -> None:
 
     Hermes reads "*" in an allow list as everyone, and a comma in an ID
     adds an ID nobody listed.
+
+    Args:
+        install: The parsed install.toml.
+        people: The parsed people file.
+
+    Raises:
+        ConfigError: When an ID of a configured chat app is not valid for
+            that app.
     """
     for platform_id, person in sorted(people.by_platform_id.items()):
         platform, _, bare_id = platform_id.partition(":")
@@ -174,7 +238,14 @@ def _check_people_ids(install: InstallConfig, people: People) -> None:
 
 
 def _write_env(path: Path, lines: list[str]) -> None:
-    """Writes .env so that only its owner can read it."""
+    """Writes .env so that only its owner can read it.
+
+    The file is created with mode 0600 before any secret is written to it.
+
+    Args:
+        path: The .env file to write.
+        lines: The lines to write, without their newlines.
+    """
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     # O_CREAT leaves an old file's mode as it was.
     os.fchmod(fd, 0o600)
@@ -185,7 +256,19 @@ def _write_env(path: Path, lines: list[str]) -> None:
 def _list_bare_ids(
     people: People, platform: str, *, admins_only: bool
 ) -> list[str]:
-    """Returns the sorted IDs on platform, such as "111" for discord:111."""
+    """Returns the sorted IDs on platform, such as "111" for discord:111.
+
+    _build_config uses it for the admin list and _build_env for the allow
+    list.
+
+    Args:
+        people: The parsed people file.
+        platform: The chat app's name, such as "discord".
+        admins_only: True to list only admins, False to list everyone.
+
+    Returns:
+        The sorted IDs, without their platform prefix.
+    """
     return sorted(
         platform_id.partition(":")[2]
         for platform_id, person in people.by_platform_id.items()
@@ -195,7 +278,16 @@ def _list_bare_ids(
 
 
 def _set_key(config: dict, dotted: str, value: object) -> None:
-    """Sets ``config["a"]["b"]["c"]`` for "a.b.c", making each table."""
+    """Sets ``config["a"]["b"]["c"]`` for "a.b.c", making each table.
+
+    The keys come from the chat app definitions in gateway/profile.py, not
+    from the config files.
+
+    Args:
+        config: The settings dict to change in place.
+        dotted: The dotted key, such as "a.b.c".
+        value: The value to store under the last part of the key.
+    """
     *parents, last = dotted.split(".")
     table = config
     for part in parents:

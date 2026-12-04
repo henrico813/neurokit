@@ -46,10 +46,16 @@ LOCAL_BROKER_URL = "http://127.0.0.1:8080"
 def run_call(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
     """Checks and sends one JSON object, then prints the reply.
 
-    Returns 0 for a result, 1 for an error, and 2 for bad arguments,
-    which it never sends.
-    """
+    Bad arguments are never sent.
 
+    Args:
+        args: The manifest path, the command name and one JSON object.
+        stdout: Where the reply is printed.
+        stderr: Where error and usage lines are printed.
+
+    Returns:
+        0 for a result, 1 for an error, or 2 for bad arguments.
+    """
     printer = Printer(stdout, stderr, "call")
     if len(args) != 3:
         return printer.refuse_arguments(
@@ -70,8 +76,16 @@ def run_health(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
 
     An unset or empty URL variable means the check runs beside the
     broker, so it asks http://127.0.0.1:8080.
-    """
 
+    Args:
+        args: One argument, the manifest path.
+        stdout: Where the reply is printed.
+        stderr: Where error lines and usage are printed.
+
+    Returns:
+        0 when /readyz replies ok, 1 when it replies with an error or
+        cannot be reached, and 2 for bad arguments.
+    """
     printer = Printer(stdout, stderr, "health")
     if len(args) != 1:
         return printer.refuse_arguments(
@@ -99,8 +113,18 @@ def load_command(manifest_path: str, name: str) -> tuple[Manifest, Command]:
     """Returns the manifest and one command, or raises ManifestError.
 
     Example message: ``greeter has no command "greet2"``.
-    """
 
+    Args:
+        manifest_path: The path of the manifest file.
+        name: The command name, as the user typed it.
+
+    Returns:
+        The manifest and the named command.
+
+    Raises:
+        ManifestError: When the manifest is invalid, or it has no command
+            with that name.
+    """
     manifest, _ = read_and_validate(manifest_path)
     command = manifest.commands.get(name)
     if command is None:
@@ -120,8 +144,17 @@ class Printer:
     def __init__(
         self, stdout: TextIO, stderr: TextIO, subcommand: str
     ) -> None:
-        """Keeps the streams and the name the stderr line starts with."""
+        """Keeps the streams and the name the stderr line starts with.
 
+        Each subcommand makes its own Printer, so its lines name that
+        subcommand.
+
+        Args:
+            stdout: Where replies are written.
+            stderr: Where error lines and usage lines are written.
+            subcommand: The subcommand name, such as ``call``, which the
+                stderr line and usage use.
+        """
         self._stdout = stdout
         self._stderr = stderr
         self._subcommand = subcommand
@@ -132,8 +165,13 @@ class Printer:
         The stderr line is ``neurokit <subcommand>: <code>: <message>``,
         with `` (<request id>)`` at the end when the reply has one, so
         a person can find the broker's log entry.
-        """
 
+        Args:
+            reply: The reply to print.
+
+        Returns:
+            0 for a result, or 1 for an error.
+        """
         self._stdout.write(encode_reply(reply).decode("utf-8"))
         if reply.error is None:
             return 0
@@ -152,8 +190,15 @@ class Printer:
         """Prints invalid-request and the usage line, and returns 2.
 
         Nothing was sent, so a refused mutation says write not-sent.
-        """
 
+        Args:
+            command: The command being called, or None when the names are
+                bad and no command was found.
+            error: The reason, printed as the error message.
+
+        Returns:
+            2, the exit code for bad arguments.
+        """
         reply = Reply(error=ErrorDetail("invalid-request", str(error)))
         if command is not None and command.mutating:
             reply = Reply(error=reply.error, write=WriteState.NOT_SENT)
@@ -168,8 +213,17 @@ class Printer:
 
         It sends the checked body, not the decoded args, because only
         the body still holds the approval label the broker audits.
-        """
 
+        Args:
+            manifest: The manifest that the command belongs to.
+            name: The command name, as the user typed it.
+            command: The command to check the body against.
+            body: The encoded JSON body to check and send.
+
+        Returns:
+            0 for a result, 1 for an error reply, or 2 when the body
+            fails the check.
+        """
         try:
             reply = client.send_command(manifest, name, command, body)
         except ManifestError as refused:

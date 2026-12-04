@@ -1,6 +1,8 @@
-"""Manifest cases this server shares with the Go broker it matches, from
-``internal/manifest/manifest_test.go`` and ``args_test.go``: strict
-loading and per-argument checking."""
+"""Manifest cases this server shares with the Go broker.
+
+The cases come from ``internal/manifest/manifest_test.go`` and
+``args_test.go``: strict loading and per-argument checking.
+"""
 
 import pytest
 
@@ -160,7 +162,6 @@ class TestReadAndValidate:
         changed or dropped a field would run a tool with settings its
         author never wrote.
         """
-
         path = tmp_path / "manifest.json"
         path.write_text(VALID_MANIFEST)
         manifest, raw = read_and_validate(path)
@@ -174,7 +175,6 @@ class TestReadAndValidate:
         The strict read matches keys in any case, so v0.1.0 loaded such
         a manifest; refusing it now would stop a working tool at start.
         """
-
         text = VALID_MANIFEST.replace('"spec": 1', '"Spec": 1', 1)
         manifest = parse_and_validate(text.encode())
         assert manifest.spec == 1
@@ -191,7 +191,6 @@ class TestReadAndValidate:
         unsafe broker start, and the operator needs that single line to
         fix the file.
         """
-
         text = VALID_MANIFEST.replace(replace, with_, 1)
         path = tmp_path / "manifest.json"
         path.write_text(text)
@@ -213,7 +212,6 @@ class TestDecodeAndValidateArgs:
     @pytest.fixture()
     def swap(self):
         """The swap command of the reference manifest."""
-
         return parse_and_validate(VALID_MANIFEST.encode()).commands["swap"]
 
     def test_decode_args_separates_approval_label(self, swap):
@@ -222,7 +220,6 @@ class TestDecodeAndValidateArgs:
         The handler reads its arguments straight from stdin, so a label
         mixed in there would act as tool data instead of audit text.
         """
-
         body = (
             '{"player":"\\u00d1o\\u00f1o\\u00d1o\\u00f1o","slot":3,"tags":["a"],'
             '"move":{"to":"bench"},"approval":"' + self.LABEL + '"}'
@@ -276,7 +273,6 @@ class TestDecodeAndValidateArgs:
         wrong-typed argument, and the decoder keeps number text, so even
         `3.0` for an integer is refused as Go refuses it.
         """
-
         with pytest.raises(ValueError) as caught:
             decode_and_validate_args(swap, body.encode())
         assert want in str(caught.value)

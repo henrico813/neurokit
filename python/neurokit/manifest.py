@@ -34,7 +34,12 @@ _IGNORED_KEYS = {"type", "title", "description", "$defs"}
 
 
 class _ManifestCommand(BaseModel):
-    """One command's manifest settings, without the tools file settings."""
+    """One command's manifest settings, without the tools file settings.
+
+    build_command_entry validates the settings through this model.
+    exclude_defaults then keeps unset settings out of the manifest, as a
+    hand-written manifest would.
+    """
 
     deadline_ms: int | None = None
     max_body_bytes: int | None = None
@@ -48,9 +53,18 @@ class _ManifestCommand(BaseModel):
 def build_manifest(broker, module_name):
     """Returns the manifest as a dict, telling serve to import module_name.
 
-    Raises:
-        ValueError: A parameter has no manifest form. The message is one
-            line, such as ``f(name): the manifest cannot hold ['pattern']``.
+    A parameter with no manifest form makes the build raise ValueError,
+    with a one-line message such as
+    ``f(name): the manifest cannot hold ['pattern']``.
+
+    Args:
+        broker: The Broker whose name, settings and commands go into the
+            manifest.
+        module_name: The module that serve imports to load the tool.
+
+    Returns:
+        The manifest in manifest.json form, with each command's entry
+        keyed by its name.
     """
     runner = ["python3", "-m", "neurokit"]
     return {
@@ -71,6 +85,16 @@ def build_command_entry(command):
     """Returns one command's manifest entry, with args from its type hints.
 
     The parameter typed ``Call`` is left out, since the model never gives it.
+
+    Args:
+        command: The Command, with its function and its settings.
+
+    Returns:
+        The command's entry. It has an args key only when the function
+        takes parameters that the model fills in.
+
+    Raises:
+        ValueError: A parameter has no type hint.
     """
     # Settings left at their defaults stay out, as in a hand-written manifest.
     entry = _ManifestCommand(**command.settings).model_dump(
@@ -98,7 +122,16 @@ def build_command_entry(command):
 
 
 def find_call_parameter(function):
-    """Returns the name of the function's parameter typed ``Call``, or None."""
+    """Returns the name of the function's parameter typed ``Call``, or None.
+
+    The manifest leaves that parameter out, since the model never gives it.
+
+    Args:
+        function: The command function to inspect.
+
+    Returns:
+        The parameter's name, or None when no parameter is typed Call.
+    """
     for name, hint in typing.get_type_hints(function).items():
         if name != "return" and hint is Call:
             return name
@@ -106,11 +139,19 @@ def find_call_parameter(function):
 
 
 def _drop_none_option(schema, default, where):
-    """Returns X's schema for a parameter typed ``X | None = None``, and a
-    schema that is not a union as is.
+    """Returns X's schema for a parameter typed ``X | None = None``.
 
-    The manifest holds only X, because the broker refuses null; the function
-    gets a value or its default None.
+    A schema that is not a union comes back as is. The manifest holds only
+    X, because the broker refuses null; the function gets a value or its
+    default None.
+
+    Args:
+        schema: The JSON Schema of the parameter's type hint.
+        default: The parameter's default value.
+        where: The function and parameter name, for error messages.
+
+    Returns:
+        The schema of X, or schema itself when it is not a union.
 
     Raises:
         ValueError: The parameter is any other union, ``X | None`` without
@@ -134,6 +175,17 @@ def _drop_none_option(schema, default, where):
 
 def _to_manifest_arg(schema, defs, where):
     """Returns the manifest argument for one JSON Schema.
+
+    The result is a dict with the argument's type and its limits.
+
+    Args:
+        schema: The JSON Schema to convert. A $ref is looked up in defs.
+        defs: The $defs table that $ref names point into.
+        where: The function and parameter path, such as ``plan(name)``,
+            for error messages.
+
+    Returns:
+        The manifest argument as a dict.
 
     Raises:
         ValueError: The schema has no manifest form; the message starts

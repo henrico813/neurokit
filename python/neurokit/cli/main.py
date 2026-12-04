@@ -35,8 +35,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ``--help`` and ``-h`` print USAGE on stdout and return 0. A missing
     or unknown subcommand prints USAGE on stderr and returns 2.
-    """
 
+    Args:
+        argv: The arguments without the program name. None reads
+            sys.argv.
+
+    Returns:
+        The exit code of the subcommand, or 0 or 2 as described above.
+    """
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         print(USAGE, file=sys.stderr)
@@ -86,9 +92,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 def read_version() -> str:
     """Returns the installed neurokit-broker version, or "unknown".
 
-    ``run`` and ``help`` print it, and serve logs it.
-    """
+    ``run`` and ``help`` print it.
 
+    Returns:
+        The version string, or "unknown" when the package is not installed.
+    """
     # Imported here, so health, which prints no version, never loads it.
     import importlib.metadata
 

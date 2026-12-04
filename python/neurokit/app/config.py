@@ -30,30 +30,69 @@ DEFAULT_PEOPLE = "~/.config/neurokit/people.toml"
 
 
 class ConfigError(ValueError):
-    """A config file that does not load; the message starts with its path."""
+    """A config file that does not load; the message starts with its path.
+
+    The loaders in this module raise it, and start_app prints its message
+    on one line.
+    """
 
 
 def is_valid_app_or_person_name(name: str) -> bool:
-    """Tells whether name can name an app or a person in a config file."""
+    """Tells whether name can name an app or a person in a config file.
 
+    _check_name and app_provider both call it, so the rule is defined once.
+
+    Args:
+        name: The text to check.
+
+    Returns:
+        True when name starts with a lowercase letter and uses only
+        lowercase letters, digits and hyphens.
+    """
     return _NAME.fullmatch(name) is not None
 
 
 def is_valid_env_variable_name(name: str) -> bool:
-    """Tells whether name can name an environment variable."""
+    """Tells whether name can name an environment variable.
 
+    _check_env_name and app_provider both call it, so one rule covers the
+    config files and the init flags.
+
+    Args:
+        name: The text to check.
+
+    Returns:
+        True when name starts with a letter or underscore and uses only
+        letters, digits and underscores.
+    """
     return _ENV_NAME.fullmatch(name) is not None
 
 
 class _StrictModel(BaseModel):
-    """Refuses an unknown key and a wrong TOML type; the model is frozen."""
+    """Refuses an unknown key and a wrong TOML type; the model is frozen.
+
+    The models in this module inherit it, so an unknown key or a wrong
+    TOML type fails the same way in each file.
+    """
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
 def _check_name(name: str) -> str:
-    """Returns name, or raises when it is not a valid app or person name."""
+    """Returns name, or raises when it is not a valid app or person name.
 
+    Pydantic runs it after each name is read, so an AppConfig or Person
+    never holds an invalid name.
+
+    Args:
+        name: The app or person name to check.
+
+    Returns:
+        The same name.
+
+    Raises:
+        ValueError: When name does not match the name rules.
+    """
     if not is_valid_app_or_person_name(name):
         raise ValueError(
             f"{name} must start with a lowercase letter and use only "
@@ -63,8 +102,21 @@ def _check_name(name: str) -> str:
 
 
 def _check_env_name(env_name: str) -> str:
-    """Returns env_name, or raises when it is not a variable name."""
+    """Returns env_name, or raises when it is not a variable name.
 
+    Pydantic runs it on each variable-name field, so a pasted secret is
+    refused without being echoed.
+
+    Args:
+        env_name: The variable name to check.
+
+    Returns:
+        The same name.
+
+    Raises:
+        ValueError: When env_name is not a valid variable name. The
+            message never repeats the value.
+    """
     if not is_valid_env_variable_name(env_name):
         # A bad value can itself be a pasted secret, so it is not echoed.
         raise ValueError(
@@ -74,8 +126,20 @@ def _check_env_name(env_name: str) -> str:
 
 
 def _as_path(raw: object) -> object:
-    """Turns a TOML string into a Path; any other type fails like a str."""
+    """Turns a TOML string into a Path; any other type fails like a str.
 
+    Pydantic runs it before the Path check, since strict mode refuses a
+    TOML string for a Path.
+
+    Args:
+        raw: The value parsed from TOML.
+
+    Returns:
+        A Path made from the string, or the Path unchanged.
+
+    Raises:
+        ValueError: When raw is neither a string nor a Path.
+    """
     if isinstance(raw, str):
         return Path(raw)
     if isinstance(raw, Path):
@@ -87,16 +151,36 @@ def _require_list(raw: object) -> object:
     """Refuses any value but an array, so the message says list.
 
     Pydantic then checks each element as a string and builds the frozenset.
-    """
 
+    Args:
+        raw: The value parsed from TOML.
+
+    Returns:
+        raw, unchanged, when it is a list, tuple, set or frozenset.
+
+    Raises:
+        ValueError: When raw is none of those types.
+    """
     if isinstance(raw, (list, tuple, frozenset, set)):
         return raw
     raise ValueError("Input should be a valid list")
 
 
 def _as_tuple(raw: object) -> object:
-    """Turns a TOML array into a tuple; any other type fails like a list."""
+    """Turns a TOML array into a tuple; any other type fails like a list.
 
+    Pydantic runs it before the strict tuple check, since strict mode
+    refuses a TOML array for a tuple.
+
+    Args:
+        raw: The value parsed from TOML.
+
+    Returns:
+        A tuple of the array's items, or raw unchanged when it is a tuple.
+
+    Raises:
+        ValueError: When raw is neither a list nor a tuple.
+    """
     if isinstance(raw, list):
         return tuple(raw)
     if isinstance(raw, tuple):
@@ -131,8 +215,18 @@ class ToolRef(_StrictModel):
 
     @model_validator(mode="after")
     def refuse_mixed_tool_kinds(self) -> "ToolRef":
-        """Refuses an entry that mixes kinds, or sets half a server pair."""
+        """Refuses an entry that mixes kinds, or sets half a server pair.
 
+        Pydantic runs it after all fields are set, so both server fields
+        are visible.
+
+        Returns:
+            The entry itself, when it is valid.
+
+        Raises:
+            ValueError: When the entry mixes the two kinds, or sets half a
+                server pair.
+        """
         server_envs = (self.server_url_env, self.server_token_env)
         in_process = self.path is not None and server_envs == (None, None)
         on_server = self.path is None and None not in server_envs
@@ -159,7 +253,11 @@ class AppConfig(_StrictModel):
 
 
 class ChatAppInstall(_StrictModel):
-    """One [gateway.chat_apps.<name>] table of install.toml."""
+    """One [gateway.chat_apps.<name>] table of install.toml.
+
+    The chat_apps table of GatewayInstall maps each app name to one of
+    these.
+    """
 
     # The name of the variable that holds the bot token, never the token.
     token_env: _TomlEnvName
@@ -168,7 +266,11 @@ class ChatAppInstall(_StrictModel):
 
 
 class GatewayInstall(_StrictModel):
-    """The [gateway] table of install.toml."""
+    """The [gateway] table of install.toml.
+
+    InstallConfig.gateway defaults to an empty one, so install.toml may
+    leave out [gateway].
+    """
 
     model_key_env: _TomlEnvName | None = None
     # Chat app name, such as "discord", to its token variable and channels.
@@ -191,7 +293,10 @@ class InstallConfig(_StrictModel):
 
 
 class Person(_StrictModel):
-    """One name from people.toml, with its role and chat app IDs."""
+    """One name from people.toml, with its role and chat app IDs.
+
+    find_person in app/people.py returns one, and the hooks read its name.
+    """
 
     name: _TomlName
     role: Literal["admin", "user"]
@@ -209,7 +314,10 @@ class People(_StrictModel):
 
 
 class _PeopleToml(_StrictModel):
-    """people.toml as TOML gives it, before the IDs are mapped."""
+    """people.toml as TOML gives it, before the IDs are mapped.
+
+    load_people reads it, then maps each ID to its person.
+    """
 
     format: Literal[1]
     people: list[Person]
@@ -219,8 +327,13 @@ def load_app_config(path: Path) -> AppConfig:
     """Reads app.toml, refusing an unknown field, a bad name or tool entry.
 
     A tool entry sets path, or both server_url_env and server_token_env.
-    """
 
+    Args:
+        path: The app.toml file to read.
+
+    Returns:
+        The app's settings from app.toml.
+    """
     return _read_toml(path, AppConfig)
 
 
@@ -232,8 +345,13 @@ def load_install_config(path: Path) -> InstallConfig:
     without being printed. A relative people or
     data_dir path is taken from install.toml's folder, and ``~`` is
     expanded.
-    """
 
+    Args:
+        path: The install.toml file to read.
+
+    Returns:
+        The parsed install.toml, with people and data_dir made absolute.
+    """
     config = _read_toml(path, InstallConfig)
     return config.model_copy(
         update={
@@ -248,8 +366,17 @@ def load_people(path: Path) -> People:
 
     It also refuses an ID not in ``<platform>:<id>`` form; the ``Person``
     model refuses a bad name, such as ``2nd-friend``, as the file loads.
-    """
 
+    Args:
+        path: The people.toml file to read.
+
+    Returns:
+        The people, mapped by each ``<platform>:<id>``.
+
+    Raises:
+        ConfigError: When a name or an ID is listed twice, or an ID is not
+            in ``<platform>:<id>`` form.
+    """
     by_platform_id: dict[str, Person] = {}
     names: set[str] = set()
     for index, entry in enumerate(_read_toml(path, _PeopleToml).people):
@@ -275,8 +402,22 @@ def load_people(path: Path) -> People:
 
 
 def _read_toml[M: _StrictModel](path: Path, model: type[M]) -> M:
-    """Parses one TOML file with its strict model, or raises ConfigError."""
+    """Parses one TOML file with its strict model, or raises ConfigError.
 
+    The three loaders call it, so each file gets the same format check and
+    error text.
+
+    Args:
+        path: The TOML file to read.
+        model: The strict model class that validates the parsed data.
+
+    Returns:
+        An instance of model built from the file.
+
+    Raises:
+        ConfigError: When the file cannot be read, is not UTF-8 text or
+            valid TOML, has an unsupported format, or fails validation.
+    """
     try:
         with path.open("rb") as file:
             data = tomllib.load(file)
@@ -310,8 +451,21 @@ def _read_toml[M: _StrictModel](path: Path, model: type[M]) -> M:
 
 
 def _resolve_path(install_path: Path, raw: Path) -> Path:
-    """Expands ``~`` and takes a relative path from install.toml's folder."""
+    """Expands ``~`` and takes a relative path from install.toml's folder.
 
+    load_install_config calls it for people and data_dir, so both are
+    absolute before a caller sees them.
+
+    Args:
+        install_path: The install.toml file that relative paths come from.
+        raw: The path as install.toml gives it.
+
+    Returns:
+        The expanded path, as an absolute path.
+
+    Raises:
+        ConfigError: When the home folder cannot be found for ``~``.
+    """
     try:
         path = raw.expanduser()
     except RuntimeError as error:

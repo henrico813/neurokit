@@ -58,6 +58,14 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     The token comes from the variable --token-env names, never from a
     flag. Returns 2 after USAGE and 1 after ``neurokit mcp: <reason>``,
     such as an unset token variable.
+
+    Args:
+        args: The flags and tool file paths to parse.
+        stderr: Where usage and error messages are written.
+
+    Returns:
+        The exit code: 0 after a clean stop, 1 after a startup error,
+        or 2 after a flag mistake.
     """
     parser = FlagParser(_PROG)
     parser.add_argument("--port", required=True, type=int)
@@ -119,8 +127,21 @@ def build_http_server(
 ) -> FastMCP:
     """Returns a server of one MCP tool per command, only for calls with token.
 
-    Raises ValueError for a tool it cannot serve: one that sets state, has
-    an approval command, or has a command that takes a Call.
+    Each tool file gets its own handler slots, sized by its broker's
+    max_handlers. A tool it cannot serve raises ValueError, so the server
+    never starts with that tool.
+
+    Args:
+        tool_files: The resolved path and loaded broker of each tool file.
+        token: The bearer token that every call must send.
+        log: Where each call's log entry is written.
+
+    Returns:
+        The FastMCP server with one tool for each command.
+
+    Raises:
+        ValueError: When a tool sets state, a command needs approval, or
+            a command takes a Call.
 
     Example::
 
@@ -177,7 +198,10 @@ def _make_process_undumpable() -> None:
     """Keeps same-user processes, such as handlers, out of this one's /proc.
 
     Without it, a handler could read the token from the server's
-    /proc/<pid>/environ. Raises OSError where prctl fails or is missing.
+    /proc/<pid>/environ.
+
+    Raises:
+        OSError: When prctl is missing or fails.
     """
     libc = ctypes.CDLL(None, use_errno=True)
     prctl = getattr(libc, "prctl", None)
@@ -187,7 +211,12 @@ def _make_process_undumpable() -> None:
 
 @dataclass(frozen=True)
 class _ServedFile:
-    """One tool file and the handler slots its commands share."""
+    """One tool file and the handler slots its commands share.
+
+    build_http_server makes one for each tool file. The file's commands
+    draw on the same slots, so its handlers together stay within
+    max_handlers.
+    """
 
     path: Path
     slots: HandlerSlots
@@ -206,7 +235,17 @@ class _ServedTool(Tool):
     _log: JsonLog | None = PrivateAttr(default=None)
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
-        """Runs one call and returns its result or its refusal."""
+        """Runs one call and returns its result or its refusal.
+
+        The handler runs in a thread, so a cancelled call still holds its
+        slots until the handler exits or a deadline or serve stop kills it.
+
+        Args:
+            arguments: The call's arguments from the MCP client.
+
+        Returns:
+            The result, or an error result that holds the refusal.
+        """
         ctx = get_context()
         meta = ctx.request_context.meta if ctx.request_context else None
         limits = self._tools._commands[self.name].limits
@@ -241,7 +280,17 @@ class _ServedTool(Tool):
 def _read_time_left(meta: Mapping[str, object] | None) -> int:
     """Returns the call's time left in milliseconds, from its meta.
 
-    Raises Fail("invalid-request") when the meta holds no whole number.
+    The server needs this time to cap how long the handler may run.
+
+    Args:
+        meta: The MCP request's meta, or None when it has none.
+
+    Returns:
+        The milliseconds left, as a whole number.
+
+    Raises:
+        Fail: With code ``invalid-request`` when the meta holds no whole
+            number under the deadline key.
     """
     left_ms = (meta or {}).get(DEADLINE_META_KEY)
     # An exact type check, since isinstance would take True as 1.
@@ -259,6 +308,15 @@ def _run_handler_in_slots(
 
     The slots are freed only after ``run_handler`` has killed the
     handler's group. A deadline that passes first refuses the call.
+
+    Args:
+        job: The call to run, with its stdin and deadline.
+        limits: The command's limits from the manifest.
+        served: The tool file and the slots its commands share.
+        log: Where the handler's log entries are written.
+
+    Returns:
+        The reply to send to the caller.
     """
     count = count_slots_needed(limits.lock, served.max_handlers)
     wait = served.slots.acquire_slots(
@@ -310,6 +368,13 @@ def _to_tool_result(reply: CallerReply) -> ToolResult:
 
     A refusal always holds a write, None for a read-only command. A
     success holds one only for a mutating command.
+
+    Args:
+        reply: The reply to convert.
+
+    Returns:
+        The ToolResult with the reply's text, structured content and
+        error flag.
     """
     write = None if reply.write is None else str(reply.write)
     if reply.code is not None:

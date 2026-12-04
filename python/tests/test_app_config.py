@@ -62,7 +62,6 @@ class TestConfig:
         One rule covers both files. For an app it also keeps the default
         install path, which is built from the app name, to plain letters.
         """
-
         path = tmp_path / "config.toml"
         path.write_text(text)
 
@@ -116,7 +115,6 @@ channel = ["1"]
         A field the loader ignored would leave a setting quietly unset,
         and the admin would not learn why the app behaves differently.
         """
-
         path = tmp_path / "config.toml"
         path.write_text(text)
 
@@ -161,13 +159,12 @@ channel = ["1"]
     def test_loaders_refuse_env_name_without_echo(
         self, load, text, where, value, tmp_path
     ):
-        """A variable name setting that is not a name is refused, unechoed.
+        r"""A variable name setting that is not a name is refused, unechoed.
 
         A pattern ending in $ matches before a trailing newline, so
-        ``"T\\n"`` once passed the check that a pasted bot token fails.
+        ``"T\n"`` once passed the check that a pasted bot token fails.
         The refusal names the field but not the value, which may be a secret.
         """
-
         path = tmp_path / "config.toml"
         path.write_text(text.replace("{}", json.dumps(value)))
 
@@ -211,7 +208,6 @@ channels = [{ a = 1 }]
         loader, so check and init printed a traceback instead of the file
         and field to fix.
         """
-
         path = tmp_path / "config.toml"
         path.write_text(text)
 
@@ -228,7 +224,6 @@ channels = [{ a = 1 }]
         An admin with a file from a newer neurokit must learn the install
         is old, not that some field is unknown.
         """
-
         path = tmp_path / "install.toml"
         path.write_text(_INSTALL.replace("format = 1", "format = 2"))
 
@@ -260,7 +255,6 @@ channels = [{ a = 1 }]
         entry with no token variable would load, and later code would call
         the server with no token.
         """
-
         path = tmp_path / "app.toml"
         path.write_text(
             _SAMPLE_APP_TOML.read_text().replace(
@@ -285,7 +279,6 @@ channels = [{ a = 1 }]
         break it with no refusal at load. Install paths come back absolute,
         taken from install.toml's folder.
         """
-
         app_toml = tmp_path / "app.toml"
         app_toml.write_text(
             """format = 1
@@ -376,7 +369,6 @@ class TestInstall:
         The how-to names the default, so another default would refuse a
         people.toml an admin wrote by following the page.
         """
-
         monkeypatch.setenv("HOME", str(tmp_path))
         path = tmp_path / "install.toml"
         path.write_text('format = 1\ndata_dir = "data"\n')
@@ -392,7 +384,6 @@ class TestInstall:
         relative path is taken from install.toml's folder. An unexpanded
         path would look for a folder named ``~``.
         """
-
         monkeypatch.setenv("HOME", str(tmp_path))
         path = tmp_path / "install.toml"
         path.write_text(
@@ -415,7 +406,6 @@ class TestPeople:
         the ID to the later person, so an admin could lose admin rights
         with no error.
         """
-
         friend_with_admin_id = """
 [[people]]
 name = "friend1"
@@ -437,7 +427,6 @@ ids = ["discord:111"]
         The how-to says each name appears once, so a copied [[people]]
         block that keeps the name must not pass as a second person.
         """
-
         friend_with_admin_name = """
 [[people]]
 name = "admin"
@@ -460,7 +449,6 @@ ids = ["discord:222"]
         such as ``111`` must be refused by name, not read as a platform
         with no admin.
         """
-
         path = tmp_path / "people.toml"
         path.write_text(_PEOPLE.replace('"discord:111"', '"111"'))
 

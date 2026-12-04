@@ -32,7 +32,6 @@ class TestDocs:
         rule it states. This test carries the limits the Go docs test
         set at v0.1.0.
         """
-
         failures = []
         in_code = False
         prev_prose = False

@@ -102,7 +102,9 @@ class TestManifest:
         leave out one the broker requires.
         """
 
-        def plan(name): ...
+        def plan(name):
+            """A one-argument function whose hint the test replaces."""
+            ...
 
         plan.__annotations__ = {"name": hint}
 
@@ -140,7 +142,9 @@ class TestManifest:
         reach the function's None case.
         """
 
-        def plan(name): ...
+        def plan(name):
+            """A one-argument function whose hint and default are set."""
+            ...
 
         plan.__annotations__ = {"name": hint}
         plan.__defaults__ = defaults

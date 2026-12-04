@@ -16,6 +16,9 @@ def register(ctx: object) -> None:
 
     When the app does not load, it registers a hook that blocks every tool
     but the skill readers, since Hermes would run on with no guard.
+
+    Args:
+        ctx: The Hermes plugin context that receives each registration.
     """
     try:
         # Imported here, so start can copy this package without fastmcp.
@@ -28,7 +31,16 @@ def register(ctx: object) -> None:
 
 
 def _refuse_all_but_readers(*, tool_name: str, **_: object) -> dict | None:
-    """Blocks every tool but skills_list and skill_view."""
+    """Blocks every tool but skills_list and skill_view.
+
+    register installs it only when the app fails to load.
+
+    Args:
+        tool_name: The name of the tool that Hermes is about to call.
+
+    Returns:
+        None to let the call run, or a dict that blocks it with a message.
+    """
     if tool_name in _SKILL_READERS:
         return None
     return {"action": "block", "message": _NOT_LOADED}

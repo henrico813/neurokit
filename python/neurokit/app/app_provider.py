@@ -120,8 +120,15 @@ def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
     Files are checked in order, and one that does not load ends the check
     with one line naming that file. The admin fixes it and runs check
     again. Nothing here checks that Hermes is installed.
-    """
 
+    Args:
+        app_dir: The app folder that holds app.toml.
+        install_path: The install.toml to check, or None for the default
+            one under ~/.config/neurokit-apps/<app name>/.
+
+    Returns:
+        A CheckReport with the refusals and the warnings.
+    """
     try:
         app = load_app_config(app_dir / "app.toml")
         if install_path is None:
@@ -151,8 +158,16 @@ def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
     A refusal returns 1, and start otherwise returns the gateway's exit
     code. A usage mistake prints the usage on stderr and returns 2;
     ``--help`` prints it on stdout and returns 0.
-    """
 
+    Args:
+        argv: The arguments after ``app-provider``, starting with the
+            subcommand name.
+        stdout: Where help text is printed.
+        stderr: Where refusals and usage mistakes are printed.
+
+    Returns:
+        The exit code of the subcommand.
+    """
     args = list(argv)
     if args[:1] == ["check"]:
         return _run_check(args[1:], stdout, stderr)
@@ -168,8 +183,20 @@ def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
 
 
 def _run_check(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
-    """Runs ``app-provider check``; returns its exit code."""
+    """Runs ``app-provider check``; returns its exit code.
 
+    The start subcommand runs the same check_app call before it starts the
+    app.
+
+    Args:
+        args: The arguments after ``check``.
+        stdout: Where help text and the all-clear line are printed.
+        stderr: Where refusals, warnings and usage mistakes are printed.
+
+    Returns:
+        0 when help is printed or there is no refusal, 1 for a refusal,
+        or 2 for bad arguments.
+    """
     if args[-1:] in (["-h"], ["--help"]):
         print(_CHECK_USAGE, file=stdout)
         return _EXIT_SUCCESS
@@ -190,8 +217,16 @@ def _run_start(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
     """Runs ``app-provider start``; returns its exit code.
 
     After a check with no refusal, returns the gateway's exit code.
-    """
 
+    Args:
+        args: The arguments after ``start``.
+        stdout: Where help text is printed.
+        stderr: Where check lines and usage mistakes are printed.
+
+    Returns:
+        0 for help, 1 for a refusal, 2 for bad arguments, and otherwise
+        the gateway's exit code.
+    """
     if args[-1:] in (["-h"], ["--help"]):
         print(_START_USAGE, file=stdout)
         return _EXIT_SUCCESS
@@ -211,8 +246,19 @@ def _run_start(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
 
 
 def _run_init(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
-    """Runs ``app-provider init``; returns its exit code."""
+    """Runs ``app-provider init``; returns its exit code.
 
+    Init writes the files first, then _init_app runs the check on them.
+
+    Args:
+        args: The arguments after ``init``.
+        stdout: Where help text and the kept-people line are printed.
+        stderr: Where refusals, check lines and usage mistakes are printed.
+
+    Returns:
+        0 for help, 2 for bad arguments, and otherwise the exit code of
+        _init_app.
+    """
     if args[-1:] in (["-h"], ["--help"]):
         print(_INIT_USAGE, file=stdout)
         return _EXIT_SUCCESS
@@ -239,8 +285,17 @@ def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
     bad, or app.toml or install.toml already exists. A failed write removes
     what this run created, so the same command can be run again. Returns the
     check's exit code, so an unset token variable returns 1 after the writes.
-    """
 
+    Args:
+        flags: The parsed init flags: the app folder, ``chat_app``,
+            ``token_env``, ``admin_id``, ``channel`` and ``install``.
+        stdout: Where the kept-people line and the check's lines go.
+        stderr: Where refusals and write failures are printed.
+
+    Returns:
+        The check's exit code, or 1 when a refusal or write failure
+        stops init.
+    """
     # resolve() names the real folders for "init ." and "init ..".
     app_dir = flags.app_dir.resolve()
     name = app_dir.name
@@ -302,8 +357,14 @@ def _find_flag_refusal(flags: Namespace, name: str) -> str | None:
     """Returns the first line refusing the app name or a flag, else None.
 
     No line repeats a --token-env value, which may be a pasted token.
-    """
 
+    Args:
+        flags: The parsed init flags.
+        name: The app name, which is the app folder's name.
+
+    Returns:
+        The refusal text, or None when every value is acceptable.
+    """
     if not is_valid_app_or_person_name(name):
         return (
             f"app name {name} must start with a lowercase letter and use "
@@ -332,14 +393,30 @@ def _is_plain_id(value: str) -> bool:
 
     Unprintable characters include control and zero-width format
     characters, and a lone surrogate, which no file can store.
-    """
 
+    Args:
+        value: An admin or channel ID from the command line.
+
+    Returns:
+        True when value has no such character, otherwise False.
+    """
     return all(char.isprintable() and not char.isspace() for char in value)
 
 
 def _render_install_toml(flags: Namespace, name: str) -> str:
-    """Returns the text of install.toml for the app called name."""
+    """Returns the text of install.toml for the app called name.
 
+    The data folder is ~/.local/state/<name>, and the people file is the
+    default one.
+
+    Args:
+        flags: The parsed init flags, which give the chat app, the token
+            variable and the channels.
+        name: The app name, used in the data folder's path.
+
+    Returns:
+        The install.toml text.
+    """
     return _INSTALL_TOML.format(
         people=_quote_toml_string(DEFAULT_PEOPLE),
         data_dir=_quote_toml_string(f"~/.local/state/{name}"),
@@ -357,8 +434,13 @@ def _write_new_files(files: Sequence[tuple[Path, str]]) -> None:
     Each file is created only when absent. When any step fails, it removes
     the files and folders this call created, never one that existed before,
     and raises the error again, naming the current file when it names none.
-    """
 
+    Args:
+        files: Pairs of a file path and the text to write to it.
+
+    Raises:
+        BaseException: The error from the failed step, raised again.
+    """
     created_files: list[Path] = []
     created_folders: list[Path] = []
     try:
@@ -379,8 +461,17 @@ def _write_new_files(files: Sequence[tuple[Path, str]]) -> None:
 
 
 def _list_missing_folders(folder: Path) -> list[Path]:
-    """Returns folder and its missing parents, the topmost first."""
+    """Returns folder and its missing parents, the topmost first.
 
+    The walk stops at the first folder that exists, so folders above it
+    are never listed.
+
+    Args:
+        folder: The folder that should exist after creation.
+
+    Returns:
+        The missing folders, topmost first.
+    """
     missing: list[Path] = []
     while not os.path.lexists(folder):
         missing.append(folder)
@@ -392,8 +483,11 @@ def _remove_created(files: list[Path], folders: list[Path]) -> None:
     """Removes the files and folders just created, newest first.
 
     A folder that now holds another file stays.
-    """
 
+    Args:
+        files: The files that _write_new_files created.
+        folders: The folders that _write_new_files created, topmost first.
+    """
     for path in reversed(files):
         with contextlib.suppress(OSError):
             path.unlink()
@@ -407,8 +501,14 @@ def _quote_toml_string(value: str) -> str:
 
     TOML refuses a raw quote, backslash, control character or DEL, so
     those are escaped; every other character, an emoji included, stays.
-    """
 
+    Args:
+        value: The text to quote.
+
+    Returns:
+        The text in double quotes, with the characters TOML refuses
+        escaped.
+    """
     quoted = ['"']
     for char in value:
         code = ord(char)
@@ -429,8 +529,21 @@ def _print_report(
     stdout: TextIO,
     stderr: TextIO,
 ) -> int:
-    """Prints a report's lines naming prog; returns the exit code."""
+    """Prints a report's lines naming prog; returns the exit code.
 
+    The all-clear line is printed only when the report has no warnings
+    either.
+
+    Args:
+        prog: The name printed before each line.
+        app_dir: The app folder, named in the all-clear line.
+        report: The check's refusals and warnings.
+        stdout: Where the all-clear line is printed.
+        stderr: Where refusals and warnings are printed.
+
+    Returns:
+        1 when the report has a refusal, otherwise 0.
+    """
     if _print_problems(prog, report, stderr):
         return _EXIT_REFUSAL
     if not report.warnings:
@@ -439,8 +552,18 @@ def _print_report(
 
 
 def _print_problems(prog: str, report: CheckReport, stderr: TextIO) -> bool:
-    """Prints a report's refusals and warnings; tells whether it refused."""
+    """Prints a report's refusals and warnings; tells whether it refused.
 
+    Warnings print but do not count as a refusal.
+
+    Args:
+        prog: The name printed before each line.
+        report: The check's refusals and warnings.
+        stderr: Where the lines are printed.
+
+    Returns:
+        True when the report has a refusal, otherwise False.
+    """
     for line in report.refusals:
         print(f"{prog}: {line}", file=stderr)
     for line in report.warnings:
@@ -449,8 +572,16 @@ def _print_problems(prog: str, report: CheckReport, stderr: TextIO) -> bool:
 
 
 def _resolve_default_install(name: str) -> Path:
-    """Returns the install.toml that check, init and start use by default."""
+    """Returns the install.toml that check, init and start use by default.
 
+    Each app has its own folder under ~/.config/neurokit-apps.
+
+    Args:
+        name: The app name.
+
+    Returns:
+        The path with ``~`` expanded.
+    """
     return Path("~/.config/neurokit-apps", name, "install.toml").expanduser()
 
 
@@ -462,8 +593,15 @@ def _find_chat_app_problems(
     It refuses an install.toml with no chat app table, and a chat app that
     is not in CHAT_APPS, has an unset or empty token, or has no admin ID in
     people.toml.
-    """
 
+    Args:
+        install_path: The install.toml path, named in each line.
+        install: The parsed install.toml.
+        people: The parsed people.toml.
+
+    Returns:
+        One refusal line per problem, or an empty list.
+    """
     if not install.gateway.chat_apps:
         return [
             f"{install_path}: no [gateway.chat_apps.<name>] table, so no "
@@ -500,8 +638,14 @@ def _find_server_problems(app_dir: Path, app: AppConfig) -> list[str]:
     """Returns a refusal for each unset or empty variable of a server entry.
 
     The app reads its MCP server's URL and token from these variables.
-    """
 
+    Args:
+        app_dir: The app folder, named in each line.
+        app: The parsed app.toml.
+
+    Returns:
+        One refusal line per unset variable, or an empty list.
+    """
     problems = []
     for index, tool in enumerate(app.tools):
         if tool.path is not None:

@@ -44,27 +44,39 @@ REPLY_ENVELOPE_BYTES = 4 << 10
 
 
 class BadReply(Exception):
-    """The broker's reply was not one JSON reply that matches its status."""
+    """The broker's reply was not one JSON reply that matches its status.
+
+    read_matching_reply raises it, and send_request reports it as a failure
+    instead of letting it escape.
+    """
 
 
 def call(manifest: str | os.PathLike[str], command: str, /, **args) -> object:
     """Runs one command and returns what its function returned.
 
-    The ``neurokit`` binary on PATH checks the arguments against the
-    manifest and sends them to the broker. A mutation returns ``Done``.
-    An argument passed None is left out, so an optional one takes its
-    default and a required one is refused as missing.
+    The manifest checks the arguments, and send_command posts them to the
+    broker named by the manifest's URL variable. A mutation returns
+    ``Done``. An argument passed None is left out, so an optional one takes
+    its default and a required one is refused as missing.
 
     Example::
 
         call("/opt/scout/manifest.json", "analyze", question=q, context=c)
 
-    Raises:
-        Fail: The command, the broker or the binary replied with an error,
-            or the binary stopped without a readable reply.
-        FileNotFoundError: No ``neurokit`` binary is on PATH.
-    """
+    Args:
+        manifest: The path to the manifest file for the broker.
+        command: The command's name in the manifest.
+        **args: The command's arguments by name. None is left out.
 
+    Returns:
+        What the command's function returned, or Done when the reply
+        reports a write.
+
+    Raises:
+        Fail: The manifest is unreadable, the command is not in it, the
+            arguments are refused, or the broker replied with an error or
+            no usable reply. Its code says which.
+    """
     try:
         loaded, _ = read_and_validate(os.fspath(manifest))
     except ManifestError as unreadable:
@@ -112,10 +124,18 @@ def send_command(
     reply, and uses no proxy and no redirect. A body the manifest
     refuses raises ManifestError before anything is sent.
 
+    Args:
+        manifest: The manifest that gives the broker URL variable and spec.
+        name: The command's name, as the route names it.
+        command: The command's entry in the manifest, with its limits.
+        body: The encoded JSON arguments to send.
+
+    Returns:
+        The broker's reply. A failure reply stands in when none came back.
+
     Raises:
         ManifestError: The manifest refuses the body.
     """
-
     try:
         decode_and_validate_args(command, body)
     except JsonError as refused:
@@ -148,8 +168,14 @@ def read_broker_url(manifest: Manifest) -> str | None:
 
     An operator may write the variable with a trailing slash, so one
     is removed.
-    """
 
+    Args:
+        manifest: The manifest that names the URL variable.
+
+    Returns:
+        The URL without a trailing slash, or None when the variable is
+        unset or empty.
+    """
     url = os.environ.get(manifest.broker_url_env, "")
     return url.removesuffix("/") or None
 
@@ -169,8 +195,20 @@ def send_request(
     networks, so a proxy or a redirect could only send a request, even
     a change, to the wrong place. So this uses ``http.client`` directly,
     which follows neither.
-    """
 
+    Args:
+        method: The HTTP method, such as POST.
+        url: The full URL, starting with http or https.
+        body: The request body, or None for no body.
+        headers: The request headers.
+        timeout: Seconds for the connection and for each read. A timer
+            ends the whole exchange at this limit too.
+        cap: The most reply bytes to read.
+
+    Returns:
+        A tuple of the reply, whether the connection opened, and the
+        failure, or None when a usable reply came back.
+    """
     connected = False
     connection = None
     timer = None
@@ -222,8 +260,10 @@ def stop_exchange(sock: socket.socket) -> None:
 
     A read cut this way fails or returns a partial body, so the caller
     reports the same lost reply as any other cut.
-    """
 
+    Args:
+        sock: The socket of the running exchange.
+    """
     try:
         sock.shutdown(socket.SHUT_RDWR)
     except OSError:
@@ -236,8 +276,18 @@ def read_matching_reply(response: http.client.HTTPResponse, cap: int) -> Reply:
     It raises BadReply for any other reply. Every 3xx is refused before
     its body is read, which is stricter than Go's client, because
     following a redirect would send the request to another machine.
-    """
 
+    Args:
+        response: The HTTP response to read.
+        cap: The most body bytes to read.
+
+    Returns:
+        The reply, when its body is one reply that matches the status.
+
+    Raises:
+        BadReply: When the status is a redirect, the body is over cap or
+            is not one reply, or the reply does not match the status.
+    """
     if 300 <= response.status < 400:
         raise BadReply(
             "the broker replied with a redirect, which neurokit never follows"
@@ -266,21 +316,23 @@ def read_matching_reply(response: http.client.HTTPResponse, cap: int) -> Reply:
 def describe_missing_reply(
     mutating: bool, connected: bool, error: Exception
 ) -> Reply:
-    """Returns the Fail for when ``neurokit call`` printed no readable reply.
+    """Builds the failure reply for when no usable reply came back.
 
-    The binary may have sent the request before it stopped, so a mutating
-    command gets change-unknown, as the binary gives for a lost reply.
+    A mutating command whose connection opened may already have run, so it
+    gets change-unknown. One that never connected gets broker-unavailable
+    with write not-sent.
 
     Args:
-        manifest: The manifest that call was given.
-        command: The command that call ran.
-        exit_status: The binary's exit status, such as -9 after a kill.
+        mutating: Whether the command changes state, so a lost reply may
+            hide a change.
+        connected: Whether the connection opened before the failure.
+        error: The failure that stopped the exchange.
 
     Returns:
-        broker-unavailable for a command that changes nothing, or
-        change-unknown with write unknown for a mutating command.
+        change-unknown with write unknown for a mutating command that
+        connected, broker-unavailable with write not-sent for a mutating
+        command that did not, and broker-unavailable otherwise.
     """
-
     message = "no usable reply from the broker: " + str(error)
     if mutating and connected:
         return Reply(
@@ -300,8 +352,14 @@ def mark_unclear_reply_unknown(reply: Reply) -> Reply:
 
     It applies the broker's unclear-change rule again, so an old or
     broken broker cannot turn a forgotten write into a success.
-    """
 
+    Args:
+        reply: The broker's reply to check.
+
+    Returns:
+        A new change-unknown reply when the pair was unclear, else the same
+        reply.
+    """
     code = reply.error.code if reply.error is not None else None
     request_id = reply.error.request_id if reply.error is not None else None
     new_code, new_write = mark_unclear_change_as_unknown(code, reply.write)

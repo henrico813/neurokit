@@ -35,13 +35,20 @@ class Call:
 
 
 class ToolState(Protocol):
-    """The tool's saved state for this call's scope, as one JSON value."""
+    """The tool's saved state for this call's scope, as one JSON value.
+
+    The app's state store creates the object that a command receives as
+    ``call.state``.
+    """
 
     def get(self) -> object | None:
         """Returns the value, or None when nothing is stored yet.
 
         It is also None when the command sets no max_state_bytes. A change
         to the value takes effect only through set.
+
+        Returns:
+            The saved JSON value, or None when nothing is stored.
         """
 
     def set(self, value: object) -> None:
@@ -49,4 +56,7 @@ class ToolState(Protocol):
 
         Raises Fail when the command sets no max_state_bytes or the JSON is
         over it.
+
+        Args:
+            value: The JSON value to save, in place of the stored one.
         """

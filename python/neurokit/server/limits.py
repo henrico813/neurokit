@@ -25,7 +25,11 @@ _CHUNK_SIZE = re.compile(rb"[0-9a-fA-F]{1,16}")
 
 
 class SlotWait(Enum):
-    """How a wait for slots ended."""
+    """How a wait for slots ended.
+
+    acquire_slots returns one of these. Only TAKEN means the caller holds
+    slots, and it must then call release_slots.
+    """
 
     TAKEN = "taken"
     DEADLINE_PASSED = "deadline-passed"
@@ -40,8 +44,14 @@ class HandlerSlots:
     """
 
     def __init__(self, max_handlers: int) -> None:
-        """Makes max_handlers free slots."""
+        """Makes max_handlers free slots.
 
+        A request for more than max_handlers slots never takes them; it
+        ends only by deadline, stop or hang-up.
+
+        Args:
+            max_handlers: The number of handlers that may run at once.
+        """
         self._free = max_handlers
         self._waiting: deque[object] = deque()
         self._lock = threading.Lock()
@@ -56,17 +66,25 @@ class HandlerSlots:
     ) -> SlotWait:
         """Waits until count slots are free, or a deadline, stop or hang-up.
 
-        Returns the SlotWait saying how the wait ended. The caller holds
-        count slots only after TAKEN, so it calls ``release_slots`` only
-        then; any other result holds no slots.
+        The caller holds count slots only after TAKEN, so it calls
+        ``release_slots`` only then; any other result holds no slots.
         Only the request at the front of the line may take slots, so a
         queued write that needs them all is not jumped by reads. The stop
         check comes before the take test, as Go's done base context does.
         A hang-up is checked only once the request must wait, because
         Python reads the socket here while Go's read loop notices the
         close on another goroutine, usually after the slots were taken.
-        """
 
+        Args:
+            count: The number of slots the request needs.
+            deadline: The time.monotonic() value at which the wait gives up.
+            is_stopped: Returns True once serve is stopping.
+            is_client_gone: Returns True when the caller has hung up.
+
+        Returns:
+            The SlotWait that says how the wait ended. Only TAKEN means
+            the caller holds the slots.
+        """
         ticket = object()
         with self._lock:
             self._waiting.append(ticket)
@@ -90,16 +108,31 @@ class HandlerSlots:
                     self._woken.notify_all()
 
     def release_slots(self, count: int) -> None:
-        """Frees count slots and wakes the requests waiting in order."""
+        """Frees count slots and wakes the requests waiting in order.
 
+        Call it only after acquire_slots returns TAKEN.
+
+        Args:
+            count: The number of slots to give back, as acquire_slots took.
+        """
         with self._lock:
             self._free += count
             self._woken.notify_all()
 
 
 def count_slots_needed(lock: str, max_handlers: int) -> int:
-    """Returns 1, or every slot for lock write, so that command runs alone."""
+    """Returns 1, or every slot for lock write, so that command runs alone.
 
+    HandlerSlots serves waiters in order, so a waiting write also holds back
+    reads that arrive after it.
+
+    Args:
+        lock: The command's lock setting, write or another value.
+        max_handlers: The number of handlers the broker allows.
+
+    Returns:
+        The number of slots the command must take.
+    """
     if lock == "write":
         return max_handlers
     return 1
@@ -112,12 +145,25 @@ def read_capped_body(
 
     Reads Content-Length and chunked bodies, as Go's server does. One
     byte over the cap tells the caller the body is too large. A body not
-    read in full makes the handler set ``close_connection`` after the
+    read in full makes the routes set ``close_connection`` after the
     reply, so its rest is never read as the next request. A request
     with no Content-Length and no chunked encoding has no body, as in
     HTTP/1.1.
-    """
 
+    Args:
+        stream: The request's input stream, read for the body.
+        headers: The request headers, read for Transfer-Encoding and
+            Content-Length.
+        max_bytes: The most body bytes the command accepts. One more byte
+            is read, so an overlong body shows.
+
+    Returns:
+        The body, at most max_bytes plus one byte. A result longer than
+        max_bytes means the body is too large.
+
+    Raises:
+        ValueError: The body ends before its Content-Length.
+    """
     if "chunked" in str(headers.get("Transfer-Encoding", "")).lower():
         return _read_chunked(stream, max_bytes)
     want = read_content_length(headers)  # ValueError reads as a lost body
@@ -137,8 +183,16 @@ def read_content_length(headers: Mapping[str, str]) -> int:
 
     Only ASCII digits pass, as in Go's server, so ``+50``, ``5_0`` and
     ``-5`` are refused where Python's int would read them.
-    """
 
+    Args:
+        headers: The request headers, read for Content-Length.
+
+    Returns:
+        The Content-Length as an int, or 0 when the header is absent.
+
+    Raises:
+        ValueError: The value has a character that is not an ASCII digit.
+    """
     length = headers.get("Content-Length", "0")
     if re.fullmatch("[0-9]+", length) is None:
         raise ValueError(f"Content-Length {length!r} is not a number")
@@ -150,8 +204,17 @@ def _read_chunked(stream: BinaryIO, max_bytes: int) -> bytes:
 
     A body past the cap is left unread; the handler then closes the
     connection, so the rest is never read as the next request.
-    """
 
+    Args:
+        stream: The request's input stream, positioned at the body.
+        max_bytes: The most body bytes the command accepts.
+
+    Returns:
+        The chunks joined into one body.
+
+    Raises:
+        ValueError: A chunk does not end with CRLF.
+    """
     parts: list[bytes] = []
     total = 0
     while total <= max_bytes:
@@ -177,8 +240,15 @@ def _read_trailer(stream: BinaryIO) -> None:
     refuse, such as one with no colon. Go accepts the block only while
     its blank end line lands within 4096 bytes of the block's start;
     past that it errors and leaves the rest of the block unread.
-    """
 
+    Args:
+        stream: The request's input stream, positioned after the last
+            chunk.
+
+    Raises:
+        ValueError: A line does not end in CRLF, or no blank line comes
+            within 4096 bytes.
+    """
     read_bytes = 0
     while read_bytes < MAX_CHUNK_LINE_BYTES:
         line = stream.readline(MAX_CHUNK_LINE_BYTES - read_bytes)
@@ -197,8 +267,17 @@ def _read_chunk_size(stream: BinaryIO) -> int:
 
     Raises ValueError for a line Go refuses. That includes sizes such as
     ``-1``, ``+5`` and ``5_0``, which Python's ``int`` would accept.
-    """
 
+    Args:
+        stream: The request's input stream, positioned at a chunk size.
+
+    Returns:
+        The chunk's size in bytes, read as hex.
+
+    Raises:
+        ValueError: The line does not end in CRLF, or its size is not one
+            to sixteen hex digits.
+    """
     line = stream.readline(MAX_CHUNK_LINE_BYTES)
     if not line.endswith(b"\r\n"):
         raise ValueError("bad chunk size line")

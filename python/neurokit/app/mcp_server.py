@@ -66,10 +66,15 @@ class ToolSet:
     def __init__(self, brokers: Iterable[Broker]) -> None:
         """Builds each broker's tools file entries and checked manifest.
 
-        Raises the tools file builder's refusal error, or ManifestError,
-        when a command could not be written to a tools file or a manifest.
-        Raises ValueError when commands in different Brokers share a name,
-        or when a command sets max_state_bytes and its Broker sets no state.
+        Errors from the tools file builder and the manifest check pass
+        through unchanged.
+
+        Args:
+            brokers: The brokers whose commands this set offers.
+
+        Raises:
+            ValueError: When two commands share a name, or when a command
+                sets max_state_bytes and its broker sets no state.
         """
         self._commands: dict[str, _ToolCommand] = {}
         for broker in brokers:
@@ -105,7 +110,17 @@ class ToolSet:
                 )
 
     def _find_definition(self, command: str) -> dict | None:
-        """Returns the command's entry with ``tool`` and ``state``, or None."""
+        """Returns the command's entry with ``tool`` and ``state``, or None.
+
+        The server reads the entry to build each tool and find its state
+        scope.
+
+        Args:
+            command: The tools file name of the command, such as add_note.
+
+        Returns:
+            The entry, or None when no command has that name.
+        """
         found = self._commands.get(command)
         return None if found is None else found.definition
 
@@ -113,11 +128,26 @@ class ToolSet:
         """Tells whether the command is marked mutating.
 
         Each call of a mutating command gets an audit row.
+
+        Args:
+            command: The tools file name of the command, such as add_note.
+
+        Returns:
+            True when the command's limits mark it mutating.
         """
         return self._commands[command].limits.mutating
 
     def _requires_approval(self, command: str) -> bool:
-        """Tells whether the command's tools file entry has approval true."""
+        """Tells whether the command's tools file entry has approval true.
+
+        A command that needs approval asks its person for a Yes first.
+
+        Args:
+            command: The tools file name of the command, such as add_note.
+
+        Returns:
+            True when the entry's approval value is true.
+        """
         return self._commands[command].definition["approval"]
 
     def _check_args(self, command: str, args: Mapping[str, object]) -> None:
@@ -126,6 +156,14 @@ class ToolSet:
         The checks and words are the broker's, but the message starts with
         the title and holds no words from the model, such as '"Add a note"
         was not run: text must be text of 1 to 200 characters.'
+
+        Args:
+            command: The tools file name of the command, such as add_note.
+            args: The arguments the model sent, keyed by name.
+
+        Raises:
+            Fail: When args break the command's limits. Its code is
+                invalid-request.
         """
         found = self._commands[command]
         try:
@@ -149,6 +187,14 @@ class ToolSet:
 
         A thread past its deadline raises TimeoutError here but runs on,
         since Python cannot stop a thread.
+
+        Args:
+            command: The tools file name of the command, such as add_note.
+            args: The keyword arguments for the command's function.
+            call: The Call for the function, when it takes one.
+
+        Returns:
+            What the command's function returned.
         """
         found = self._commands[command]
         kwargs = dict(args)
@@ -172,6 +218,15 @@ def build_server(
     Serve it only in process, such as through ``call_command``. Each call
     names its person in the call's meta, and the caller's elicitation
     answer counts as that person's Yes, so only trusted code may call it.
+
+    Args:
+        tools: The in-process commands, each served as one tool.
+        state: The store for tool state and audit rows.
+        asks: The store for approval asks.
+        clock: Returns the current time in seconds, for audit rows.
+
+    Returns:
+        The FastMCP server, with one tool per command.
 
     Example::
 
@@ -199,7 +254,11 @@ def build_server(
 
 @dataclass(frozen=True)
 class _Kit:
-    """What every tool body shares: the commands, kit.db's stores, a clock."""
+    """What every tool body shares: the commands, kit.db's stores, a clock.
+
+    build_server makes one _Kit and gives it to every tool, so all tools
+    share the same stores.
+    """
 
     tools: ToolSet
     state: StateStore
@@ -217,7 +276,18 @@ class _CommandTool(Tool):
     _kit: _Kit | None = PrivateAttr(default=None)
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
-        """Runs one round of a call and returns its result or its ask."""
+        """Runs one round of a call and returns its result or its ask.
+
+        A marked command takes two rounds: the first returns the ask, and
+        the one with the answer runs the command.
+
+        Args:
+            arguments: The arguments the client sent, keyed by name.
+
+        Returns:
+            The ask, or the result as structured content, or an error
+            result for a Fail.
+        """
         ctx = get_context()
         meta = ctx.request_context.meta if ctx.request_context else None
         try:
@@ -254,7 +324,18 @@ class _CommandTool(Tool):
 def _read_request(meta: Mapping[str, object] | None) -> Request:
     """Returns the Request that the call's meta names.
 
-    Raises Fail("invalid-request") when the meta holds no whole Request.
+    The meta names the person and app for the call, so every later check
+    uses them.
+
+    Args:
+        meta: The call's meta, or None when the call sent none.
+
+    Returns:
+        The Request built from the meta's request entry.
+
+    Raises:
+        Fail: When the meta holds no whole Request. Its code is
+            invalid-request.
     """
     fields = (meta or {}).get(REQUEST_META_KEY)
     try:
@@ -279,6 +360,22 @@ async def _serve_call(
     A marked command's first round returns the ask. Each mutating call that
     reaches its last round writes one audit row, even when refused or
     crashed.
+
+    Args:
+        command: The tools file name of the command, such as add_note.
+        args: The arguments the client sent, keyed by name.
+        ctx: The Request that names the person, app and conversation.
+        answers: The client's answers to earlier asks, or None on the
+            first round.
+        request_state: The state token from the ask round, or None on the
+            first round.
+        kit: The commands, stores and clock for the call.
+
+    Returns:
+        The result, or an InputRequiredToolResult for the ask.
+
+    Raises:
+        Fail: When a check, the approval or the command refuses the call.
     """
     tools = kit.tools
     definition = tools._find_definition(command)
@@ -336,6 +433,21 @@ async def _run_with_tool_state(
     A crash or a passed deadline saves no state change and raises Fail. Its
     code is change-unknown for a mutating command, else unexpected or
     deadline-exceeded.
+
+    Args:
+        command: The tools file name of the command, such as add_note.
+        args: The arguments for the command's function.
+        ctx: The Request for the call, which names the person and scope.
+        kit: The commands, stores and clock for the call.
+
+    Returns:
+        What the command's function returned.
+
+    Raises:
+        Fail: When the command raises Fail, which is re-raised after the
+            scope lock is released. Also when the command crashes or passes
+            its deadline. Its code is change-unknown for a mutating command,
+            else deadline-exceeded or unexpected.
     """
     tools, state = kit.tools, kit.state
     definition = tools._find_definition(command)
@@ -400,6 +512,13 @@ def _build_scope_key(scope: StateScope, ctx: Request) -> str:
 
     It is the conversation for chat, the person for user, and "install"
     for install.
+
+    Args:
+        scope: The state scope: chat, user or install.
+        ctx: The Request for the call.
+
+    Returns:
+        The key that goes with the scope's stored state.
     """
     if scope == "chat":
         return ctx.conversation

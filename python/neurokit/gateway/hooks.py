@@ -30,7 +30,11 @@ _NOT_LISTED = "The person who sent this message is not on the app's list."
 
 @dataclass(frozen=True)
 class TurnInfo:
-    """Who sent one turn; conversation is the Hermes session ID."""
+    """Who sent one turn; conversation is the Hermes session ID.
+
+    remember_sender creates one for each turn with a listed sender. The
+    turn stores keep it for an hour.
+    """
 
     person: str
     platform: str
@@ -61,21 +65,48 @@ class TurnStore:
     """
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        """Starts empty; clock gives the seconds used to drop old entries."""
+        """Starts empty; clock gives the seconds used to drop old entries.
+
+        plugin.py builds the store with the default clock, so entries are
+        aged on the monotonic clock.
+
+        Args:
+            clock: Returns the current time in seconds. Entries older than
+                an hour by this clock are dropped.
+        """
         self._clock = clock
         self._lock = threading.Lock()
         self._turns: dict[str, tuple[float, TurnInfo]] = {}
         self._calls: dict[tuple[str, str, str], tuple[float, CallRecord]] = {}
 
     def add_turn(self, turn_id: str, turn: TurnInfo) -> None:
-        """Stores the sender of the turn."""
+        """Stores the sender of the turn.
+
+        remember_sender calls it only for a listed sender. A second call
+        with the same turn ID replaces the first.
+
+        Args:
+            turn_id: The Hermes turn ID that keys the entry.
+            turn: The sender of the turn.
+        """
         with self._lock:
             now = self._clock()
             self._drop_old(now)
             self._turns[turn_id] = (now, turn)
 
     def find_turn(self, turn_id: str) -> TurnInfo | None:
-        """Returns the turn's sender, or None for a turn not stored."""
+        """Returns the turn's sender, or None for a turn not stored.
+
+        check_tool_call blocks a call whose turn is not found, so an
+        unlisted sender's calls never run. Entries over an hour old leave
+        only at the next add_turn or add_call.
+
+        Args:
+            turn_id: The Hermes turn ID to look up.
+
+        Returns:
+            The stored sender, or None when the turn is not stored.
+        """
         with self._lock:
             found = self._turns.get(turn_id)
         return None if found is None else found[1]
@@ -86,6 +117,9 @@ class TurnStore:
         The key is the session, the command and the arguments. Hermes runs
         no call after a No or a timeout, and that call's record would
         otherwise refuse the next identical call for an hour.
+
+        Args:
+            record: The call to store.
         """
         key = (record.session_id, record.command, record.args_digest)
         with self._lock:
@@ -96,7 +130,16 @@ class TurnStore:
     def record_choice(
         self, session_id: str, tool_call_id: str, choice: str
     ) -> None:
-        """Sets the choice on the session's call with that ID, if stored."""
+        """Sets the choice on the session's call with that ID, if stored.
+
+        record_human_choice calls it with the answer. It changes nothing when
+        no stored call matches.
+
+        Args:
+            session_id: The Hermes session that made the call.
+            tool_call_id: The ID of the call to update.
+            choice: The outcome to store, "approved" or "denied".
+        """
         with self._lock:
             for key, (stored_at, record) in self._calls.items():
                 if (
@@ -110,13 +153,32 @@ class TurnStore:
     def take_call(
         self, session_id: str, command: str, args_digest: str
     ) -> CallRecord | None:
-        """Removes and returns the matching call, so it runs only once."""
+        """Removes and returns the matching call, so it runs only once.
+
+        plugin.py calls it when Hermes runs a tool body.
+
+        Args:
+            session_id: The Hermes session that made the call.
+            command: The name of the tool that was called.
+            args_digest: The digest from digest_call_args.
+
+        Returns:
+            The removed CallRecord, or None when no call matches.
+        """
         with self._lock:
             found = self._calls.pop((session_id, command, args_digest), None)
         return None if found is None else found[1]
 
     def _drop_old(self, now: float) -> None:
-        """Drops each turn and call stored over _RECORD_SECONDS ago."""
+        """Drops each turn and call stored over _RECORD_SECONDS ago.
+
+        add_turn and add_call call it before each write, so old entries
+        leave as new ones arrive.
+
+        Args:
+            now: The current clock reading, in the same units as the
+                stored times.
+        """
         cutoff = now - _RECORD_SECONDS
         self._turns = {
             turn_id: entry
@@ -160,6 +222,17 @@ def remember_sender(
 
     An unlisted sender gets None and no stored turn, so check_tool_call
     blocks the turn's calls. Hermes ignores a block from this hook.
+
+    Args:
+        served: The app's settings and turn store.
+        turn_id: The Hermes turn ID to store the sender under.
+        sender_id: The sender's ID on the chat app.
+        platform: The chat app's name, such as "discord".
+        session_id: The Hermes session ID of the conversation.
+
+    Returns:
+        A dict whose context key holds the app's instructions, or None
+        for an unlisted sender.
     """
     person = find_person(served.people_path, platform, sender_id)
     if person is None:
@@ -186,6 +259,18 @@ def check_tool_call(
 
     The call's record is stored last, after every check that can fail,
     so a body runs only a call this hook let through.
+
+    Args:
+        served: The app's settings and turn store.
+        tool_name: The name of the tool that Hermes is about to call.
+        args: The call's arguments, as Hermes gives them.
+        session_id: The Hermes session that made the call.
+        tool_call_id: The ID of this call, used in its approval rule key.
+        turn_id: The Hermes turn that made the call.
+
+    Returns:
+        None to let the call run, or a dict that blocks it with a message
+        or asks for an approval.
     """
     if tool_name in _SKILL_TOOLS:
         return None
@@ -224,6 +309,13 @@ def record_human_choice(
     """Stores the answer to an approval message for one of the app's calls.
 
     A timeout or a failed send stores nothing, so the call is refused.
+
+    Args:
+        served: The app's settings and turn store.
+        pattern_key: The rule key that Hermes stored for the approval. It
+            holds the call's tool_call_id after the neurokit prefix.
+        choice: The answer the person gave, such as "once" or "deny".
+        session_id: The Hermes session that asked for the approval.
     """
     if not pattern_key.startswith(_PATTERN_PREFIX):
         return
@@ -242,6 +334,12 @@ def digest_call_args(args: Mapping[str, object]) -> str:
 
     Hermes coerces arguments after the hook, such as "1" to 1 or 5 to [5],
     so ``{"number": "1"}`` and ``{"number": 1}`` give the same digest.
+
+    Args:
+        args: The call's arguments, as Hermes gives them to the hook.
+
+    Returns:
+        A 64-character hex SHA-256 digest of the loosened arguments.
     """
     loose = {key: _loosen_value(value) for key, value in args.items()}
     text = json.dumps(loose, sort_keys=True, ensure_ascii=False)
@@ -255,6 +353,14 @@ def _coerce_like_hermes(
 
     Outside Hermes, as in most tests, returns args as they are, and
     ``digest_call_args`` evens out only "1" against 1 and one-item lists.
+
+    Args:
+        tool_name: The name of the tool that is called.
+        args: The arguments that the hook received.
+
+    Returns:
+        The arguments as Hermes coerces them, or args unchanged outside
+        Hermes.
     """
     try:
         from model_tools import coerce_tool_args
@@ -265,7 +371,16 @@ def _coerce_like_hermes(
 
 
 def _loosen_value(value: object) -> str:
-    """Returns value as text, taking a one-item list as its item."""
+    """Returns value as text, taking a one-item list as its item.
+
+    digest_call_args calls it once for each argument.
+
+    Args:
+        value: One value from the call's arguments.
+
+    Returns:
+        The string itself, or the JSON text of any other value.
+    """
     if isinstance(value, list) and len(value) == 1:
         value = value[0]
     if isinstance(value, str):

@@ -1,0 +1,62 @@
+python/neurokit/__main__.py
+    DOC106: Function `main`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `main`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `find_broker`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `find_broker`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+python/neurokit/answer.py
+    DOC106: Function `answer_request`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `answer_request`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+python/neurokit/app/approvals.py
+    DOC503: Function `read_approval` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', 'unavailable'].
+    DOC106: Function `ask_person`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `ask_person`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+python/neurokit/app/calls.py
+    DOC503: Function `call_command` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', '_to_fail'].
+--------------------
+python/neurokit/app/mcp_server.py
+    DOC503: Function `_run_with_tool_state` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', 'failure'].
+--------------------
+python/neurokit/app/server_calls.py
+    DOC503: Function `_send_call` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', '_to_fail', 'late'].
+--------------------
+python/neurokit/client.py
+    DOC503: Function `call` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', 'failure'].
+    DOC503: Function `read_matching_reply` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['BadReply']. Raised exceptions in the body: ['BadReply', 'JsonError'].
+--------------------
+python/neurokit/manifest.py
+    DOC106: Function `build_manifest`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `build_manifest`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `build_command_entry`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `build_command_entry`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `find_call_parameter`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `find_call_parameter`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `_drop_none_option`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `_drop_none_option`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `_to_manifest_arg`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `_to_manifest_arg`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+python/neurokit/server/manifest_checks.py
+    DOC503: Function `_want_str` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['build_type_error'].
+    DOC503: Function `_want_bool` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['build_type_error'].
+    DOC503: Function `_want_int` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['build_type_error'].
+    DOC503: Function `_want_str_list` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['build_type_error'].
+    DOC503: Function `_read_commands` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['build_type_error'].
+    DOC503: Function `_read_args` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['build_type_error'].
+    DOC503: Function `_read_items` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['build_type_error'].
+    DOC503: Function `_read_arg_fields` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['build_type_error'].
+--------------------
+python/neurokit/server/routes.py
+    DOC106: Method `BrokerHttpServer.__init__`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC106: Method `BrokerRequestHandler.log_message`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Method `BrokerRequestHandler.log_message`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+python/neurokit/testing.py
+    DOC106: Function `serve_broker`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `serve_broker`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC403: Function `serve_broker` has a "Yields" section in the docstring, but there are no "yield" statements, or the return annotation is not a Generator/Iterator/Iterable. (Or it could be because the function lacks a return annotation.)
+    DOC106: Function `wait_for_address`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `wait_for_address`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------

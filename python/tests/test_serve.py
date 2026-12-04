@@ -1,6 +1,8 @@
-"""Cases this server shares with the Go broker it matches, from
-``cmd/neurokit/serve_test.go``: start checks, stop handling, and the
-body limits."""
+"""Server cases that the Go broker it matches also tests.
+
+The cases come from ``cmd/neurokit/serve_test.go``: start checks, stop
+handling, and the body limits.
+"""
 
 import http.client
 import json
@@ -45,7 +47,6 @@ TEST_MANIFEST = """{
 
 def write_tool(tmp_path, manifest_text, handler_script):
     """Writes the manifest and handler.sh, with DIR replaced by the folder."""
-
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(manifest_text.replace("DIR", str(tmp_path)))
     (tmp_path / "handler.sh").write_text(
@@ -59,7 +60,6 @@ class ServeHandle:
 
     def __init__(self, manifest_path):
         """Starts serve in a thread and waits for its serve_start line."""
-
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
         self.log = StringIO()
@@ -75,7 +75,6 @@ class ServeHandle:
 
     def _run(self, listener, manifest_path):
         """Runs serve_broker, saving a ServeError for the test to read."""
-
         try:
             serve_broker(
                 self.stop, manifest_path, lambda: listener, JsonLog(self.log)
@@ -86,7 +85,6 @@ class ServeHandle:
 
     def _wait_for_start(self):
         """Waits for the serve_start line so tests do not race the start."""
-
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
             if (
@@ -99,14 +97,12 @@ class ServeHandle:
 
     def stop_serve(self):
         """Sets stop like SIGTERM does and returns once serve returns."""
-
         self.stop.set()
         self._thread.join(10.0)
         return self.error
 
     def get(self, path):
         """GETs one path and returns the status."""
-
         try:
             with urllib.request.urlopen(self.url + path, timeout=5.0) as resp:
                 resp.read()
@@ -117,7 +113,6 @@ class ServeHandle:
 
     def post(self, command, body, chunked=False, pieces=None):
         """POSTs to one command; chunked sends the pieces slowly."""
-
         connection = http.client.HTTPConnection(
             "127.0.0.1", parse_port(self.url), timeout=30.0
         )
@@ -143,7 +138,6 @@ class ServeHandle:
 
 def parse_port(url):
     """Returns the port of one local URL."""
-
     return int(url.rpartition(":")[2])
 
 
@@ -153,7 +147,6 @@ def run_serve_process(manifest_path):
     The subprocess gets the package this test imports, so the real signal
     handlers and the real listener are the ones under test.
     """
-
     package_dir = Path(neurokit.__file__).parent.parent
     return subprocess.Popen(
         [
@@ -176,12 +169,10 @@ def run_serve_process(manifest_path):
 @pytest.fixture()
 def serve(tmp_path):
     """Starts serve for one test and stops it afterwards."""
-
     started = []
 
     def start(manifest_text=TEST_MANIFEST, handler_script=""):
         """Starts one serve for the test and remembers it to stop."""
-
         handle = ServeHandle(
             write_tool(tmp_path, manifest_text, handler_script)
         )
@@ -195,7 +186,6 @@ def serve(tmp_path):
 
 def is_ipv6_loopback_bindable():
     """Reports whether ::1 can be bound; some containers turn IPv6 off."""
-
     try:
         with socket.socket(socket.AF_INET6) as probe:
             probe.bind(("::1", 0))
@@ -219,7 +209,6 @@ class TestServeCommand:
         period and log both request paths, so a supervisor can
         restart it.
         """
-
         # The handler ignores SIGTERM, so only the grace period ends it.
         handle = serve(
             TEST_MANIFEST, "trap '' TERM; touch DIR/started; sleep 30"
@@ -228,7 +217,6 @@ class TestServeCommand:
 
         def post(name):
             """Posts one swap from a client thread and saves the reply."""
-
             replies[name] = handle.post("swap", '{"position":3}')
 
         threading.Thread(target=lambda: post("running"), daemon=True).start()
@@ -267,7 +255,6 @@ class TestServeCommand:
         so the time spent reading the body must not count against that
         deadline.
         """
-
         manifest_text = TEST_MANIFEST.replace(
             '"deadline_ms": 5000', '"deadline_ms": 500'
         )
@@ -297,7 +284,6 @@ class TestServeCommand:
         any amount of memory past the body cap. Go also stops a trailer
         block past 4096 bytes, and the port must refuse both, as Go does.
         """
-
         handle = serve(TEST_MANIFEST, 'echo \'{"result":"ok"}\' >&3')
         connection = http.client.HTTPConnection(
             "127.0.0.1", parse_port(handle.url), timeout=10.0
@@ -323,7 +309,6 @@ class TestServeCommand:
         forever. Go refuses one at its read deadline, and the port must
         refuse it too.
         """
-
         monkeypatch.setattr("neurokit.cli.serve.READ_TIMEOUT_SECONDS", 0.5)
         handle = serve(TEST_MANIFEST, 'echo \'{"result":"ok"}\' >&3')
         connection = http.client.HTTPConnection(
@@ -354,7 +339,6 @@ class TestServeCommand:
         it drops the connection, while this port closes the connection
         with no reply, so the test reads nothing back.
         """
-
         monkeypatch.setattr(
             "neurokit.cli.serve.READ_HEADER_TIMEOUT_SECONDS", 0.3
         )
@@ -379,7 +363,6 @@ class TestServeCommand:
         The handler would otherwise read half a request, so a truncated
         body has to reach the caller as invalid-request, as in Go.
         """
-
         handle = serve(TEST_MANIFEST, 'echo \'{"result":"ok"}\' >&3')
         connection = http.client.HTTPConnection(
             "127.0.0.1", parse_port(handle.url), timeout=10.0
@@ -404,7 +387,6 @@ class TestServeCommand:
         HTTP ignores spaces around a header value, so a client that sends
         them must not get invalid-request for a well-formed call.
         """
-
         handle = serve(TEST_MANIFEST, 'echo \'{"result":"ok"}\' >&3')
         body = b'{"query":"abc"}'
         connection = http.client.HTTPConnection(
@@ -427,7 +409,6 @@ class TestServeCommand:
         A wrong path is the common mistake, and a traceback would hide
         which file the operator has to fix.
         """
-
         code = run_serve_command([str(tmp_path / "absent.json")])
         printed = capsys.readouterr().err
 
@@ -441,7 +422,6 @@ class TestServeCommand:
 
         A flag typed wrong must not start a broker on the wrong address.
         """
-
         manifest_path = write_tool(tmp_path, TEST_MANIFEST, "")
         for args in (
             ["--unknown", str(manifest_path)],
@@ -457,19 +437,17 @@ class TestServeCommand:
         The operator learns which commands exist, and a script reading
         exit code 2 can tell a mistyped call from a failing subcommand.
         """
-
         for args in ([], ["frobnicate"]):
             assert main.main(args) == 2
             assert capsys.readouterr().err == USAGE + "\n"
 
     def test_serve_address_in_use_exits_one(self, tmp_path, capsys):
-        """serve exits 1 with one line when another process holds the port.
+        """``serve`` exits 1 with one line when another process holds the port.
 
         A supervisor restarting serve has to learn the new start failed
         to bind, and one line naming the failure tells the operator what
         to fix instead of showing a traceback.
         """
-
         with socket.socket() as taken:
             taken.bind(("127.0.0.1", 0))
             taken.listen(1)
@@ -490,7 +468,6 @@ class TestServeCommand:
         A broker in a container is reached from outside it, so a port
         with no host must not bind loopback only or IPv6 only.
         """
-
         with open_listen_socket(":0") as listener:
             addr = format_addr_text(listener.getsockname())
             port = listener.getsockname()[1]
@@ -508,7 +485,6 @@ class TestServeCommand:
         bracketed form that serve_start logs cannot be passed back to
         --listen.
         """
-
         with open_listen_socket("[::1]:0") as listener:
             addr = format_addr_text(listener.getsockname())
 
@@ -521,7 +497,6 @@ class TestServeCommand:
         handler that sets stop; a code other than 0 tells the runtime the
         broker died rather than finished.
         """
-
         manifest_path = write_tool(tmp_path, TEST_MANIFEST, "")
         process = run_serve_process(manifest_path)
         try:
@@ -555,7 +530,6 @@ class TestHeadRequests:
         that a keep-alive client reads as the start of the next reply.
         The raw socket is used because http.client ignores HEAD bodies.
         """
-
         handle = serve()
         sock = socket.create_connection(
             ("127.0.0.1", parse_port(handle.url)), timeout=10.0
@@ -589,7 +563,6 @@ class TestHeadRequests:
 
 def read_http_head(sock):
     """Reads one reply's status line and headers, and any bytes past them."""
-
     data = b""
     while b"\r\n\r\n" not in data:
         chunk = sock.recv(4096)
@@ -603,7 +576,6 @@ def read_http_head(sock):
 
 def read_http_reply(sock):
     """Reads one complete reply: status line, headers, and its whole body."""
-
     status_line, head, body = read_http_head(sock)
     length = int(re.search(rb"Content-Length: (\d+)", head).group(1))
     while len(body) < length:

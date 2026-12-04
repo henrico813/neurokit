@@ -52,13 +52,15 @@ def start_broker(tmp_path, monkeypatch, request, handler):
     The URL ends in a slash, as an operator might write it.
 
     Args:
+        tmp_path: The folder that receives the manifest file.
+        monkeypatch: Sets DEMO_BROKER_URL to the broker's address.
+        request: Stops the broker once the test ends.
         handler: A function taking one request handler, as Go's
             http.HandlerFunc does. It answers GET and POST alike.
 
     Returns:
         The path of the manifest for that broker.
     """
-
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), make_handler_class(handler)
     )
@@ -79,12 +81,10 @@ def make_handler_class(func):
 
         def do_GET(self):
             """Answers a GET, as the health case sends one."""
-
             func(self)
 
         def do_POST(self):
             """Answers a POST, as the call and run cases send one."""
-
             func(self)
 
         def log_message(self, *args):
@@ -95,14 +95,12 @@ def make_handler_class(func):
 
 def read_body(handler):
     """Returns the request body the handler was sent."""
-
     length = int(handler.headers.get("Content-Length", 0))
     return handler.rfile.read(length)
 
 
 def send_reply(handler, status, body):
     """Sends the status and body, as Go's httptest reply does."""
-
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json")
     handler.end_headers()
@@ -111,20 +109,17 @@ def send_reply(handler, status, body):
 
 def reset_after_send(handler):
     """Answers by closing the connection, after taking the request."""
-
     read_body(handler)
     handler.connection.close()
 
 
 def answer_html_like_proxy(handler):
     """Answers 502 with an HTML body, as a proxy in the way does."""
-
     send_reply(handler, 502, "<html>Bad Gateway</html>")
 
 
 def redirect_elsewhere(handler):
     """Answers with a redirect, which the client must never follow."""
-
     handler.send_response(307)
     handler.send_header("Location", "/elsewhere")
     handler.end_headers()
@@ -132,7 +127,6 @@ def redirect_elsewhere(handler):
 
 def trickle_reply(handler):
     """Answers with a valid-looking reply one byte every 0.5 s."""
-
     handler.send_response(200)
     handler.send_header("Content-Type", "application/json")
     handler.end_headers()
@@ -151,7 +145,6 @@ def run_cli(subcommand, *args, version="v0.0.0-test"):
     stdout must hold exactly one reply, as it must for a caller that
     parses it.
     """
-
     stdout, stderr = io.StringIO(), io.StringIO()
     if subcommand == "run":
         exit_code = run_with_flags(list(args), version, stdout, stderr)
@@ -165,7 +158,6 @@ def run_cli(subcommand, *args, version="v0.0.0-test"):
 
 def read_error_code(printed):
     """Returns a printed reply's error code, "" when it has no error."""
-
     return printed.error.code if printed.error is not None else ""
 
 
@@ -181,12 +173,10 @@ class TestSendCommand:
         body rebuilt from the checked arguments would lose the
         approval label the audit needs.
         """
-
         got = {}
 
         def answer(handler):
             """Keeps what the broker received and answers swapped."""
-
             got["path"] = handler.path
             got["spec"] = handler.headers.get("Neurokit-Spec")
             got["body"] = read_body(handler).decode("utf-8")
@@ -252,12 +242,10 @@ class TestSendCommand:
         nothing ran, so the caller fixes the arguments instead of
         checking whether a change happened.
         """
-
         asked = []
 
         def answer(handler):
             """Notes the request and answers with a status that is wrong."""
-
             asked.append(handler.path)
             send_reply(handler, 500, '{"result":"the broker ran"}')
 
@@ -365,7 +353,6 @@ class TestSendCommand:
 
         def answer(handler):
             """Answers with the case's status and body."""
-
             send_reply(handler, case["status"], case["body"])
 
         path = start_broker(tmp_path, monkeypatch, request, answer)
@@ -442,7 +429,6 @@ class TestSendCommand:
 
         def answer(h):
             """Refuses other paths and runs the case's handler on swap."""
-
             if h.path != "/commands/swap":
                 send_reply(
                     h,
@@ -486,7 +472,6 @@ class TestSendCommand:
 
         def answer(handler):
             """Reads the request and never answers."""
-
             read_body(handler)
             # Hold the connection open past the client's wait, as a
             # broker whose handler is stuck does.
@@ -512,17 +497,15 @@ class TestRunCommand:
     def test_run_sends_flags_as_arguments(
         self, tmp_path, monkeypatch, request
     ):
-        """greeter's --name Ada becomes the arguments object.
+        """``greeter``'s --name Ada becomes the arguments object.
 
         Every tool gets its flags from its manifest by one rule, so a
         skill can teach run without each tool inventing its own flags.
         """
-
         got = {}
 
         def answer(handler):
             """Keeps the body it received and answers swapped."""
-
             got["body"] = read_body(handler).decode("utf-8")
             send_reply(handler, 200, '{"result":"swapped","write":"verified"}')
 
@@ -559,7 +542,6 @@ class TestHealthCommand:
         In CI a skip would leave the fallback untested, so a taken
         port fails there.
         """
-
         asked = []
 
         class Local(http.server.BaseHTTPRequestHandler):
@@ -567,7 +549,6 @@ class TestHealthCommand:
 
             def do_GET(self):
                 """Records the path and answers ok."""
-
                 asked.append(self.path)
                 send_reply(self, 200, '{"result":"ok"}')
 
@@ -585,7 +566,6 @@ class TestHealthCommand:
 
         def answer_other(handler):
             """Fails the case if health asks another broker."""
-
             send_reply(handler, 500, '{"error":{"code":"unexpected"}}')
 
         path = start_broker(tmp_path, monkeypatch, request, answer_other)
@@ -666,7 +646,6 @@ class TestHealthCommand:
 
         def guarded(handler):
             """Passes /readyz to the case's broker and refuses other paths."""
-
             # Other programs on a developer's machine may probe a new
             # port with GET /, so only /readyz gets the reply under
             # test.
@@ -702,7 +681,6 @@ class TestHealthCommand:
 
         def answer(handler):
             """Answers that the broker is ready."""
-
             send_reply(handler, 200, '{"result":"ok"}')
 
         path = start_broker(tmp_path, monkeypatch, request, answer)
@@ -751,7 +729,6 @@ class TestHealthCommand:
 
         def answer(handler):
             """Answers that the broker is ready."""
-
             send_reply(handler, 200, '{"result":"ok"}')
 
         path = start_broker(tmp_path, monkeypatch, request, answer)

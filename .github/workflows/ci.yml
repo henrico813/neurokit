@@ -1,5 +1,5 @@
-# Checks formatting and tests, and runs serve in Docker, on every pull
-# request and push to main.
+# Checks lint, formatting, docstrings and tests, and runs serve in
+# Docker, on every pull request and push to main.
 name: ci
 
 on:
@@ -22,11 +22,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.9.5"
-      # uv, pydantic, pytest and ruff are pinned, so a new release cannot
-      # change the checks. pydantic is the oldest version a tool image may
-      # keep.
+      # uv, pydantic, pytest, ruff and pydoclint are pinned, so a new
+      # release cannot change the checks. pydantic is the oldest version a
+      # tool image may keep.
       - run: uvx ruff@0.14.14 check python
       - run: uvx ruff@0.14.14 format --check python
+      # ruff checks the docstring layout and pydoclint checks that the
+      # Args, Returns and Raises sections match each function.
+      - run: uvx pydoclint@0.12.0 --config python/pyproject.toml python
       # The app, mcp and gateway plugin tests need the mcp extra, which a
       # later step installs.
       - run: >-

@@ -19,7 +19,6 @@ NOISE_LINES = 20
 
 def main():
     """Answers one request, then exits with the code its branch chooses."""
-
     # The Go child dies from SIGPIPE when the broker closes the answer pipe
     # after an oversized answer. CPython turns that write into a
     # BrokenPipeError, so ask for the signal here and die the same way.
@@ -165,13 +164,11 @@ def main():
 
 def send(payload):
     """Writes payload as the answer on file 3, the broker's answer pipe."""
-
     os.write(3, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
 
 def report_environment():
     """Logs the handler environment in a way two runs can compare."""
-
     names = sorted(name for name in os.environ if name.startswith("NEUROKIT_"))
     sys.stdout.write("neurokit env: " + " ".join(names) + "\n")
     sys.stdout.write(
@@ -197,13 +194,11 @@ def report_environment():
 
 def _is_set(name):
     """Returns whether the named variable holds a value."""
-
     return bool(os.environ.get(name))
 
 
 def _is_positive(text):
     """Returns whether text is a whole number greater than zero."""
-
     return text.isdigit() and int(text) > 0
 
 

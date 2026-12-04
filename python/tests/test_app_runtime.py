@@ -347,7 +347,7 @@ class TestStart:
     def test_start_exits_with_gateway_exit_code(
         self, tmp_path, capsys, gateway_code, start_code
     ):
-        """start exits with the gateway's code, so a supervisor sees it.
+        """``start`` exits with the gateway's code, so a supervisor sees it.
 
         The container restarts or reports a gateway that failed only when
         start does not hide its exit code; a kill by signal N gives 128 + N.
@@ -413,7 +413,7 @@ class TestStart:
         assert not (tmp_path / "data" / "hermes" / "child.json").exists()
 
     def test_start_refuses_folder_not_its_own(self, tmp_path, capsys):
-        """start leaves alone a data_dir/hermes folder that is not its own.
+        """``start`` leaves alone a data_dir/hermes folder that is not its own.
 
         start replaces config.yaml and .env and empties skills, so a wrong
         data_dir must not wipe another program's files.
