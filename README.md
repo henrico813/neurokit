@@ -149,6 +149,7 @@ The distribution is `neurokit-broker`, and its command is `neurokit`. Each part 
 - `python/neurokit/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
 - `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check, start and plugin tests run on.
 - `test/container`: runs `serve` in a tool-shaped Docker image.
+- `.github/scripts/tag-version.sh`: tags a new version on `main`; `test/tag-version` tests it.
 
 Modules import in one direction only. `python/tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.
 
@@ -178,6 +179,8 @@ uv run --python 3.12 \
 ```
 
 The pytest and ruff pins follow the python job in `.github/workflows/ci.yml`, so a new release cannot change the checks. That job also pins fastmcp and pydantic; install its versions too when a test here disagrees with CI. CI runs the checks on every pull request and every push to `main`.
+
+After the checks pass on a push to `main`, the `tag` job tags `v<version>` from `python/pyproject.toml` when that tag does not exist yet. It never moves a tag. Its test needs Python 3.11 or later and runs with `sh test/tag-version/run.sh`.
 
 The container test needs Docker on Linux: `sh test/container/run.sh`. It runs `serve` in a Python image with a real handler, and checks that `serve` refuses to start without an init process, leaves no processes behind and stops quickly on `docker stop`. It prints each request's time; CI runs it as the `container` job.
 
