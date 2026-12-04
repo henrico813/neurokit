@@ -449,7 +449,7 @@ class TestStart:
         pytest.importorskip("fastmcp")
         _write_fake_hermes(tmp_path)
         install = _write_install(tmp_path)
-        monkeypatch.setenv("TV_SERVER_URL", "http://tv-server:8000/mcp")
+        monkeypatch.setenv("TV_SERVER_URL", "http://tool-server:8000/mcp")
         monkeypatch.setenv("TV_SERVER_TOKEN", "tv-token")
 
         code, err = _run_start(_write_server_app(tmp_path), install, capsys)
@@ -457,7 +457,7 @@ class TestStart:
         assert (code, err) == (0, "")
         child_file = tmp_path / "data" / "hermes" / "child.json"
         env = json.loads(child_file.read_text())["env"]
-        assert env["TV_SERVER_URL"] == "http://tv-server:8000/mcp"
+        assert env["TV_SERVER_URL"] == "http://tool-server:8000/mcp"
         assert env["TV_SERVER_TOKEN"] == "tv-token"
 
     def test_start_refuses_approve_on_server_command(
@@ -472,7 +472,7 @@ class TestStart:
         pytest.importorskip("fastmcp")
         _write_fake_hermes(tmp_path)
         install = _write_install(tmp_path)
-        monkeypatch.setenv("TV_SERVER_URL", "http://tv-server:8000/mcp")
+        monkeypatch.setenv("TV_SERVER_URL", "http://tool-server:8000/mcp")
         monkeypatch.setenv("TV_SERVER_TOKEN", "tv-token")
         app_dir = _write_server_app(tmp_path, approve='["add_note"]')
 
@@ -508,7 +508,7 @@ class TestStart:
         pytest.importorskip("fastmcp")
         _write_fake_hermes(tmp_path)
         install = _write_install(tmp_path)
-        monkeypatch.setenv("TV_SERVER_URL", "http://tv-server:8000/mcp")
+        monkeypatch.setenv("TV_SERVER_URL", "http://tool-server:8000/mcp")
         monkeypatch.setenv("TV_SERVER_TOKEN", "tv-token")
         app_dir = _write_server_app(tmp_path)
         tools_dir = _SAMPLE_APP.parent / "sample_tools"
