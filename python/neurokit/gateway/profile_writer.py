@@ -1,0 +1,203 @@
+"""Writes the Hermes profile that ``neurokit app-provider start`` runs.
+
+The profile is the gateway's HERMES_HOME: config.yaml, .env with the
+secrets, and the NeuroKit plugin.
+"""
+
+import json
+import os
+import re
+import shutil
+from importlib.resources import files
+from pathlib import Path
+
+from neurokit.app.config import AppConfig, ConfigError, InstallConfig, People
+from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS, PLUGIN_NAME
+
+_PLUGIN_FILES = ("__init__.py", "plugin.yaml")
+
+
+def write_profile(
+    profile_dir: Path,
+    *,
+    app_dir: Path,
+    install_path: Path,
+    app: AppConfig,
+    install: InstallConfig,
+    people: People,
+) -> None:
+    """Replaces the profile's config.yaml, .env, plugin and skills folder.
+
+    Secrets come from os.environ, by the names install.toml gives; .env is
+    mode 0600 before any is written. The skills folder is emptied, so the
+    model reads only the app's skills.
+    """
+    plugin_dir = profile_dir / "plugins" / PLUGIN_NAME
+    # Never overwrite a folder another program owns, such as a Hermes home.
+    if (
+        profile_dir.is_dir()
+        and any(profile_dir.iterdir())
+        and not (plugin_dir / "settings.json").is_file()
+    ):
+        raise ConfigError(
+            f"{profile_dir} is not a profile neurokit wrote; "
+            "pick another data_dir"
+        )
+    _check_people_ids(install, people)
+    # Build everything first, so a refusal leaves the folder as it was.
+    config = _build_config(app, install, people)
+    env_lines = _build_env(install, people)
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    # The mark goes first, so a failed write leaves a folder start owns.
+    settings = {
+        "app_dir": str(app_dir.absolute()),
+        "install": str(install_path.absolute()),
+    }
+    (plugin_dir / "settings.json").write_text(
+        json.dumps(settings, indent=2) + "\n"
+    )
+    # JSON is YAML too, so neurokit needs no YAML library.
+    (profile_dir / "config.yaml").write_text(
+        json.dumps(config, indent=2) + "\n"
+    )
+    _write_env(profile_dir / ".env", env_lines)
+    source = files("neurokit.gateway.plugin_files")
+    for name in _PLUGIN_FILES:
+        (plugin_dir / name).write_bytes(source.joinpath(name).read_bytes())
+    skills_dir = profile_dir / "skills"
+    if skills_dir.exists():
+        shutil.rmtree(skills_dir)
+    skills_dir.mkdir()
+    # Without it, the gateway copies Hermes's own skills into skills/.
+    (profile_dir / ".no-bundled-skills").touch()
+
+
+def _build_config(
+    app: AppConfig, install: InstallConfig, people: People
+) -> dict:
+    """Returns config.yaml's settings, with one block per chat app."""
+    # Hermes may add kanban to a chat app's toolsets by itself.
+    disabled = ["memory", "session_search", "kanban"]
+    config: dict = {
+        "model": _build_model(install),
+        "plugins": {"enabled": [PLUGIN_NAME]},
+        # Offer the app's tools by name, not behind Hermes's tool search.
+        "tools": {"tool_search": {"enabled": "off"}},
+        "platform_toolsets": {},
+        "agent": {"disabled_toolsets": disabled},
+        "memory": {"memory_enabled": False, "user_profile_enabled": False},
+        "display": {"busy_input_mode": "queue"},
+        "approvals": {"mode": "manual"},
+        # The model may send no file from the host.
+        "gateway": {
+            "strict": True,
+            "trust_recent_files": False,
+            "media_delivery_allow_dirs": [],
+        },
+        "group_sessions_per_user": True,
+        "thread_sessions_per_user": True,
+        # A stranger's DM gets no answer, not a pairing code.
+        "unauthorized_dm_behavior": "ignore",
+    }
+    for name, chat_app in sorted(install.chat_apps.items()):
+        config["platform_toolsets"][name] = ["skills", f"neurokit-{app.name}"]
+        disabled.extend(CHAT_APPS[name].own_toolsets)
+        admins = _list_bare_ids(people, name, admins_only=True)
+        for key in CHAT_APPS[name].admin_keys:
+            _set_key(config, key, admins)
+        block = dict(CHAT_APP_BLOCKS[name].config)
+        if chat_app.channels:
+            block["allowed_channels"] = sorted(chat_app.channels)
+        config[name] = block
+        for key, value in CHAT_APP_BLOCKS[name].extra_keys.items():
+            _set_key(config, key, value)
+    return config
+
+
+def _build_model(install: InstallConfig) -> dict:
+    """Returns the model table: a custom endpoint, or a built-in provider.
+
+    Hermes expands ``${NAME}`` in config.yaml from .env, so the URL and
+    the key stay out of config.yaml.
+    """
+    if install.model_url_env is None:
+        return {"default": install.model, "provider": "auto"}
+    model = {
+        "default": install.model,
+        "provider": "custom",
+        "base_url": f"${{{install.model_url_env}}}",
+    }
+    if install.model_key_env is not None:
+        model["api_key"] = f"${{{install.model_key_env}}}"
+    return model
+
+
+def _build_env(install: InstallConfig, people: People) -> list[str]:
+    """Returns .env's lines: bot tokens, allow lists, model URL and key."""
+    lines = []
+    for name, chat_app in sorted(install.chat_apps.items()):
+        token = _read_secret(chat_app.token_env)
+        lines.append(f"{CHAT_APP_BLOCKS[name].token_env}={token}")
+        allowed = _list_bare_ids(people, name, admins_only=False)
+        lines.append(f"{CHAT_APPS[name].allow_list_env}={','.join(allowed)}")
+    for model_env in (install.model_url_env, install.model_key_env):
+        if model_env is not None:
+            lines.append(f"{model_env}={_read_secret(model_env)}")
+    return lines
+
+
+def _read_secret(name: str) -> str:
+    """Returns os.environ[name], refusing a value with a line break."""
+    value = os.environ[name]
+    # A line break would start a line of its own, such as one that
+    # opens the bot to everyone.
+    if "\n" in value or "\r" in value:
+        raise ConfigError(f"{name}: the value holds a line break")
+    return value
+
+
+def _check_people_ids(install: InstallConfig, people: People) -> None:
+    """Raises ConfigError for an ID its chat app cannot have, such as "*".
+
+    Hermes reads "*" in an allow list as everyone, and a comma in an ID
+    adds an ID nobody listed.
+    """
+    for platform_id, person in sorted(people.by_platform_id.items()):
+        platform, _, bare_id = platform_id.partition(":")
+        if platform not in install.chat_apps:
+            continue
+        if not re.fullmatch(CHAT_APP_BLOCKS[platform].id_pattern, bare_id):
+            raise ConfigError(
+                f"{install.people}: {person.name}: {platform_id} is "
+                f"not a valid {platform} user ID"
+            )
+
+
+def _write_env(path: Path, lines: list[str]) -> None:
+    """Writes .env so that only its owner can read it."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_CREAT leaves an old file's mode as it was.
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write("".join(f"{line}\n" for line in lines))
+
+
+def _list_bare_ids(
+    people: People, platform: str, *, admins_only: bool
+) -> list[str]:
+    """Returns the sorted IDs on platform, such as "111" for discord:111."""
+    return sorted(
+        platform_id.partition(":")[2]
+        for platform_id, person in people.by_platform_id.items()
+        if platform_id.partition(":")[0] == platform
+        and (person.role == "admin" or not admins_only)
+    )
+
+
+def _set_key(config: dict, dotted: str, value: object) -> None:
+    """Sets ``config["a"]["b"]["c"]`` for "a.b.c", making each table."""
+    *parents, last = dotted.split(".")
+    table = config
+    for part in parents:
+        table = table.setdefault(part, {})
+    table[last] = value

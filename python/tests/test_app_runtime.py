@@ -1,0 +1,428 @@
+"""Tests for ``neurokit app-provider start`` on the sample app.
+
+A fake ``hermes`` program, first on PATH, stands in for Hermes's
+gateway. It writes its arguments and environment to child.json in its
+HERMES_HOME, then exits with the code its test gives. A negative code
+kills it with that signal, as a crash would.
+"""
+
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from neurokit.cli import main
+from neurokit.gateway.profile import (
+    CHAT_APP_BLOCKS,
+    CHAT_APPS,
+    ChatApp,
+    ChatAppBlock,
+)
+
+_SAMPLE_APP = Path(__file__).parent / "sample-app"
+_PYTHON_DIR = Path(__file__).resolve().parents[1]
+_PEOPLE = """format = 1
+
+[[people]]
+name = "admin"
+role = "admin"
+ids = ["discord:111"]
+
+[[people]]
+name = "friend1"
+role = "user"
+ids = ["discord:222"]
+"""
+_INSTALL = """format = 1
+people = "people.toml"
+data_dir = "data"
+model = "sample-model"
+
+[hermes.chat_apps.discord]
+token_env = "SAMPLE_BOT_TOKEN"
+"""
+_FAKE_HERMES = """#!PYTHON
+import json, os, signal, sys, time
+
+home = os.environ["HERMES_HOME"]
+with open(os.path.join(home, "child.json"), "w") as file:
+    json.dump({"argv": sys.argv[1:], "env": dict(os.environ)}, file)
+if WAIT_FOR_SIGTERM:
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(3))
+    open(os.path.join(home, "ready"), "w").close()
+    time.sleep(10)
+if EXIT_CODE < 0:
+    os.kill(os.getpid(), -EXIT_CODE)
+sys.exit(EXIT_CODE)
+"""
+
+
+def _write_fake_hermes(
+    folder: Path, *, exit_code: int = 0, wait_for_sigterm: bool = False
+) -> None:
+    """Writes the fake hermes into folder/bin.
+
+    With wait_for_sigterm it exits 3 on SIGTERM.
+    """
+    script = (
+        _FAKE_HERMES.replace("PYTHON", sys.executable)
+        .replace("WAIT_FOR_SIGTERM", str(wait_for_sigterm))
+        .replace("EXIT_CODE", str(exit_code))
+    )
+    hermes = folder / "bin" / "hermes"
+    hermes.write_text(script)
+    hermes.chmod(0o755)
+
+
+def _write_install(folder: Path) -> Path:
+    """Writes people.toml and an install.toml naming it; returns the latter."""
+    (folder / "people.toml").write_text(_PEOPLE)
+    install = folder / "install.toml"
+    install.write_text(_INSTALL)
+    return install
+
+
+def _add_other_chat_app(tmp_path, monkeypatch, second_id):
+    """Sets up a chat app that has table entries and no Discord settings."""
+    monkeypatch.setitem(
+        CHAT_APPS,
+        "otherchat",
+        ChatApp(
+            name="otherchat",
+            allow_list_env="OTHER_ALLOWED_USERS",
+            admin_keys=(),
+            own_toolsets=(),
+            max_file_bytes=1024,
+        ),
+    )
+    monkeypatch.setitem(
+        CHAT_APP_BLOCKS,
+        "otherchat",
+        ChatAppBlock(
+            token_env="OTHER_BOT_TOKEN",
+            config={},
+            id_pattern="[a-z]+",
+        ),
+    )
+    _write_fake_hermes(tmp_path)
+    install = _write_install(tmp_path)
+    install.write_text(_INSTALL.replace("discord", "otherchat"))
+    (tmp_path / "people.toml").write_text(
+        _PEOPLE.replace("discord:111", "otherchat:bob").replace(
+            "discord:222", f"otherchat:{second_id}"
+        )
+    )
+
+
+def _run_start(app_dir: Path, install: Path, capsys) -> tuple[int, str]:
+    """Runs neurokit app-provider start in process; returns code and stderr."""
+    code = main.main(
+        ["app-provider", "start", str(app_dir), "--install", str(install)]
+    )
+    return code, capsys.readouterr().err
+
+
+@pytest.fixture(autouse=True)
+def _prepare_container_shell(tmp_path, monkeypatch) -> None:
+    """A shell in the Hermes container, with the fake hermes on PATH."""
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.defpath}")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SAMPLE_BOT_TOKEN", "sample-token")
+
+
+class TestStart:
+    """What start writes and how it runs the gateway."""
+
+    def test_start_writes_profile_for_discord(self, tmp_path, capsys):
+        """The profile holds the Discord settings and a private .env.
+
+        Without these settings the bot could use tools outside the app,
+        answer messages that do not mention it, carry one person's facts
+        or chat to another, or send host files.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        profile = tmp_path / "data" / "hermes"
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        config = json.loads((profile / "config.yaml").read_text())
+        assert config["tools"] == {"tool_search": {"enabled": "off"}}
+        assert config["memory"] == {
+            "memory_enabled": False,
+            "user_profile_enabled": False,
+        }
+        assert config["group_sessions_per_user"] is True
+        assert config["thread_sessions_per_user"] is True
+        assert (profile / ".no-bundled-skills").is_file()
+        assert config["agent"]["disabled_toolsets"] == [
+            "memory",
+            "session_search",
+            "kanban",
+            "discord",
+            "discord_admin",
+        ]
+        assert config["gateway"] == {
+            "strict": True,
+            "trust_recent_files": False,
+            "media_delivery_allow_dirs": [],
+        }
+        assert config["unauthorized_dm_behavior"] == "ignore"
+        assert config["display"]["busy_input_mode"] == "queue"
+        assert config["discord"] == {
+            "require_mention": True,
+            "thread_require_mention": True,
+            "auto_thread": False,
+        }
+        extra = config["platforms"]["discord"]["extra"]
+        assert extra["allow_admin_from"] == ["111"]
+        assert extra["group_allow_admin_from"] == ["111"]
+        assert extra["history_backfill"] is False
+        assert config["plugins"]["enabled"] == ["neurokit_gateway"]
+        assert config["platform_toolsets"] == {
+            "discord": ["skills", "neurokit-sample-app"]
+        }
+        lines = (profile / ".env").read_text().splitlines()
+        assert "DISCORD_ALLOWED_USERS=111,222" in lines
+        assert "DISCORD_BOT_TOKEN=sample-token" in lines
+
+    def test_start_resets_env_to_owner_only(self, tmp_path, capsys):
+        """A second start makes .env private again after it was opened.
+
+        .env holds the bot token, so a copy readable by all must not stay
+        that way across a restart.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        env_file = tmp_path / "data" / "hermes" / ".env"
+        _run_start(_SAMPLE_APP, install, capsys)
+        env_file.chmod(0o644)
+
+        _run_start(_SAMPLE_APP, install, capsys)
+
+        assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+
+    def test_start_succeeds_after_line_break_refusal(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A start refused for a bad token leaves the folder to the next.
+
+        Otherwise the fixed start would call its own folder not a neurokit
+        profile, and the admin might delete it by hand.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        monkeypatch.setenv("SAMPLE_BOT_TOKEN", "sample\ntoken")
+        refused, err = _run_start(_SAMPLE_APP, install, capsys)
+        monkeypatch.setenv("SAMPLE_BOT_TOKEN", "sample-token")
+
+        code, _ = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert refused == 1
+        assert "holds a line break" in err
+        assert code == 0
+
+    def test_start_refuses_discord_id_not_digits(self, tmp_path, capsys):
+        """A people.toml Discord ID such as "*" is refused, naming the person.
+
+        Hermes reads "*" in the allow list as everyone, so a stranger
+        could talk to the model.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        people = tmp_path / "people.toml"
+        people.write_text(_PEOPLE.replace("discord:222", "discord:*"))
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert "friend1: discord:* is not a valid discord user ID" in err
+        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
+
+    def test_start_writes_chat_app_from_table(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A chat app that only has table entries gets its .env and no Discord key.
+
+        A new chat app is a table entry with no code change, so an ID rule
+        or a Discord-only setting kept outside the table would break it.
+        """
+        _add_other_chat_app(tmp_path, monkeypatch, "amy")
+
+        code, _ = _run_start(_SAMPLE_APP, tmp_path / "install.toml", capsys)
+
+        profile = tmp_path / "data" / "hermes"
+        env = (profile / ".env").read_text()
+        assert code == 0
+        assert "OTHER_BOT_TOKEN=sample-token" in env
+        assert "OTHER_ALLOWED_USERS=amy,bob" in env
+        assert "history_backfill" not in (profile / "config.yaml").read_text()
+
+    def test_start_refuses_id_outside_table_pattern(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """An ID that misses the chat app's table pattern is refused.
+
+        Only the table entry says which IDs the chat app can have, so an
+        ID rule kept in code would admit bad IDs for a new chat app.
+        """
+        _add_other_chat_app(tmp_path, monkeypatch, "111")
+
+        code, err = _run_start(_SAMPLE_APP, tmp_path / "install.toml", capsys)
+
+        assert code == 1
+        assert "otherchat:111 is not a valid otherchat user ID" in err
+
+    def test_model_key_stays_out_of_config(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """The model's URL and key go to the private .env, not config.yaml.
+
+        config.yaml keeps the default file mode, so a key written there
+        could be read by other users of the host.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(
+            'format = 1\npeople = "people.toml"\ndata_dir = "data"\n'
+            'model = "sample-model"\nmodel_url_env = "SAMPLE_MODEL_URL"\n\n'
+            '[hermes]\nmodel_key_env = "SAMPLE_MODEL_KEY"\n\n'
+            '[hermes.chat_apps.discord]\ntoken_env = "SAMPLE_BOT_TOKEN"\n'
+        )
+        monkeypatch.setenv("SAMPLE_MODEL_URL", "http://model.test/v1")
+        monkeypatch.setenv("SAMPLE_MODEL_KEY", "sample-key")
+
+        _run_start(_SAMPLE_APP, install, capsys)
+
+        profile = tmp_path / "data" / "hermes"
+        config_text = (profile / "config.yaml").read_text()
+        assert json.loads(config_text)["model"] == {
+            "default": "sample-model",
+            "provider": "custom",
+            "base_url": "${SAMPLE_MODEL_URL}",
+            "api_key": "${SAMPLE_MODEL_KEY}",
+        }
+        assert "sample-key" not in config_text
+        lines = (profile / ".env").read_text().splitlines()
+        assert "SAMPLE_MODEL_KEY=sample-key" in lines
+        assert "SAMPLE_MODEL_URL=http://model.test/v1" in lines
+
+    def test_gateway_gets_only_named_variables(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """The gateway sees four variables, not the admin's whole shell.
+
+        A variable such as DISCORD_ALLOW_ALL_USERS would open the bot to
+        everyone, so nothing passes that start does not name.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        monkeypatch.setenv("DISCORD_ALLOW_ALL_USERS", "1")
+        monkeypatch.setenv("LANG", "C.UTF-8")
+
+        _run_start(_SAMPLE_APP, install, capsys)
+
+        child_file = tmp_path / "data" / "hermes" / "child.json"
+        child = json.loads(child_file.read_text())
+        assert set(child["env"]) == {"PATH", "HOME", "LANG", "HERMES_HOME"}
+
+    @pytest.mark.parametrize(
+        ("gateway_code", "start_code"),
+        [
+            pytest.param(7, 7, id="exit-7"),
+            pytest.param(-9, 137, id="killed"),
+        ],
+    )
+    def test_start_exits_with_gateway_exit_code(
+        self, tmp_path, capsys, gateway_code, start_code
+    ):
+        """start exits with the gateway's code, so a supervisor sees it.
+
+        The container restarts or reports a gateway that failed only when
+        start does not hide its exit code; a kill by signal N gives 128 + N.
+        """
+        _write_fake_hermes(tmp_path, exit_code=gateway_code)
+        install = _write_install(tmp_path)
+
+        code, _ = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == start_code
+
+    def test_start_forwards_sigterm_to_gateway(self, tmp_path):
+        """A SIGTERM to start reaches the gateway, which then exits.
+
+        A container stop sends SIGTERM to start only; without forwarding,
+        the gateway would be killed later with no chance to close cleanly.
+        """
+        _write_fake_hermes(tmp_path, wait_for_sigterm=True)
+        install = _write_install(tmp_path)
+        ready = tmp_path / "data" / "hermes" / "ready"
+        env = {**os.environ, "PYTHONPATH": str(_PYTHON_DIR)}
+        args = ["app-provider", "start", str(_SAMPLE_APP), "--install"]
+        start = subprocess.Popen(
+            [sys.executable, "-m", "neurokit.cli", *args, str(install)],
+            env=env,
+        )
+        try:
+            # Wait until the gateway has set its SIGTERM handler.
+            deadline = time.monotonic() + 10
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+            start.send_signal(signal.SIGTERM)
+
+            assert start.wait(timeout=10) == 3
+        finally:
+            start.kill()
+
+    def test_start_refuses_approve_name_not_command(self, tmp_path, capsys):
+        """An approve name that is no command is refused with one line.
+
+        A typo such as clear-notes for clear_notes would otherwise let the
+        command run with no approval message.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        tools_dir = _SAMPLE_APP.parent / "sample_tools"
+        app_dir = tmp_path / "app"
+        app_dir.mkdir()
+        (app_dir / "app.toml").write_text(
+            'format = 1\nname = "sample-app"\ninstructions = "Notes."\n'
+            'approve = ["clear-notes"]\n\n[[tools]]\n'
+            f'path = "{tools_dir / "notes.py"}"\n'
+            f'tools_file = "{tools_dir / "notes.tools.json"}"\n'
+        )
+
+        code, err = _run_start(app_dir, install, capsys)
+
+        assert code == 1
+        assert err.startswith("neurokit app-provider start: ")
+        assert err.count("\n") == 1
+        assert "approve: no command is named clear-notes" in err
+        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
+
+    def test_start_refuses_folder_not_its_own(self, tmp_path, capsys):
+        """start leaves alone a data_dir/hermes folder that is not its own.
+
+        start replaces config.yaml and .env and empties skills, so a wrong
+        data_dir must not wipe another program's files.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        profile = tmp_path / "data" / "hermes"
+        profile.mkdir(parents=True)
+        (profile / "config.yaml").write_text("keep: me\n")
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert "is not a profile neurokit wrote" in err
+        assert (profile / "config.yaml").read_text() == "keep: me\n"

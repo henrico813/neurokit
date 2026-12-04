@@ -1,0 +1,9 @@
+# Hermes's manifest for the NeuroKit plugin. The tools differ for each
+# app, so it lists none; register_app adds them.
+name: neurokit_gateway
+version: 1.0.0
+description: Runs one NeuroKit app's commands for people in people.toml.
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call
+  - post_approval_response

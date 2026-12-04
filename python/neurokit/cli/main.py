@@ -12,11 +12,12 @@ USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
        neurokit app-provider init <app folder> --chat-app <name>
            --token-env <VAR> --admin-id <id> [--channel <id>]...
            [--install <file>]
+       neurokit app-provider start <app folder> [--install <file>]
        neurokit serve|run|call|help|health <manifest> ...
        neurokit tools <module file>
        neurokit mcp --port <n> --token-env <VAR> [--host <addr>] <tool file>...
 
-app-provider  app provider mode: set up or check an app in a chat app
+app-provider  app provider mode: set up, check or start an app in a chat app
 serve         start a broker, which runs a tool's commands for callers
 run           send one command to a broker, with flags
 call          send one command to a broker, with JSON arguments

@@ -27,14 +27,15 @@ jobs:
       # keep.
       - run: uvx ruff@0.14.14 check python
       - run: uvx ruff@0.14.14 format --check python
-      # The app and mcp tests need the mcp extra, which a later step
-      # installs.
+      # The app, mcp and gateway plugin tests need the mcp extra, which a
+      # later step installs.
       - run: >-
           uv run --isolated --python 3.12 --with-editable ./python
           --with pydantic==2.11.9 --with pytest==9.1.1
           python -m pytest python/tests
           --ignore=python/tests/test_app_calls.py
           --ignore=python/tests/test_mcp_command.py
+          --ignore=python/tests/test_gateway_plugin.py
       # fastmcp needs pydantic 2.12 or later.
       - run: >-
           uv run --isolated --python 3.12 --with-editable "./python[mcp]"

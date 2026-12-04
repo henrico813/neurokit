@@ -27,13 +27,15 @@ neurokit = "neurokit.cli.main:main"
 packages = [
     "neurokit",
     "neurokit.app",
-    "neurokit.hermes",
+    "neurokit.gateway",
+    "neurokit.gateway.plugin_files",
     "neurokit.server",
     "neurokit.cli",
 ]
 
 [tool.setuptools.package-data]
 neurokit = ["py.typed"]
+"neurokit.gateway.plugin_files" = ["plugin.yaml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
