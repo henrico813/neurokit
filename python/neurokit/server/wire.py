@@ -46,7 +46,10 @@ SHARED_CODE_STATUSES: Mapping[str, int | None] = {
 
 
 class WriteState(StrEnum):
-    """How far a mutating command's change got."""
+    """How far a mutating command's change got.
+
+    decode_reply refuses any write text that is not one of these values.
+    """
 
     UNKNOWN = "unknown"
     NOT_SENT = "not-sent"
@@ -56,7 +59,11 @@ class WriteState(StrEnum):
 
 @dataclass(frozen=True)
 class ErrorDetail:
-    """The code and plain-words message of a failed call."""
+    """The code and plain-words message of a failed call.
+
+    A reply holds one only when the call failed, so encode_reply writes
+    the error key only then.
+    """
 
     code: str
     message: str
@@ -78,33 +85,67 @@ class Reply:
 
 
 class RawNumber(str):
-    """A JSON number's text, kept so it is written back unchanged."""
+    """A JSON number's text, kept so it is written back unchanged.
+
+    The decoder returns every number as this type, so the digits the
+    caller sent reach the output unchanged.
+    """
 
 
 def is_json_text(value: object) -> bool:
-    """Tells whether value is a JSON string, and not a number in disguise."""
+    """Tells whether value is a JSON string, and not a number in disguise.
 
+    RawNumber is a str subclass, so isinstance alone would accept a number.
+
+    Args:
+        value: Any decoded JSON value, or another object.
+
+    Returns:
+        True for a str that is not a RawNumber, otherwise False.
+    """
     return isinstance(value, str) and not isinstance(value, RawNumber)
 
 
 class JsonError(ValueError):
-    """Why a JSON value was refused."""
+    """Why a JSON value was refused.
+
+    Each decoding function in this module raises it, so a caller catches
+    this one type for any refused JSON.
+    """
 
 
 def is_shared_code(code: str, spec: int) -> bool:
     """Tells whether code is a shared code, which no tool may declare.
 
-    Raises ValueError for any spec other than 1.
-    """
+    Only spec 1 has a table of shared codes, so other specs are refused.
 
+    Args:
+        code: The error code to check.
+        spec: The spec version that the manifest declares.
+
+    Returns:
+        True when code is one of the shared codes, otherwise False.
+
+    Raises:
+        ValueError: When spec is not 1.
+    """
     if spec == 1:
         return code in SHARED_CODE_STATUSES
     raise ValueError(f"spec {spec} is not supported")
 
 
 def get_http_status(code: str) -> int:
-    """Returns the code's HTTP status, or 422 for a code a tool declares."""
+    """Returns the code's HTTP status, or 422 for a code a tool declares.
 
+    The broker-unavailable code maps to 0, the value Go uses. No broker
+    sends that code.
+
+    Args:
+        code: The error code to look up.
+
+    Returns:
+        The HTTP status for the code.
+    """
     status = SHARED_CODE_STATUSES.get(code)
     if status is not None:
         return status
@@ -114,8 +155,19 @@ def get_http_status(code: str) -> int:
 
 
 def parse_write_state(text: str) -> WriteState:
-    """Returns the write state, or raises ValueError for "Sent" or "done"."""
+    """Returns the write state, or raises ValueError for "Sent" or "done".
 
+    The states are lowercase, so a capitalized spelling is refused.
+
+    Args:
+        text: The write text from a reply.
+
+    Returns:
+        The matching WriteState.
+
+    Raises:
+        ValueError: When text is not unknown, not-sent, sent or verified.
+    """
     try:
         return WriteState(text)
     except ValueError:
@@ -134,8 +186,15 @@ def mark_unclear_change_as_unknown(
     without sent, or an error with verified. Otherwise returns the pair
     unchanged. Callers retry not-sent and trust verified, so neither may
     be a guess.
-    """
 
+    Args:
+        code: The reply's error code, or None when there is no error.
+        write: The reply's write state, or None when it reports none.
+
+    Returns:
+        The code and write pair, changed to change-unknown and unknown
+        when unclear, or returned unchanged.
+    """
     code_text = code or ""
     write_unreported = write not in (
         WriteState.NOT_SENT,
@@ -168,8 +227,19 @@ def decode_one_json_value(data: bytes, max_bytes: int) -> object:
     RawNumber. A duplicate key keeps its last value, and invalid UTF-8
     becomes U+FFFD, as in Go. ``NaN``, ``Infinity`` and ``-Infinity``
     are refused, as Go refuses them, though Python's json accepts them.
-    """
 
+    Args:
+        data: The request body, as bytes.
+        max_bytes: The most bytes that the body may hold.
+
+    Returns:
+        The decoded JSON value.
+
+    Raises:
+        JsonError: When data is larger than max_bytes. The other refusals
+            above come from the decoding helper and reach the caller as
+            JsonError too.
+    """
     if len(data) > max_bytes:
         raise JsonError(f"JSON is larger than {max_bytes} bytes")
     return _decode_trimmed(data.decode("utf-8", errors="replace"))
@@ -183,8 +253,18 @@ def decode_reply(data: bytes, max_bytes: int) -> Reply:
     A ``files`` key is an unknown key here, so a spec 1 answer with
     ``files`` is refused, as Go refuses it. ``result`` keeps the text
     the handler sent, escapes included, as Go's json.RawMessage does.
-    """
 
+    Args:
+        data: The answer bytes that the handler wrote to the answer pipe.
+        max_bytes: The most bytes that the answer may hold.
+
+    Returns:
+        The Reply that the answer holds.
+
+    Raises:
+        JsonError: When data is larger than max_bytes, is not an object,
+            or has an unknown or wrongly typed field.
+    """
     if len(data) > max_bytes:
         raise JsonError(f"JSON is larger than {max_bytes} bytes")
     text = data.decode("utf-8", errors="replace")
@@ -215,8 +295,17 @@ def _read_error_detail(member: object) -> ErrorDetail:
 
     Keys match without regard to case, and code, message and request_id
     have to hold text when present.
-    """
 
+    Args:
+        member: The decoded value of the reply's error key.
+
+    Returns:
+        The ErrorDetail that the value holds.
+
+    Raises:
+        JsonError: When member is not an object, has an unknown key, or
+            has a code, message or request_id that is not text.
+    """
     if not isinstance(member, dict):
         raise JsonError('field "error" must be object')
     fields: dict[str, object] = {}
@@ -240,8 +329,14 @@ def _find_result_text(text: str) -> bytes:
 
     text must hold one JSON object that has already decoded. Keys match
     without regard to case, and the last match wins, as in Go.
-    """
 
+    Args:
+        text: The JSON object text, which _decode_trimmed has checked.
+
+    Returns:
+        The raw bytes of the last result value, or empty bytes when the
+        object has no result key.
+    """
     found = ""
     index = text.index("{") + 1
     while True:
@@ -259,16 +354,34 @@ def _find_result_text(text: str) -> bytes:
 
 
 def _skip_space(text: str, index: int) -> int:
-    """Returns the first index at or after index that is not JSON space."""
+    """Returns the first index at or after index that is not JSON space.
 
+    The scanners use this to walk JSON text without decoding it.
+
+    Args:
+        text: The JSON text to walk.
+        index: The position to start from.
+
+    Returns:
+        The first index at or after index that is not JSON space.
+    """
     while text[index] in " \t\r\n":
         index += 1
     return index
 
 
 def _scan_value_end(text: str, start: int) -> int:
-    """Returns the index just past the JSON value that starts at start."""
+    """Returns the index just past the JSON value that starts at start.
 
+    _find_result_text uses this to keep a value's text as the handler sent it.
+
+    Args:
+        text: The JSON text that holds the value.
+        start: The position where the value starts.
+
+    Returns:
+        The index just past the value.
+    """
     depth = 0
     index = start
     while True:
@@ -294,8 +407,13 @@ def encode_reply(reply: Reply) -> bytes:
 
     Keys come in the order result, error, write; empty ones are left
     out. The text is compact and HTML-escaped, and ends in a newline.
-    """
 
+    Args:
+        reply: The reply to write.
+
+    Returns:
+        The reply's JSON bytes, ending in a newline.
+    """
     body: dict[str, object] = {}
     if reply.result is not None and reply.result != b"":
         # The handler sent these bytes; decoding already made them UTF-8.
@@ -314,23 +432,44 @@ def encode_reply(reply: Reply) -> bytes:
 
 
 class _RawJSON(str):
-    """JSON text to be written compact and HTML-escaped, not quoted."""
+    """JSON text to be written compact and HTML-escaped, not quoted.
+
+    _emit checks for this type, so a result the handler sent is written
+    as its own JSON and not as a quoted string.
+    """
 
 
 def encode_json_like_go(value: object, *, sort_keys: bool) -> bytes:
     """Returns compact, HTML-escaped JSON, writing each RawNumber as is.
 
     A lone surrogate becomes U+FFFD, as Go writes it, instead of raising.
-    """
 
+    Args:
+        value: The Python value to write, such as a dict, list, str or
+            RawNumber.
+        sort_keys: Whether dict keys are written in sorted order.
+
+    Returns:
+        The compact JSON as UTF-8 bytes.
+    """
     parts: list[str] = []
     _emit(value, parts, sort_keys)
     return "".join(parts).encode("utf-8")
 
 
 def _emit(value: object, parts: list[str], sort_keys: bool) -> None:
-    """Appends one JSON value's Go-style text to parts."""
+    """Appends one JSON value's Go-style text to parts.
 
+    Lists and mappings recurse, so each nested value follows the same rules.
+
+    Args:
+        value: The Python value to write.
+        parts: The list of text pieces that this function appends to.
+        sort_keys: Whether mapping keys are written in sorted order.
+
+    Raises:
+        TypeError: When value is a type that JSON cannot hold.
+    """
     if value is None:
         parts.append("null")
     elif value is True:
@@ -378,8 +517,13 @@ def rewrite_json_text_like_go(raw: bytes) -> bytes:
     Keeps every other character as sent, as Go's encoder does for a
     json.RawMessage, so number text, string escapes and duplicate keys
     reach the caller unchanged.
-    """
 
+    Args:
+        raw: The JSON text, as bytes.
+
+    Returns:
+        The compact JSON text as bytes, with the HTML characters escaped.
+    """
     text = raw.decode("utf-8")
     parts: list[str] = []
     index = 0
@@ -408,8 +552,21 @@ _HTML_ESCAPES = str.maketrans(
 
 
 def _scan_string(text: str, start: int) -> tuple[str, int]:
-    """Returns the string token at start (on its opening quote) and its end."""
+    """Returns the string token at start (on its opening quote) and its end.
 
+    The scanners use this to step over a string and keep its escapes as
+    sent.
+
+    Args:
+        text: The JSON text that holds the string.
+        start: The index of the opening quote.
+
+    Returns:
+        The string token, quotes included, and the index just past it.
+
+    Raises:
+        JsonError: When the string has no closing quote.
+    """
     index = start + 1
     while index < len(text):
         char = text[index]
@@ -423,14 +580,19 @@ def _scan_string(text: str, start: int) -> tuple[str, int]:
 
 
 def quote_like_go(text: str) -> str:
-    """Quotes text as Go's strconv.Quote does.
+    r"""Quotes text as Go's strconv.Quote does.
 
     Used in messages Go builds with %q. Example: the path ``/x"``
     followed by a tab and ``é`` gives
-    ``"/x\\"\\té"``. Go escapes control and unprintable characters, such
-    as ``\\x7f`` or ``\\u2028``, and keeps printable non-ASCII as it is.
-    """
+    ``"/x\"\té"``. Go escapes control and unprintable characters, such
+    as ``\x7f`` or ``\u2028``, and keeps printable non-ASCII as it is.
 
+    Args:
+        text: The text to quote.
+
+    Returns:
+        The text in double quotes, with Go's escapes applied.
+    """
     parts: list[str] = ['"']
     for char in text:
         code = ord(char)
@@ -462,21 +624,34 @@ _GO_QUOTE_ESCAPES = {
 
 
 def is_go_printable(char: str) -> bool:
-    """Tells whether Go's unicode.IsPrint holds for char."""
+    """Tells whether Go's unicode.IsPrint holds for char.
 
+    quote_like_go uses this to decide which characters to escape.
+
+    Args:
+        char: One character.
+
+    Returns:
+        True when the character is printable, space included.
+    """
     if char == " ":
         return True
     return unicodedata.category(char)[0] in ("L", "M", "N", "P", "S")
 
 
 def _quote_json(text: str) -> str:
-    """Quotes text as a JSON string the way Go's encoding/json does.
+    r"""Quotes text as a JSON string the way Go's encoding/json does.
 
     Escapes <, >, &, U+2028 and U+2029, writes control characters as
-    \\u00XX unless they have a short escape, and turns a lone surrogate
+    \u00XX unless they have a short escape, and turns a lone surrogate
     into U+FFFD. Every other character, DEL included, stays as it is.
-    """
 
+    Args:
+        text: The text to quote.
+
+    Returns:
+        The text as a JSON string, with quotes.
+    """
     parts: list[str] = ['"']
     for char in text:
         code = ord(char)
@@ -512,8 +687,20 @@ _GO_SPACE_CHARS = (
 
 
 def _decode_trimmed(text: str) -> object:
-    """Decodes the one JSON value in text, refusing trailing data."""
+    """Decodes the one JSON value in text, refusing trailing data.
 
+    Go space around the value is trimmed first, so padding is allowed.
+
+    Args:
+        text: The JSON text, which may have Go space around the value.
+
+    Returns:
+        The decoded value.
+
+    Raises:
+        JsonError: For null, invalid JSON, nesting that is too deep, or
+            data after the value.
+    """
     trimmed = text.strip(_GO_SPACE_CHARS)
     if trimmed == "null":
         raise JsonError("JSON is null")
@@ -534,8 +721,19 @@ def _decode_trimmed(text: str) -> object:
 
 
 def _reject_constant(name: str) -> object:
-    """Refuses NaN, Infinity and -Infinity, which Go's decoder refuses."""
+    """Refuses NaN, Infinity and -Infinity, which Go's decoder refuses.
 
+    The JSON decoder calls this for each of those constants.
+
+    Args:
+        name: The constant that the decoder found, such as ``NaN``.
+
+    Returns:
+        Never returns, since it always raises.
+
+    Raises:
+        JsonError: Always.
+    """
     raise JsonError(
         f"invalid character {name[0]!r} looking for beginning of value"
     )

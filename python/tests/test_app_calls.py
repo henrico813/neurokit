@@ -1,5 +1,4 @@
-"""Tests for ``ToolSet`` setup errors, the server's tools list and
-``call_command``.
+"""Tests for ``ToolSet`` setup errors, the tools list and ``call_command``.
 
 The ``call_command`` tests cover the approval gate, audit rows and tool
 state. They call the notes sample and small test tools through the FastMCP
@@ -652,7 +651,7 @@ class TestToolState:
         assert sorted(note["text"] for note in notes) == sorted(texts)
 
     def test_user_state_follows_person_across_chats(self, make_kit):
-        """admin reads their memo in another chat; friend1 reads none.
+        """Admin reads their memo in another chat; friend1 reads none.
 
         Keying it to the conversation would split one person's state;
         keying it to the install would let two people share it.

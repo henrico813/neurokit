@@ -1,6 +1,8 @@
-"""Wire cases this server shares with the Go broker it matches, from
-``internal/wire/decode_test.go`` and ``write_test.go``: strict decoding
-and the write pairing rules."""
+"""Wire cases that the Go broker it matches also tests.
+
+The cases come from ``internal/wire/decode_test.go`` and
+``write_test.go``: strict decoding and the write pairing rules.
+"""
 
 import pytest
 
@@ -22,7 +24,6 @@ class TestDecodeReply:
         An off-by-one here would fail every call whose answer exactly
         fits the command's max_response_bytes.
         """
-
         answer = decode_reply(BODY.encode(), len(BODY))
 
         assert answer.error is not None
@@ -34,7 +35,6 @@ class TestDecodeReply:
         Many serializers write null for an empty field by default, so
         refusing it would give a working handler 500 on every call.
         """
-
         answer = decode_reply(b'{"result":"x","error":null}', 100)
 
         assert answer.error is None
@@ -78,7 +78,6 @@ class TestDecodeReply:
         error instead of a silently wrong call. The size cap keeps each
         answer within the command's max_response_bytes.
         """
-
         with pytest.raises(ValueError):
             decode_reply(data.encode(), max_bytes)
 
@@ -142,7 +141,6 @@ class TestMarkUnclearChangeAsUnknown:
         last two rows are honest pairs, which must pass through
         unchanged.
         """
-
         got_code, got_write = mark_unclear_change_as_unknown(code, write)
         assert got_code == want_code
         assert got_write == want_write

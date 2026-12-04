@@ -65,12 +65,18 @@ HANDLER_SHARED_CODES = (
 
 @dataclass(frozen=True)
 class BrokerOptions:
-    """What the broker takes besides the manifest. Spec 1 has none."""
+    """What the broker takes besides the manifest. Spec 1 has none.
+
+    BrokerRoutes accepts it as an optional argument and does not read it.
+    """
 
 
 @dataclass(frozen=True)
 class Job:
-    """One handler run, with the input and limits the runner needs."""
+    """One handler run, with the input and limits the runner needs.
+
+    BrokerRoutes builds one Job for each request that passes its checks.
+    """
 
     command: str
     request_id: str
@@ -82,22 +88,42 @@ class Job:
 
 @dataclass(frozen=True)
 class RunResult:
-    """What one handler run left: its exit code and its answer bytes."""
+    """What one handler run left: its exit code and its answer bytes.
+
+    run_and_recover_panic returns this with exit code -1 when the runner
+    crashes.
+    """
 
     exit_code: int
     answer: bytes
 
 
 class Runner(Protocol):
-    """Runs one job; HandlerRunner in ``cli/serve.py`` is the real one."""
+    """Runs one job; HandlerRunner in ``cli/serve.py`` is the real one.
+
+    BrokerRoutes needs only run_job, so any object with that method works.
+    """
 
     def run_job(self, job: Job) -> RunResult:
-        """Runs the handler and returns after its group is killed."""
+        """Runs the handler and returns after its group is killed.
+
+        An exception from this method counts as a crash. See
+        BrokerRoutes.run_and_recover_panic.
+
+        Args:
+            job: The command, request ID, stdin and limits for the run.
+
+        Returns:
+            The exit code and answer bytes that the handler left.
+        """
 
 
 @dataclass(frozen=True)
 class CallerReply:
-    """The reply before it is written, with a detail kept for the log only."""
+    """The reply before it is written, with a detail kept for the log only.
+
+    _encode_caller_reply writes the message to the caller, never the detail.
+    """
 
     result: bytes | None = None
     code: str | None = None
@@ -108,7 +134,10 @@ class CallerReply:
 
 @dataclass(frozen=True)
 class CheckedRequest:
-    """A request that passed every check, ready to wait for its slots."""
+    """A request that passed every check, ready to wait for its slots.
+
+    check_or_refuse_command_request returns it only when every check passed.
+    """
 
     stdin: bytes
     approval_label: str
@@ -133,7 +162,11 @@ class IncomingRequest:
 
 
 class BrokerRoutes:
-    """Checks each request against the manifest and runs its handler once."""
+    """Checks each request against the manifest and runs its handler once.
+
+    One instance serves one manifest. The HTTP handler calls answer_request
+    for each request.
+    """
 
     def __init__(
         self,
@@ -149,8 +182,17 @@ class BrokerRoutes:
 
         Setting stop cancels each request still waiting for its slots.
         Spec 1 defines no options, so options is accepted and unused.
-        """
 
+        Args:
+            manifest: The manifest, which sets the commands and max_handlers.
+            raw_manifest: The manifest bytes, served as they are.
+            runner: Runs each command's handler job.
+            check_ready: Returns None when the broker is ready, else the
+                reason it is not.
+            log: Receives the request, audit and crash log lines.
+            stop: Set it to cancel requests that wait for slots.
+            options: Broker options, unused in spec 1. None is allowed.
+        """
         self.manifest = manifest
         self.raw_manifest = raw_manifest
         self.runner = runner
@@ -166,8 +208,13 @@ class BrokerRoutes:
         no route serves, is not-found. A non-GET to /livez, /readyz or
         /manifest is method-not-allowed. A successful GET is
         not logged, since health checks arrive every few seconds.
-        """
 
+        Args:
+            request: One HTTP request, as the handler parsed it.
+
+        Returns:
+            The HTTP status and the body bytes to send.
+        """
         start = time.monotonic()
         request_id = generate_request_id()
         is_command = request.path.startswith(COMMAND_ROUTE_PREFIX)
@@ -236,8 +283,16 @@ class BrokerRoutes:
         hangs up while waiting cancels the request before anything runs.
         A client that hangs up later does not stop a started handler;
         the command's deadline and a serve stop still end it.
-        """
 
+        Args:
+            request: The HTTP request to check, whose body is read.
+            request_id: The ID that the reply and audit line carry.
+            name: The command's name, as the route gives it.
+            command: The command's entry in the manifest.
+
+        Returns:
+            The reply to send, from the handler run or a refusal.
+        """
         checked = self.check_or_refuse_command_request(request, command)
         if isinstance(checked, CallerReply):
             return checked
@@ -299,8 +354,13 @@ class BrokerRoutes:
         A crash in the runner still replies, so a mutation's caller
         learns the change may have happened, and the audit entry is
         still written.
-        """
 
+        Args:
+            job: The handler job to run.
+
+        Returns:
+            The runner's result, or exit code -1 with no answer on a crash.
+        """
         try:
             return self.runner.run_job(job)
         except Exception as exc:
@@ -322,8 +382,14 @@ class BrokerRoutes:
         header, the body size, the args. Every refusal comes before a
         slot is taken, through refuse_before_run, so a mutation's says
         write not-sent.
-        """
 
+        Args:
+            request: The HTTP request to check.
+            command: The command's entry in the manifest.
+
+        Returns:
+            The checked stdin and approval label, or the refusal to send.
+        """
         if request.method != "POST":
             request.close_connection = is_body_declared(request.headers)
             return refuse_before_run(
@@ -376,8 +442,18 @@ class BrokerRoutes:
     def _encode_caller_reply(
         self, request_id: str, reply: CallerReply
     ) -> tuple[int, bytes]:
-        """Turns a CallerReply into the status and body Go would send."""
+        """Turns a CallerReply into the status and body Go would send.
 
+        A reply with a code gets that code's HTTP status and an error body.
+        Otherwise the status is 200 and the body holds the result.
+
+        Args:
+            request_id: The ID that an error body carries.
+            reply: The reply to encode.
+
+        Returns:
+            The HTTP status and the encoded JSON body.
+        """
         if reply.code:
             status = get_http_status(reply.code)
             body = Reply(
@@ -395,14 +471,25 @@ class BrokerRoutes:
 
 
 class BrokerHttpServer(ThreadingHTTPServer):
-    """A threaded HTTP server whose request threads serve one BrokerRoutes."""
+    """A threaded HTTP server whose request threads serve one BrokerRoutes.
+
+    The routes attribute starts as None, so the caller sets it after
+    construction.
+    """
 
     allow_reuse_address = True
     daemon_threads = True
 
     def __init__(self, *args, **kwargs) -> None:
-        """Passes on the standard arguments; routes and timeouts attach later."""
+        """Passes on the standard arguments; routes and timeouts attach later.
 
+        The timeouts default to 5, 10 and 18 seconds for reading headers,
+        reading a body and writing a reply.
+
+        Args:
+            *args: Positional arguments for ThreadingHTTPServer.
+            **kwargs: Keyword arguments for ThreadingHTTPServer.
+        """
         super().__init__(*args, **kwargs)
         self.routes: Optional[BrokerRoutes] = None
         self.read_header_timeout = 5.0
@@ -411,7 +498,10 @@ class BrokerHttpServer(ThreadingHTTPServer):
 
 
 class BrokerRequestHandler(BaseHTTPRequestHandler):
-    """Hands every request, whatever its method, to answer_request."""
+    """Hands every request, whatever its method, to answer_request.
+
+    It also sets the socket timeout that each phase of a request needs.
+    """
 
     protocol_version = "HTTP/1.1"
 
@@ -422,7 +512,6 @@ class BrokerRequestHandler(BaseHTTPRequestHandler):
         method, but Go's server routes every method, so this override
         does too.
         """
-
         try:
             # StreamRequestHandler puts its timeout on the socket only in
             # setup, before this method runs, so each phase must set the
@@ -475,15 +564,24 @@ class BrokerRequestHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def log_message(self, fmt, *args):
-        """Stays quiet: the routes write every log line the broker needs."""
+        """Stays quiet: the routes write every log line the broker needs.
+
+        The default method would print each request to stderr.
+
+        Args:
+            fmt: The format string from BaseHTTPRequestHandler. Unused.
+            *args: The values for fmt. Unused.
+        """
 
     def _is_client_gone(self) -> bool:
         """Peeks the socket, since Python does not cancel a request thread.
 
         A readable socket with no bytes means the client hung up; a
         socket with no poll event is still open.
-        """
 
+        Returns:
+            True when the client has hung up or the socket fails.
+        """
         poller = select.poll()
         poller.register(self.connection, select.POLLIN)
         try:
@@ -499,8 +597,13 @@ def is_body_declared(headers: Mapping[str, str]) -> bool:
 
     True for a chunked Transfer-Encoding, or a Content-Length that is
     positive or malformed.
-    """
 
+    Args:
+        headers: The request headers.
+
+    Returns:
+        True when the headers declare a body, else False.
+    """
     if "chunked" in str(headers.get("Transfer-Encoding", "")).lower():
         return True
     try:
@@ -516,8 +619,13 @@ def strip_header_values(
 
     HTTP ignores that whitespace, so ``Neurokit-Spec: 1 `` means spec 1
     and ``Content-Length: 2 `` means 2.
-    """
 
+    Args:
+        headers: The request headers to copy.
+
+    Returns:
+        A new Message with the same names and stripped values.
+    """
     stripped = email.message.Message()
     for name, value in headers.items():
         stripped[name] = value.strip(" \t")
@@ -525,8 +633,13 @@ def strip_header_values(
 
 
 def generate_request_id() -> str:
-    """Returns ``req-`` and 16 random hex digits."""
+    """Returns ``req-`` and 16 random hex digits.
 
+    The ID goes in each reply and audit line for one request.
+
+    Returns:
+        A new request ID, such as req-0123456789abcdef.
+    """
     return "req-" + os.urandom(8).hex()
 
 
@@ -537,8 +650,15 @@ def refuse_before_run(
 
     No handler has run when a request is refused, so the change
     certainly did not start.
-    """
 
+    Args:
+        command: The refused command. A mutation gets write not-sent.
+        code: The error code that the caller gets.
+        message: The message that the caller gets.
+
+    Returns:
+        The refusal, with write not-sent for a mutation.
+    """
     return CallerReply(
         code=code,
         message=message,
@@ -554,8 +674,15 @@ def build_reply_from_handler_run(
     The answer is decoded first, then choose_reply_for_handler_run turns
     the pair into a reply, and a mutation whose code and write do not
     agree becomes change-unknown through mark_unclear_change_as_unknown.
-    """
 
+    Args:
+        command: The command's entry in the manifest.
+        run: What the handler run left: its exit code and answer bytes.
+        timed_out: True when the deadline had passed when the run ended.
+
+    Returns:
+        The reply to send for this run.
+    """
     answer = None
     decode_error: Optional[Exception] = None
     try:
@@ -585,8 +712,17 @@ def choose_reply_for_handler_run(
     breaks the rules gets the detail
     ``handler exited <n>; reading its answer: <error>``, where <error>
     is the decoder's text, or ``<nil>`` when the answer decoded.
-    """
 
+    Args:
+        command: The command's entry in the manifest, with its error codes.
+        run: What the handler run left.
+        answer: The decoded answer, or None when decoding failed.
+        decode_error: The decoding error, or None when the answer decoded.
+        timed_out: True when the deadline had passed when the run ended.
+
+    Returns:
+        The reply that the exit code and answer stand for.
+    """
     if (
         decode_error is None
         and run.exit_code == 0
@@ -639,8 +775,13 @@ def replace_unclear_change(reply: CallerReply) -> CallerReply:
 
         message: the change may or may not have reached the provider; read its state before trying again
         detail: was code "<c>" with write "<w>". <old detail>
-    """
 
+    Args:
+        reply: The reply from the handler run, before this check.
+
+    Returns:
+        The reply unchanged, or the change-unknown reply that replaces it.
+    """
     code, write = mark_unclear_change_as_unknown(reply.code, reply.write)
     if code == reply.code and write == reply.write:
         return reply
@@ -658,6 +799,13 @@ def replace_unclear_change(reply: CallerReply) -> CallerReply:
 def is_allowed_handler_code(command: Command, code: str) -> bool:
     """Tells whether a handler may send this code.
 
-    A shared code the handler can know, or one its manifest declares."""
+    A shared code the handler can know, or one its manifest declares.
 
+    Args:
+        command: The command's entry in the manifest, with its declared codes.
+        code: The error code that the handler sent.
+
+    Returns:
+        True when the code is shared or declared, else False.
+    """
     return code in HANDLER_SHARED_CODES or code in command.errors

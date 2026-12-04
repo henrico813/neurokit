@@ -1,4 +1,4 @@
-"""``neurokit help``: the version, a tool's commands, or one command's flags."""
+"""``neurokit help``: the version, the commands, or one command's flags."""
 
 from collections.abc import Sequence
 from typing import TextIO
@@ -27,8 +27,17 @@ def run_help(
 
     With no manifest it still prints ``neurokit <version>, spec 1`` and
     USAGE, so a new install can show its version.
-    """
 
+    Args:
+        args: Zero to two arguments: an optional manifest path, then an
+            optional command name.
+        version: The neurokit version to print.
+        stdout: Where the help text is printed.
+        stderr: Where a refusal is printed.
+
+    Returns:
+        0 after printing help, or 2 for bad arguments.
+    """
     printer = Printer(stdout, stderr, "help")
     manifest: Manifest | None = None
     error: Exception | None = None
@@ -61,8 +70,14 @@ def run_help(
 
 
 def print_command_list(out: TextIO, manifest: Manifest) -> None:
-    """Prints each command, sorted, with ``(mutating)`` after a mutating one."""
+    """Prints each command, sorted, with ``(mutating)`` after a mutating one.
 
+    The last line shows the usage of ``neurokit run``, which runs a command.
+
+    Args:
+        out: Where the list is printed.
+        manifest: The manifest whose commands are listed.
+    """
     print(f"{manifest.name} commands:", file=out)
     for name in sorted(manifest.commands):
         label = name
@@ -73,8 +88,14 @@ def print_command_list(out: TextIO, manifest: Manifest) -> None:
 
 
 def print_command_flags(out: TextIO, command: Command) -> None:
-    """Prints each flag with its limits in words, and --approval when allowed."""
+    """Prints each flag with its limits in words, and --approval when allowed.
 
+    A boolean flag is shown as ``[=false]``, because a bare flag means true.
+
+    Args:
+        out: Where the flags are printed.
+        command: The command whose flags are printed.
+    """
     for arg_name in sorted(command.args):
         arg = command.args[arg_name]
         flag_text = f"--{arg_name.replace('_', '-')}"
@@ -91,8 +112,17 @@ def print_command_flags(out: TextIO, command: Command) -> None:
 
 
 def describe_arg(arg: Arg) -> str:
-    """Returns an argument's limits in words, such as "text of 1 to 20 characters"."""
+    """Returns an argument's limits in words for the help output.
 
+    A string reads as ``text of 1 to 20 characters``, so a person sees the
+    limit before running the command.
+
+    Args:
+        arg: One manifest argument.
+
+    Returns:
+        The limits in words, with ", optional" added for an optional one.
+    """
     if is_nested_arg(arg):
         text = "nested values; use neurokit call"
     elif arg.type == "string":

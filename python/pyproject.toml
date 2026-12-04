@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neurokit-broker"
-version = "1.3.0"
+version = "1.3.1"
 description = "Write a neurokit tool's commands as Python functions."
 license = "MIT"
 requires-python = ">=3.12"
@@ -42,3 +42,26 @@ pythonpath = ["."]
 
 [tool.ruff]
 line-length = 79
+
+[tool.ruff.lint]
+extend-select = ["D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+# Docstrings name each argument, return value and raised error, without
+# types. Tests keep a summary and a why paragraph, so this skips them,
+# and it skips the copies a local build leaves in build/.
+[tool.pydoclint]
+style = "google"
+exclude = "\\.git|\\.venv|/build/|tests"
+arg-type-hints-in-docstring = false
+allow-init-docstring = true
+check-return-types = false
+check-yield-types = false
+check-class-attributes = false
+skip-checking-short-docstrings = false
+# Findings only a code change can fix, such as a missing type hint or
+# `raise failure` with a variable. The path is from the repo root, where
+# CI runs pydoclint.
+baseline = "python/pydoclint-baseline.txt"

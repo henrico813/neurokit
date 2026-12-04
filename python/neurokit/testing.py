@@ -15,9 +15,9 @@ def serve_broker(manifest, env=None):
     """Runs ``neurokit serve`` on a free local port and yields its URL.
 
     Each broker gets its own port, so test runs at the same time never
-    reach each other's broker. It uses the ``neurokit`` binary on PATH and
-    serves the manifest file unchanged. A test can first edit the
-    manifest's ``program`` field to run a fake handler. serve and its
+    reach each other's broker. It runs ``python -m neurokit.cli serve`` with
+    this interpreter and serves the manifest file unchanged. A test can first
+    edit the manifest's ``program`` field to run a fake handler. serve and its
     handlers run in the current folder, so a handler can import the tool
     from there. Set the manifest's ``broker_url_env`` variable to the URL
     before calling ``neurokit.call``.
@@ -27,6 +27,9 @@ def serve_broker(manifest, env=None):
         with serve_broker("manifest.json") as url:
             monkeypatch.setenv("GREETER_URL", url)
 
+    If serve stops or does not listen within 10 s, RuntimeError is raised
+    with serve's log in its message.
+
     Args:
         manifest: The path of the manifest to serve.
         env: The environment for serve and its handlers, as for
@@ -34,10 +37,6 @@ def serve_broker(manifest, env=None):
 
     Yields:
         The broker's URL, such as ``http://127.0.0.1:41234``.
-
-    Raises:
-        RuntimeError: serve stopped, or did not listen within 10 s. The
-            message holds serve's log, such as a failed start-up check.
     """
     with tempfile.TemporaryDirectory() as work:
         log_path = Path(work) / "serve.log"
@@ -69,6 +68,9 @@ def serve_broker(manifest, env=None):
 
 def wait_for_address(serve, log_path):
     """Returns the host and port that serve logged once it listened.
+
+    serve_broker calls it once after it starts serve, so the URL is known
+    before the test runs.
 
     Args:
         serve: The running ``neurokit serve`` process.

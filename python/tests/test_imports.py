@@ -1,6 +1,8 @@
-"""Import cases this server shares with the Go broker it matches, from
-``internal/imports_test.go``: the broker's packages import in one
-direction, and every module's place is decided on purpose."""
+"""Import cases shared with the Go broker's ``internal/imports_test.go``.
+
+The broker's packages import in one direction, and every module's place
+is decided on purpose.
+"""
 
 import ast
 from pathlib import Path
@@ -37,7 +39,6 @@ INSIDE_MAIN_ONLY = ("app", "cli.serve", "tools")
 
 def find_covered_modules():
     """Returns every broker module as a dotted name plus its path."""
-
     modules = []
     for sub in ("server", "cli"):
         folder = NEUROKIT_DIR / sub
@@ -50,7 +51,6 @@ def find_covered_modules():
 
 def get_allowed_row(name):
     """Returns the table row for a module, or None if it has none."""
-
     if name in ALLOWED:
         return ALLOWED[name]
     if name.startswith("cli.") or name == "cli":
@@ -65,7 +65,6 @@ def imports_of(path, top_level):
     imports inside functions and classes do, so a rule like
     ``INSIDE_MAIN_ONLY`` can be checked both ways.
     """
-
     tree = ast.parse(path.read_text())
     found = set()
     nested_nodes = set()
@@ -97,7 +96,6 @@ def imports_of(path, top_level):
 
 def allowed_for(name, target):
     """Tells whether the module's row permits importing target."""
-
     row = get_allowed_row(name)
     return any(
         target == prefix or target.startswith(prefix + ".") for prefix in row
@@ -122,7 +120,6 @@ class TestImportRules:
         dependencies into the broker's process and let a tool's crash
         take the broker down.
         """
-
         row = get_allowed_row(name)
         assert row is not None, f"{name} has no row in the import table"
         for target in imports_of(path, top_level=True):
@@ -142,7 +139,6 @@ class TestImportRules:
         A file-level import would load the app runtime, which this
         version needs no part of, into every broker start.
         """
-
         path = NEUROKIT_DIR / "cli" / "main.py"
         outside = imports_of(path, top_level=True)
         forbidden = [

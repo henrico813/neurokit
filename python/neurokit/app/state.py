@@ -47,7 +47,14 @@ class StateStore:
     """
 
     def __init__(self, db_path: Path) -> None:
-        """Opens kit.db and creates the tool_state and audit tables."""
+        """Opens kit.db and creates the tool_state and audit tables.
+
+        The tables are created only when missing, so reopening kit.db keeps
+        its rows.
+
+        Args:
+            db_path: The kit.db file. sqlite3 creates it when it is missing.
+        """
         self._db = sqlite3.connect(db_path)
         self._scope_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         with self._db:
@@ -57,14 +64,37 @@ class StateStore:
     def lock_scope(
         self, tool: str, scope: StateScope, scope_key: str
     ) -> asyncio.Lock:
-        """Returns the lock that calls on one scope hold from read to save."""
+        """Returns the lock that calls on one scope hold from read to save.
+
+        The same key always gets the same lock, so calls on one scope take
+        turns.
+
+        Args:
+            tool: The tool's name.
+            scope: The state scope: chat, user or install.
+            scope_key: The chat ID, person ID or "install".
+
+        Returns:
+            The asyncio.Lock for this tool, scope and scope key.
+        """
         key = (tool, scope, scope_key)
         return self._scope_locks.setdefault(key, asyncio.Lock())
 
     def read_state(
         self, tool: str, scope: StateScope, scope_key: str
     ) -> object | None:
-        """Returns the JSON value a tool stored for one scope, or None."""
+        """Returns the JSON value a tool stored for one scope, or None.
+
+        A command with max_state_bytes reads this before it runs.
+
+        Args:
+            tool: The tool's name.
+            scope: The state scope: chat, user or install.
+            scope_key: The chat ID, person ID or "install".
+
+        Returns:
+            The decoded value, or None when nothing is stored yet.
+        """
         row = self._db.execute(
             "SELECT value FROM tool_state"
             " WHERE tool = ? AND scope = ? AND scope_key = ?",
@@ -80,7 +110,17 @@ class StateStore:
         value: object,
         now: float,
     ) -> None:
-        """Replaces the tool's stored value for one scope."""
+        """Replaces the tool's stored value for one scope.
+
+        A failed write rolls back, so the old value stays.
+
+        Args:
+            tool: The tool's name.
+            scope: The state scope: chat, user or install.
+            scope_key: The chat ID, person ID or "install".
+            value: The value to store. It must be JSON-encodable.
+            now: The time of the save, in seconds, kept as updated_at.
+        """
         with self._db:
             self._db.execute(
                 "INSERT INTO tool_state VALUES (?, ?, ?, ?, ?)"
@@ -100,7 +140,19 @@ class StateStore:
         write: str | None,
         now: float,
     ) -> None:
-        """Adds one row for a mutating call, with its approval label."""
+        """Adds one audit row for a call, with its approval label.
+
+        An admin reads these rows to see what each call did.
+
+        Args:
+            app: The app that the call came from.
+            person: The person who asked for the call.
+            command: The tools file name of the command.
+            label: The approval label, or "" when no Yes was given.
+            code: The error code, or None on success.
+            write: The write state, or None when the command reported none.
+            now: The time of the call, in seconds.
+        """
         with self._db:
             self._db.execute(
                 "INSERT INTO audit VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -108,7 +160,10 @@ class StateStore:
             )
 
     def close(self) -> None:
-        """Closes the connection to kit.db."""
+        """Closes the connection to kit.db.
+
+        Later calls on this store fail, since the connection is closed.
+        """
         self._db.close()
 
 
@@ -120,19 +175,40 @@ class ScopedState:
     """
 
     def __init__(self, value: object | None, max_bytes: int | None) -> None:
-        """Keeps the loaded value and the cap, None for a stateless command."""
+        """Keeps the loaded value and the cap, None for a stateless command.
+
+        The loaded value stays until set replaces it.
+
+        Args:
+            value: The stored value, or None when nothing is stored yet.
+            max_bytes: The cap on the JSON size that set accepts, or None.
+        """
         self._value = value
         self._max_bytes = max_bytes
         self._changed = False
 
     def get(self) -> object | None:
-        """Returns the value, or None when nothing is stored yet."""
+        """Returns the value, or None when nothing is stored yet.
+
+        The command reads the value through this method, then may change it
+        with set.
+
+        Returns:
+            The last value set, or the loaded value when set has not run.
+        """
         return self._value
 
     def set(self, value: object) -> None:
         """Keeps the value, and raises Fail when its JSON is over max_bytes.
 
         The old value stays when it raises.
+
+        Args:
+            value: The new value. Set keeps a copy of its JSON form.
+
+        Raises:
+            Fail: When the command keeps no state, or when the JSON is over
+                max_bytes. Its code is unexpected.
         """
         if self._max_bytes is None:
             raise Fail("unexpected", "this command keeps no tool state")
@@ -149,5 +225,11 @@ class ScopedState:
         self._changed = True
 
     def has_changed(self) -> bool:
-        """Tells whether set ran, so the caller knows to save the value."""
+        """Tells whether set ran, so the caller knows to save the value.
+
+        A set with a value equal to the old one still counts as a change.
+
+        Returns:
+            True after a successful set, else False.
+        """
         return self._changed

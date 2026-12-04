@@ -47,7 +47,6 @@ class _LostReplyHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Reads the whole body, so the request counts as delivered."""
-
         length = int(self.headers.get("Content-Length", 0))
         self.rfile.read(length)
         self.connection.close()
@@ -104,7 +103,7 @@ class TestCall:
     def test_returns_what_function_returned(
         self, greeter_manifest, command, args, expected, tmp_path, monkeypatch
     ):
-        """call returns the function's value, and a mutation's write.
+        """``call`` returns the function's value, and a mutation's write.
 
         This runs the whole path: the written manifest, serve, the
         handler and the answer pipe. A caller that lost the write could
@@ -118,7 +117,7 @@ class TestCall:
         assert result == expected
 
     def test_raises_function_fail_with_request_id(self, greeter_manifest):
-        """call raises the function's Fail with its write and request ID.
+        """``call`` raises the function's Fail with its write and request ID.
 
         The write tells the caller whether a retry is safe, and the request
         ID finds the request in the broker's log.
@@ -164,7 +163,7 @@ class TestCall:
     def test_call_raises_fail_when_reply_lost(
         self, greeter_manifest, monkeypatch, command, args, code, write
     ):
-        """call raises Fail when the broker closes without replying.
+        """``call`` raises Fail when the broker closes without replying.
 
         A lost mutation may already have made its change, so it must
         never read as broker-unavailable, which callers retry. Only a

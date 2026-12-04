@@ -1,6 +1,8 @@
-"""Broker cases this server shares with the Go broker it matches, from
-``internal/broker/broker_test.go``: slots and locks, audit, and the
-replies for a stop or a hung-up client."""
+"""Broker cases this server shares with the Go broker it matches.
+
+The cases come from ``internal/broker/broker_test.go``: slots and locks,
+audit, and the replies for a stop or a hung-up client.
+"""
 
 import io
 import json
@@ -29,7 +31,6 @@ VALID_BODY = {"lookup": '{"query":"abc"}', "swap": '{"position":3}'}
 
 def post_command(command, body):
     """Returns the request for one POST to one command."""
-
     return make_request(
         "POST", f"/commands/{command}", body, {"Neurokit-Spec": "1"}
     )
@@ -37,7 +38,6 @@ def post_command(command, body):
 
 def make_request(method, target, body, headers=None, is_client_gone=None):
     """Builds one IncomingRequest with the path split as the routes see it."""
-
     path, _, query = target.partition("?")
     given = {"Neurokit-Spec": "1", **(headers or {})}
     all_headers = {"Content-Length": str(len(body))}
@@ -54,7 +54,6 @@ def make_request(method, target, body, headers=None, is_client_gone=None):
 
 def build_routes(manifest_text, runner):
     """Builds the routes and a log buffer; check_ready is always ready."""
-
     log = io.StringIO()
     routes = BrokerRoutes(
         manifest=parse_and_validate(manifest_text.encode()),
@@ -69,13 +68,11 @@ def build_routes(manifest_text, runner):
 
 def fail_if_run(*_args):
     """A runner that reports any call as a test failure."""
-
     raise AssertionError("the runner was called")
 
 
 def decode(body):
     """Reads a reply body, giving every reply an empty error to read."""
-
     got = json.loads(body)
     got.setdefault("error", {})
     return got
@@ -83,14 +80,12 @@ def decode(body):
 
 def call(routes, request):
     """Routes one request and returns its status and decoded reply."""
-
     status, body = routes.answer_request(request)
     return status, decode(body)
 
 
 def find_log(log, msg):
     """Returns the first log entry with the given msg."""
-
     for line in log.getvalue().splitlines():
         entry = json.loads(line)
         if entry["msg"] == msg:
@@ -110,7 +105,6 @@ class TestCheckAndRunCommand:
         The manifest's cap protects the machine, and two writes at once
         could corrupt what the first one changed.
         """
-
         state = {"lookup": 0, "swap": 0}
         peak = [0]
         overlapped = [False]
@@ -118,7 +112,6 @@ class TestCheckAndRunCommand:
 
         def run_counting(job):
             """Stands in for the runner; counts overlap of running jobs."""
-
             with lock:
                 state[job.command] += 1
                 total = state["lookup"] + state["swap"]
@@ -143,7 +136,6 @@ class TestCheckAndRunCommand:
 
             def run(command=command):
                 """Sends one request from a client thread."""
-
                 status, _ = call(
                     routes, post_command(command, VALID_BODY[command])
                 )
@@ -169,7 +161,6 @@ class TestCheckAndRunCommand:
 
         def crash(job):
             """Stands in for a runner that raises instead of replying."""
-
             raise RuntimeError("runner bug")
 
         routes, log = build_routes(TEST_MANIFEST, SimpleRunner(crash))
@@ -193,7 +184,6 @@ class TestCheckAndRunCommand:
 
         def run_stopped(job):
             """Stands in for a handler that the stop killed early."""
-
             routes.stop.set()
             return RunResult(exit_code=-1, answer=b"")
 
@@ -213,7 +203,6 @@ class TestCheckAndRunCommand:
         half-applied with no reply. Go's slot wait fails at once once its
         context is done, even when a slot is free.
         """
-
         routes, _ = build_routes(TEST_MANIFEST, SimpleRunner(fail_if_run))
         routes.stop.set()
         status, got = call(routes, post_command("swap", VALID_BODY["swap"]))
@@ -235,7 +224,6 @@ class TestHandlerSlots:
 
         def return_false() -> bool:
             """Stands for a stop or a hang-up that never comes."""
-
             return False
 
         write_waits = threading.Event()
@@ -243,13 +231,11 @@ class TestHandlerSlots:
 
         def mark_write_waiting() -> bool:
             """Tells the test the write is queued; its client stays."""
-
             write_waits.set()
             return False
 
         def wait_for_both_slots() -> None:
             """Asks for both slots, as a write lock does."""
-
             write_result.append(
                 slots.acquire_slots(
                     2, time.monotonic() + 5, return_false, mark_write_waiting
@@ -283,10 +269,8 @@ class SimpleRunner:
 
     def __init__(self, run):
         """Keeps the function that stands in for the runner."""
-
         self._run = run
 
     def run_job(self, job):
         """Runs the function with the job."""
-
         return self._run(job)

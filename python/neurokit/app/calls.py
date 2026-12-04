@@ -45,6 +45,23 @@ async def call_command(
     in-memory transport, with ctx in its meta. A command marked for
     approval asks ctx's person through asker before it runs. A mutating
     command's result comes back as Done.
+
+    Args:
+        command: The name of the command to run.
+        args: The arguments for the command, as the model sent them.
+        ctx: The request that asked for the command.
+        asker: Asks ctx's person for approval. It goes to
+            build_elicitation_handler. None refuses each marked command as
+            approval-unavailable.
+        server: The FastMCP server that build_server returns.
+
+    Returns:
+        The command's result. A mutating command's result comes back as
+        a Done that carries its write outcome.
+
+    Raises:
+        Fail: When no command has that name, or the server replies with
+            an error.
     """
     if await server.get_tool(command) is None:
         raise Fail("invalid-request", "There is no command by that name.")
@@ -71,6 +88,16 @@ def _to_fail(blocks: list, content: Mapping[str, object]) -> Fail:
 
     An error without a code comes from FastMCP, such as for an exception
     the tool body did not catch, and becomes unexpected.
+
+    Args:
+        blocks: The content blocks of the result. The first block's
+            text becomes the message.
+        content: The result's structured content, which holds the code
+            and the write outcome.
+
+    Returns:
+        A Fail with the server's code, message and write outcome, or an
+        unexpected Fail when the content has no code.
     """
     if "code" not in content:
         return Fail("unexpected", "The command could not be run.")

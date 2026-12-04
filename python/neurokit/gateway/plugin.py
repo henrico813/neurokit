@@ -48,6 +48,11 @@ def register_app(ctx: object, settings_path: Path) -> None:
 
     It registers each skill, each command as a tool, then the three hooks.
     A config error raises, and the plugin's ``register`` then blocks tools.
+
+    Args:
+        ctx: The Hermes plugin context that receives each registration.
+        settings_path: The settings.json file that names the app folder
+            and the install config.
     """
     settings = json.loads(settings_path.read_text())
     app_dir = Path(settings["app_dir"])
@@ -106,10 +111,33 @@ def make_tool_handler(
 
     The body runs only a call that check_tool_call stored. It returns the
     result or the refusal as JSON text, since Hermes wants a string.
+
+    Args:
+        served: The app's ServedApp, which holds the stored turns.
+        command: The name of the command that this tool body runs.
+        server: The in-process FastMCP server that runs the command.
+        loop: The event loop, on its own thread, that runs the command.
+
+    Returns:
+        The tool body. Hermes calls it with the arguments and gets JSON
+        text back.
     """
 
     def run_command(args: dict, *, session_id: str = "", **_: object) -> str:
-        """Runs the stored call on the plugin's loop and waits for it."""
+        """Runs the stored call on the plugin's loop and waits for it.
+
+        Hermes calls it for each tool call. It runs only a call that
+        check_tool_call stored, so an unchecked call gets the refusal in
+        _UNCHECKED.
+
+        Args:
+            args: The tool arguments that Hermes passed for this call.
+            session_id: The Hermes session that holds the stored call.
+
+        Returns:
+            The reply as JSON text: the result, or the error with its code
+            and write outcome.
+        """
         record = served.turns.take_call(
             session_id, command, digest_call_args(args)
         )
@@ -147,6 +175,9 @@ def _start_loop_thread() -> asyncio.AbstractEventLoop:
     """Runs a new event loop on a daemon thread and returns the loop.
 
     kit.db's connections refuse other threads, so every call runs here.
+
+    Returns:
+        The event loop, already running on its daemon thread.
     """
     loop = asyncio.new_event_loop()
     thread = threading.Thread(
@@ -157,7 +188,18 @@ def _start_loop_thread() -> asyncio.AbstractEventLoop:
 
 
 async def _build_app_server(tools: ToolSet, db_path: Path) -> "FastMCP":
-    """Opens kit.db on the loop's thread and returns the server."""
+    """Opens kit.db on the loop's thread and returns the server.
+
+    register_app runs it on the calls thread, so kit.db's connections
+    open on the thread that later uses them.
+
+    Args:
+        tools: The app's tools, which the server exposes.
+        db_path: The kit.db file. Its folder is created when missing.
+
+    Returns:
+        The FastMCP server, with the state and ask stores attached.
+    """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return build_server(
         tools, state=StateStore(db_path), asks=AskStore(db_path)
@@ -165,7 +207,19 @@ async def _build_app_server(tools: ToolSet, db_path: Path) -> "FastMCP":
 
 
 def _find_skills(skills_dir: Path) -> list[tuple[str, Path, str]]:
-    """Returns each skill's folder name, SKILL.md path and description."""
+    """Returns each skill's folder name, SKILL.md path and description.
+
+    register_app calls it once when the app loads, so a skill added
+    later waits for the next load. A file that cannot be read raises,
+    which stops the app from loading.
+
+    Args:
+        skills_dir: The folder whose subfolders each hold a SKILL.md.
+
+    Returns:
+        One tuple per skill, in path order. The description is empty when
+        the file has no description line.
+    """
     skills = []
     for path in sorted(skills_dir.glob("*/SKILL.md")):
         found = _DESCRIPTION.search(path.read_text())

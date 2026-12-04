@@ -31,9 +31,17 @@ _FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 def start_app(app_dir: Path, install_path: Path | None, stderr: TextIO) -> int:
     """Writes the app's Hermes profile and runs the gateway until it stops.
 
-    Returns the gateway's exit code, or 1 after one line on stderr for a
-    setup problem. Call it only after ``check_app`` passes, since it reads
-    the bot token without checking it.
+    Call it only after ``check_app`` passes, since it reads the bot token
+    without checking it.
+
+    Args:
+        app_dir: The app folder that holds app.toml.
+        install_path: The install.toml to read. None means the default
+            path under ``~/.config/neurokit-apps``.
+        stderr: The stream that receives one line for a setup problem.
+
+    Returns:
+        The gateway's exit code, or 1 after a setup problem.
     """
     try:
         app = load_app_config(app_dir / "app.toml")
@@ -75,6 +83,15 @@ def run_gateway(hermes: str, profile_dir: Path) -> int:
 
     The child gets only PATH, HOME, LANG and HERMES_HOME, and SIGTERM and
     SIGINT pass on to it. A child killed by signal N gives 128 + N.
+
+    Args:
+        hermes: The path of the hermes program.
+        profile_dir: The Hermes profile folder, passed to the child as
+            HERMES_HOME.
+
+    Returns:
+        The child's exit code, or 128 plus the signal number when a signal
+        killed it.
     """
     env = {
         "PATH": os.environ.get("PATH", os.defpath),
@@ -90,7 +107,15 @@ def run_gateway(hermes: str, profile_dir: Path) -> int:
     )
 
     def forward_signal(signum: int, _frame: object) -> None:
-        """Sends the signal start got on to the gateway."""
+        """Sends the signal start got on to the gateway.
+
+        run_gateway installs it for SIGTERM and SIGINT while the child runs,
+        so a Ctrl-C reaches the child once.
+
+        Args:
+            signum: The number of the signal that arrived.
+            _frame: The interrupted stack frame, which is not used.
+        """
         child.send_signal(signum)
 
     old_handlers = {
@@ -109,8 +134,18 @@ def load_app_brokers(app_dir: Path, app: AppConfig) -> list[Broker]:
     """Loads the app's in-process tools, with app.toml's approve marks.
 
     Each name in approve, such as ``clear_notes``, marks that command for
-    approval. Raises ConfigError for a tool behind an MCP server, a tool
-    file that does not load or an approve name that is no command.
+    approval.
+
+    Args:
+        app_dir: The app folder that holds app.toml and the tool files.
+        app: The parsed app.toml.
+
+    Returns:
+        One Broker for each tool, in app.toml order.
+
+    Raises:
+        ConfigError: A tool is behind an MCP server, a tool file does not
+            load, or an approve name is no command.
     """
     app_toml = app_dir / "app.toml"
     brokers = []
@@ -140,7 +175,19 @@ def load_app_brokers(app_dir: Path, app: AppConfig) -> list[Broker]:
 
 
 def _check_model(install_path: Path, install: InstallConfig) -> None:
-    """Raises ConfigError for no model, or an unset variable it names."""
+    """Raises ConfigError for no model, or an unset variable it names.
+
+    start_app calls it after the config loads and before it looks for
+    hermes, so a missing model fails early.
+
+    Args:
+        install_path: The install.toml file, named in each error message.
+        install: The parsed install.toml.
+
+    Raises:
+        ConfigError: The model is not set, or a variable that install.toml
+            names is unset or empty.
+    """
     if install.model is None:
         raise ConfigError(f"{install_path}: model is not set; start needs one")
     named = (
@@ -155,6 +202,17 @@ def _check_model(install_path: Path, install: InstallConfig) -> None:
 
 
 def _refuse(line: str, stderr: TextIO) -> int:
-    """Prints the refusal line with start's prefix; returns 1."""
+    """Prints the refusal line with start's prefix; returns 1.
+
+    start_app calls it for each setup problem, so the user sees one line
+    instead of a traceback.
+
+    Args:
+        line: The reason for the refusal, without the prefix.
+        stderr: The stream that receives the line.
+
+    Returns:
+        The exit code for a refusal, which is always 1.
+    """
     print(f"{_PROG}: {line}", file=stderr)
     return _EXIT_REFUSAL

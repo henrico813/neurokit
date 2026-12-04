@@ -1,6 +1,8 @@
-"""Runner cases this server shares with the Go broker it matches, from
-``internal/runner/runner_test.go``: the process group, the answer pipe,
-and the shared output cap."""
+"""Runner cases shared with the Go broker's ``internal/runner/runner_test.go``.
+
+The cases cover the process group, the answer pipe, and the shared output
+cap.
+"""
 
 import errno
 import io
@@ -18,7 +20,6 @@ MAX_ANSWER_BYTES = 100
 
 def run_script(tmp_path, script, deadline=None, env=None):
     """Runs one shell script as the handler and returns what the run left."""
-
     pid_file = tmp_path / "pid"
     buffer = io.StringIO()
     result = run_handler(
@@ -36,13 +37,11 @@ def run_script(tmp_path, script, deadline=None, env=None):
 
 def read_pid(pid_file):
     """Returns the process ID the script saved."""
-
     return int(Path(pid_file).read_text().strip())
 
 
 def is_running(pid):
     """Tells whether the process lives; a killed zombie does not."""
-
     try:
         stat = Path(f"/proc/{pid}/stat").read_bytes()
     except OSError:
@@ -53,7 +52,6 @@ def is_running(pid):
 
 def wait_for_exit(pid, limit=1.0):
     """Waits for the process to end; SIGKILL takes a moment."""
-
     deadline = time.monotonic() + limit
     while time.monotonic() < deadline:
         if not is_running(pid):
@@ -64,7 +62,6 @@ def wait_for_exit(pid, limit=1.0):
 
 def log_entries(text, msg):
     """Returns the captured log entries whose msg is the one asked for."""
-
     entries = []
     for line in text.splitlines():
         try:
@@ -90,7 +87,6 @@ class TestRunHandler:
         text would make every call fail or crash the decoder. The run
         still ends 0, with the noise logged as one stdout entry.
         """
-
         result, _, text = run_script(
             tmp_path, 'echo "progress: working"; cat >&3'
         )
@@ -109,7 +105,6 @@ class TestRunHandler:
         running could still write after the caller was told the change
         was not sent.
         """
-
         start = time.monotonic()
         result, pid_file, _ = run_script(
             tmp_path,
@@ -132,7 +127,6 @@ class TestRunHandler:
         handler still running was killed and reported -1 instead of the
         exit code it reached.
         """
-
         monkeypatch.delattr(os, "pidfd_open", raising=False)
         result, _, _ = run_script(
             tmp_path,
@@ -149,7 +143,6 @@ class TestRunHandler:
         missed the exit, the run would never end, since the child holds
         the pipes open and only the exit ends the watch.
         """
-
         monkeypatch.delattr(os, "pidfd_open", raising=False)
         start = time.monotonic()
         result, _, _ = run_script(
@@ -171,7 +164,6 @@ class TestRunHandler:
 
         def refuse_pidfd_open(pid):
             """Stands for a pidfd_open that a seccomp filter refuses."""
-
             raise OSError(errno.ENOSYS, "Function not implemented")
 
         monkeypatch.setattr(os, "pidfd_open", refuse_pidfd_open, raising=False)
@@ -185,7 +177,6 @@ class TestRunHandler:
         Handlers are told to write scratch files there, and a broker that
         served all day would fill the disk with one folder per request.
         """
-
         result, _, _ = run_script(
             tmp_path, 'touch "$TMPDIR/scratch"; printf \'"%s"\' "$TMPDIR" >&3'
         )
@@ -199,7 +190,6 @@ class TestRunHandler:
         A leftover child that kept writing would keep the answer pipe
         open and stall the next part of the request.
         """
-
         start = time.monotonic()
         result, pid_file, text = run_script(
             tmp_path,
@@ -219,7 +209,6 @@ class TestRunHandler:
         still runs, and one ``handler_pipe_held`` entry records the
         hold, so a stray process cannot tie up a handler slot.
         """
-
         start = time.monotonic()
         result, pid_file, text = run_script(
             tmp_path,
@@ -246,7 +235,6 @@ class TestRunHandler:
         Go keeps only the last 4096-byte piece of a flooded stream, so
         the reason has to be the last piece rather than a whole line.
         """
-
         result, _, _ = run_script(
             tmp_path,
             """yes "$(printf '%099d' 0)" | head -n 2000 >&2
@@ -262,7 +250,6 @@ class TestRunHandler:
         not, a later stderr line would be logged before the full stdout
         line, and the goldens compare logged lines in arrival order.
         """
-
         _, _, text = run_script(
             tmp_path,
             'awk \'BEGIN{for(i=0;i<4096;i++)printf "x"; print ""}\'; '

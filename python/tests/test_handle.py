@@ -17,8 +17,7 @@ PYTHON_DIR = Path(__file__).resolve().parents[1]
 
 
 def handle_request(tmp_path, body):
-    """Writes a tool whose set-name command runs body, and runs one request
-    as serve would.
+    """Runs one request as serve would, on a tool whose set-name runs body.
 
     The tool records, while it imports, whether file 3 is inheritable.
 
@@ -71,8 +70,7 @@ class TestAnswer:
     """What a command's answer says for each way its function ends."""
 
     def test_fail_without_write_sends_no_write(self, tmp_path):
-        """A Fail without write sends none, so for a mutating command the
-        broker says change-unknown.
+        """A Fail without write sends none, so a mutation reads change-unknown.
 
         Callers retry a change only after not-sent, so a library that filled
         in not-sent could make a caller repeat a change.
@@ -102,10 +100,10 @@ class TestAnswer:
         ],
     )
     def test_crash_leaves_answer_empty(self, tmp_path, body, error):
-        """A crash writes no answer, so nothing reaches the caller as a
-        result, not even a Done without write.
+        """A crash writes no answer, so nothing reaches the caller.
 
-        The traceback, which can hold a token, stays in the broker's log.
+        Not even a Done without write counts as a result. The traceback,
+        which can hold a token, stays in the broker's log.
         """
         process, written = handle_request(tmp_path, body)
 

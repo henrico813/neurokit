@@ -37,7 +37,6 @@ def _write_install(
     token_env: str = "SAMPLE_BOT_TOKEN",
 ) -> Path:
     """Writes people.toml and an install.toml naming it; returns the latter."""
-
     (folder / "people.toml").write_text(people)
     install = folder / "install.toml"
     install.write_text(
@@ -54,7 +53,6 @@ token_env = "{token_env}"
 
 def _run_check(app_dir: Path, install: Path, capsys) -> tuple[int, str, str]:
     """Runs neurokit app-provider check; returns code, stdout and stderr."""
-
     code = main.main(
         ["app-provider", "check", str(app_dir), "--install", str(install)]
     )
@@ -72,7 +70,6 @@ def _init_args(
     install: Path | None = None,
 ) -> list[str]:
     """The arguments of a good init run, with any one value replaced."""
-
     args = [
         "app-provider",
         "init",
@@ -94,7 +91,6 @@ def _init_args(
 @pytest.fixture(autouse=True)
 def _prepare_admin_shell(tmp_path, monkeypatch) -> None:
     """An admin's shell with a set bot token and its own home folder."""
-
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SAMPLE_BOT_TOKEN", "sample-token")
 
@@ -109,7 +105,6 @@ class TestAppCheck:
         must learn the name is unsupported, and the token and admin checks
         must not add lines about an app it cannot run.
         """
-
         install = _write_install(tmp_path, chat_app="telegram")
 
         code, out, err = _run_check(_SAMPLE_APP, install, capsys)
@@ -125,7 +120,6 @@ class TestAppCheck:
         The how-to runs check this way, so another path would refuse an
         admin who followed it.
         """
-
         folder = tmp_path / ".config/neurokit-apps/sample-app"
         folder.mkdir(parents=True)
         _write_install(folder)
@@ -143,7 +137,6 @@ class TestAppCheck:
         No person could reach the app, so passing it would hide a setup
         that cannot work.
         """
-
         install = _write_install(tmp_path)
         install.write_text(
             'format = 1\npeople = "people.toml"\ndata_dir = "data"\n'
@@ -170,7 +163,6 @@ class TestAppCheck:
         An admin who left the file out or broke its TOML must see which
         file to fix, not a traceback.
         """
-
         install = _write_install(tmp_path)
         people = tmp_path / "people.toml"
         if content is None:
@@ -205,7 +197,6 @@ class TestAppCheck:
         Hermes's admin list for that chat app would be empty, which leaves
         /yolo and /approvals open to every person in the chat.
         """
-
         install = _write_install(tmp_path, people=people)
 
         code, out, err = _run_check(_SAMPLE_APP, install, capsys)
@@ -220,7 +211,6 @@ class TestAppCheck:
         The model reads them on every turn, so the admin should know the
         cost, but a warning alone must not stop the app.
         """
-
         app_dir = tmp_path / "app"
         app_dir.mkdir()
         sample = (_SAMPLE_APP / "app.toml").read_text()
@@ -257,7 +247,6 @@ class TestAppCheck:
         Hermes would start with no way into the chat app, and the admin
         would see only a silent bot.
         """
-
         monkeypatch.delenv("NEVER_SET_BOT_TOKEN", raising=False)
         monkeypatch.setenv("EMPTY_BOT_TOKEN", "")
         install = _write_install(tmp_path, token_env=token_env)
@@ -273,12 +262,11 @@ class TestInit:
     """The command that writes an app's files for a chat app."""
 
     def test_init_default_files_pass_check(self, tmp_path, capsys):
-        """init's files pass a later check that names no install file.
+        """``init``'s files pass a later check that names no install file.
 
         The how-to runs init once and check after it, so files that only
         init could find would make every admin's first check fail.
         """
-
         app_dir = tmp_path / "notes-app"
 
         code = main.main(_init_args(app_dir))
@@ -294,12 +282,11 @@ class TestInit:
         assert "no problems found" in captured.out
 
     def test_init_keeps_existing_people_file(self, tmp_path):
-        """init leaves an existing people.toml byte for byte unchanged.
+        """``init`` leaves an existing people.toml byte for byte unchanged.
 
         The host's other apps list their people there, so overwriting the
         file would drop every person but the one admin, unasked.
         """
-
         home_people = tmp_path / ".config/neurokit/people.toml"
         home_people.parent.mkdir(parents=True)
         existing = (
@@ -325,13 +312,12 @@ class TestInit:
     def test_init_refuses_bad_name_writing_nothing(
         self, name, tmp_path, capsys
     ):
-        """init refuses a folder whose name is not a valid app name.
+        """``init`` refuses a folder whose name is not a valid app name.
 
         The default install path uses the name, so a bad name strands
         files check cannot find, and a late refusal leaves a half setup.
         A pattern ending in $ would accept a trailing newline.
         """
-
         app_dir = tmp_path / name
         app_dir.mkdir()
 
@@ -362,7 +348,6 @@ class TestInit:
         setup it finds, so the admin deletes the named file on purpose to
         start over.
         """
-
         app_toml = tmp_path / "notes-app/app.toml"
         install = tmp_path / ".config/neurokit-apps/notes-app/install.toml"
         target = tmp_path / where
@@ -409,7 +394,6 @@ class TestInit:
         the flag it refused. A lone surrogate would otherwise fail
         halfway through a write.
         """
-
         app_dir = tmp_path / "notes-app"
         app_dir.mkdir()
 
@@ -438,7 +422,6 @@ class TestInit:
         The value may itself be a pasted bot token, and init's output can
         land in a terminal log or CI output.
         """
-
         app_dir = tmp_path / "notes-app"
 
         code = main.main(_init_args(app_dir, token_env=token_env))
@@ -451,13 +434,12 @@ class TestInit:
     def test_init_unset_token_writes_then_fails(
         self, tmp_path, capsys, monkeypatch
     ):
-        """init ends with check's exit code, so an unset variable exits 1.
+        """``init`` ends with check's exit code, so an unset variable exits 1.
 
         Every written file is valid, so init must write them all and
         still exit 1 with the line naming the variable: what the admin
         fixes is the shell, not a file.
         """
-
         monkeypatch.delenv("UNSET_BOT_TOKEN", raising=False)
 
         code = main.main(
@@ -478,7 +460,6 @@ class TestInit:
         An admin who keeps install files outside ``~/.config`` would
         otherwise find the file in a folder they never named.
         """
-
         app_dir = tmp_path / "notes-app"
         install = tmp_path / "chosen-install.toml"
 
@@ -494,7 +475,6 @@ class TestInit:
         TOML refuses both of these raw, and check reads the same file back,
         so one written wrongly would refuse an admin's own setup.
         """
-
         install = tmp_path / "install.toml"
         channels = ["9002", 'a"b', "c\\d"]
 
@@ -511,12 +491,11 @@ class TestInit:
         )
 
     def test_init_dot_names_app_after_folder(self, tmp_path, monkeypatch):
-        """init . names the app after the real folder, not after the dot.
+        """``init .`` names the app after the real folder, not after the dot.
 
         The default install path is built from that name, so a name of
         "." would store install.toml where no check ever reads.
         """
-
         app_dir = tmp_path / "notes-app"
         app_dir.mkdir()
         monkeypatch.chdir(app_dir)
@@ -536,7 +515,6 @@ class TestInit:
         its folder goes. A left-over app.toml would make a rerun refuse
         forever, and removing what the admin already had would lose it.
         """
-
         config = tmp_path / ".config"
         config.mkdir()
         blocker = config / "neurokit"
@@ -561,7 +539,6 @@ class TestInit:
         The app could not reach the tool's MCP server, so every call to it
         would fail in chat with no word of why.
         """
-
         monkeypatch.delenv("NEVER_SET_SERVER_URL", raising=False)
         monkeypatch.setenv("EMPTY_SERVER_TOKEN", "")
         app_dir = tmp_path / "app"
@@ -596,7 +573,6 @@ class TestAppProviderUsage:
         A usage mistake exits 2, not the 1 of a refusal, so a script can
         tell them apart, and the usage line on stderr shows the admin the flags.
         """
-
         assert main.main(["app-provider"]) == 2
 
         captured = capsys.readouterr()

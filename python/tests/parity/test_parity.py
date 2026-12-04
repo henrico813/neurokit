@@ -58,7 +58,6 @@ class Server:
 
     def __init__(self, label: str, argv: list[str], manifest: Path) -> None:
         """Starts the server with argv, listening on a free localhost port."""
-
         self.entries: list[dict] = []
         env = build_server_env()
         env["GREETER_DIR"] = str(make_greeter_dir())
@@ -83,7 +82,6 @@ class Server:
 
     def _read_log(self) -> None:
         """Keeps every later log line, so a case can read what it added."""
-
         for line in self._process.stderr:
             self.entries.append(json.loads(line))
 
@@ -93,7 +91,6 @@ class Server:
         read_reply: bool = True,
     ) -> tuple[int, bytes] | None:
         """Sends one request over its own connection and reads the reply."""
-
         body = request.body
         headers = [
             f"{request.method} {request.path} HTTP/1.1",
@@ -130,7 +127,6 @@ class Server:
         log does not mean the request finished. Waiting for the line also
         leaves the next case a free handler slot.
         """
-
         deadline = time.monotonic() + 10.0
         stable_since = time.monotonic()
         seen = len(self.entries)
@@ -148,14 +144,12 @@ class Server:
     @property
     def logged_requests(self) -> int:
         """Returns how many request lines this server has logged so far."""
-
         return sum(
             1 for entry in self.entries if entry.get("msg") == "request"
         )
 
     def _live(self) -> bool:
         """Returns whether GET /livez answers."""
-
         try:
             return (
                 self.send(Request("GET", "/livez", spec_header=None))[0] == 200
@@ -165,7 +159,6 @@ class Server:
 
     def stop(self) -> None:
         """Asks the server to stop, as docker stop does, and waits."""
-
         if self._process.poll() is None:
             self._process.send_signal(signal.SIGTERM)
         self._process.wait(timeout=15)
@@ -210,7 +203,6 @@ class Case:
         requests in flight at once gets that, and a case that needs one
         after another asks for it with a delay.
         """
-
         before = len(server.entries)
         logged = server.logged_requests
         replies: list[tuple[int, bytes] | None] = [None] * len(self.requests)
@@ -237,7 +229,6 @@ def _send_one(
     index: int,
 ) -> None:
     """Sends one of a case's requests, after its delay, and keeps its reply."""
-
     if request.delay:
         time.sleep(request.delay)
     if not request.hang_up:
@@ -248,7 +239,6 @@ def _send_one(
 
 def build_server_env() -> dict[str, str]:
     """Returns the environment each server subprocess starts with."""
-
     env = dict(os.environ)
     # A case checks that the handler sees environment beyond the NEUROKIT_*
     # ones, so each server gets this extra variable.
@@ -264,7 +254,6 @@ def build_server_env() -> dict[str, str]:
 
 def make_greeter_dir() -> Path:
     """Returns the folder the greeter tool reads its token from."""
-
     path = Path(tempfile.mkdtemp(prefix="parity-greeter-"))
     (path / "token").write_text("a secret")
     return path
@@ -823,7 +812,6 @@ REFUSED_MANIFESTS = (
 
 def _normalized(entry: dict) -> dict:
     """Returns a log entry with the fields that cannot match removed."""
-
     entry = {
         key: value
         for key, value in entry.items()
@@ -837,7 +825,6 @@ def _normalized(entry: dict) -> dict:
 
 def mask_ids_in_value(value: object) -> object:
     """Replaces each request ID in value with a fixed marker."""
-
     if isinstance(value, str):
         return re.sub(r"req-[0-9a-f]{16}", "<id>", value)
     if isinstance(value, list):
@@ -854,7 +841,6 @@ _WHOLE_DECODER = re.compile(
 
 def mask_decoder_in_entries(entries: list[dict]) -> list[dict]:
     """Returns log entries with decoder text in error fields set aside."""
-
     kept = []
     for entry in entries:
         entry = dict(entry)
@@ -874,7 +860,6 @@ def _grouped(entries: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
     stream's line may come before or after the other stream's. Every
     other entry keeps its order.
     """
-
     return (
         [
             entry
@@ -895,7 +880,6 @@ def _grouped(entries: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
 @pytest.fixture(scope="session")
 def python_servers() -> dict[str, Server]:
     """Starts one Python server per case manifest, once per run."""
-
     running: dict[str, Server] = {}
     for name in PARITY_MANIFESTS:
         running[name] = Server(
@@ -912,7 +896,6 @@ def python_servers() -> dict[str, Server]:
 
 def _wait_until(test, limit: float, why: str) -> None:
     """Waits up to limit seconds for test to be true, or fails with why."""
-
     deadline = time.monotonic() + limit
     while time.monotonic() < deadline:
         if test():
@@ -925,7 +908,6 @@ def _normalized_lines(
     case: Case, entries: list[dict]
 ) -> dict[str, list[dict]]:
     """Returns a case's log entries, set aside and grouped by output stream."""
-
     # No case requests "/", so a "/" request entry comes from a client
     # outside the test, such as a port scanner. Drop it.
     entries = [
@@ -942,7 +924,6 @@ def _normalized_lines(
 
 def mask_ids_in_body(body: bytes) -> bytes:
     """Returns reply bytes with each request ID replaced by a marker."""
-
     return re.sub(rb"req-[0-9a-f]{16}", b"<id>", body)
 
 
@@ -955,7 +936,6 @@ def mask_decoder_in_body(body: bytes) -> bytes:
     Only the message span is replaced, so the body's key order,
     escaping and trailing newline keep being compared too.
     """
-
     return _DECODER_MESSAGE.sub(
         b'"message":"<decoder>"', mask_ids_in_body(body)
     )
@@ -981,7 +961,6 @@ class TestGoldenFiles:
         keep guarding spec 1. A missing golden fails instead of skipping
         so the guard never goes quiet.
         """
-
         golden_path = GOLDEN_DIR / f"{case_id}.json"
         if not golden_path.exists():
             pytest.fail(
@@ -1018,7 +997,6 @@ class TestServeStartFailures:
         with the exit code and reason the Go server saved at v0.1.0, so
         it runs without Go and never goes quiet.
         """
-
         golden_path = GOLDEN_DIR / f"refused-{name}"
         if not golden_path.exists():
             pytest.fail(
@@ -1045,7 +1023,6 @@ class TestServeStartFailures:
 
 def mask_times(stderr: bytes) -> bytes:
     """Returns serve's stderr with each log line's time replaced."""
-
     return re.sub(rb'"time":"[^"]*"', b'"time":"<t>"', stderr)
 
 
@@ -1158,7 +1135,6 @@ def run_cli_case(
     program takes it in the same instant, which no test machine has
     done, and Go's own CLI test uses the same trick.
     """
-
     manifest = MANIFESTS / case.manifest if case.manifest else None
     env = build_server_env()
     argv = [*binary, case.subcommand] if case.subcommand else [*binary]
@@ -1195,12 +1171,10 @@ def serve_without_replies() -> Iterator[str]:
     reply goes missing, which is the lost reply the outcome rules call
     change-unknown for a mutation.
     """
-
     listener = socket.create_server(("127.0.0.1", 0))
 
     def drop_each_reply() -> None:
         """Reads one request per connection and closes it unanswered."""
-
         while True:
             try:
                 connection, _ = listener.accept()
@@ -1223,7 +1197,6 @@ def serve_without_replies() -> Iterator[str]:
 
 def read_one_request(connection: socket.socket) -> None:
     """Reads one HTTP request's head and its Content-Length body."""
-
     data = b""
     while b"\r\n\r\n" not in data:
         chunk = connection.recv(65536)
@@ -1246,7 +1219,6 @@ def find_neurokit_script() -> list[str]:
     The parity cases run the script, so a wrong ``[project.scripts]``
     entry fails here.
     """
-
     script = Path(sysconfig.get_path("scripts")) / "neurokit"
     if not script.exists():
         pytest.fail(
@@ -1259,7 +1231,6 @@ def mask_cli(
     case: CliCase, stdout: bytes, stderr: bytes
 ) -> tuple[bytes, bytes]:
     """Returns CLI output with the parts the versions word apart set aside."""
-
     if case.mask_message:
         stdout = _DECODER_MESSAGE.sub(
             b'"message":"<lost>"', mask_ids_in_body(stdout)
@@ -1298,7 +1269,6 @@ class TestCliParity:
         keep guarding the CLI. A missing golden fails instead of skipping
         so the guard never goes quiet.
         """
-
         golden_path = CLI_GOLDEN_DIR / f"{case_id}.json"
         if not golden_path.exists():
             pytest.fail(

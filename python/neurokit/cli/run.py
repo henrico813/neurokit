@@ -34,10 +34,17 @@ def run_with_flags(
 ) -> int:
     """Builds the body from the flags and sends it as call does.
 
-    --help prints the command's help instead. Returns 0, 1 or 2 as
-    ``run_call`` does.
-    """
+    --help prints the command's help instead.
 
+    Args:
+        args: The manifest path, the command name, then the flags.
+        version: The neurokit version, shown by --help.
+        stdout: Where replies and help are printed.
+        stderr: Where error lines are printed.
+
+    Returns:
+        0, 1 or 2, as ``run_call`` returns them.
+    """
     printer = Printer(stdout, stderr, "run")
     if len(args) < 2:
         return printer.refuse_arguments(
@@ -65,9 +72,18 @@ def build_body_from_flags(command: Command, flags: Sequence[str]) -> bytes:
     A value that is not text goes to the manifest check as raw JSON
     text, so run and call refuse a bad number in the same words. Keys
     are sorted and text is HTML-escaped. Raises FlagError for a flag
-    argparse refuses, and HelpRequested for ``-h`` or ``--help``.
-    """
+    argparse refuses.
 
+    Args:
+        command: The command whose arguments the flags set.
+        flags: The command-line flags that follow the command name.
+
+    Returns:
+        The JSON body as bytes.
+
+    Raises:
+        HelpRequested: When the flags include ``-h`` or ``--help``.
+    """
     parser = FlagParser("neurokit run")
     for arg_name in sorted(command.args):
         arg = command.args[arg_name]
@@ -108,11 +124,34 @@ def build_body_from_flags(command: Command, flags: Sequence[str]) -> bytes:
 
 
 def _make_converter(arg: Arg) -> Callable[[str], object]:
-    """Returns the function that turns one flag's text into its value."""
+    """Returns the function that turns one flag's text into its value.
+
+    argparse calls the function and reports an ArgumentTypeError as a flag
+    error.
+
+    Args:
+        arg: The manifest argument that the flag sets.
+
+    Returns:
+        A function from one flag's text to the value to store.
+    """
 
     def convert(text: str) -> object:
-        """Returns the text, or raw JSON text when the type is not text."""
+        """Returns the text, or raw JSON text when the type is not text.
 
+        A nested argument, or a value that is not JSON, is refused.
+
+        Args:
+            text: The raw text of one flag.
+
+        Returns:
+            The text for a string argument. Otherwise, a RawNumber holding
+            the compact JSON text.
+
+        Raises:
+            argparse.ArgumentTypeError: When the argument is nested, or the
+                text is not one JSON value.
+        """
         if is_nested_arg(arg):
             raise argparse.ArgumentTypeError(_NESTED_MESSAGE)
         item_type = arg.items.type if arg.type == "list" else arg.type
@@ -135,8 +174,13 @@ def _is_json_value(text: str) -> bool:
 
     Python's json accepts NaN, Infinity and -Infinity, which Go and
     the manifest check both refuse, so they fail here too.
-    """
 
+    Args:
+        text: The raw text of one flag.
+
+    Returns:
+        True when text is one JSON value, otherwise False.
+    """
     try:
         json.loads(text, parse_constant=_refuse_constant)
     except ValueError:
@@ -145,8 +189,17 @@ def _is_json_value(text: str) -> bool:
 
 
 def _refuse_constant(name: str) -> None:
-    """Refuses NaN and Infinity the way Go's decoder does."""
+    """Refuses NaN and Infinity the way Go's decoder does.
 
+    json.loads calls this for each of those names, so the ValueError makes
+    the parse fail.
+
+    Args:
+        name: The constant's text, such as ``NaN``.
+
+    Raises:
+        ValueError: Always, with the constant's name.
+    """
     raise ValueError(name)
 
 
@@ -155,8 +208,13 @@ def is_nested_arg(arg: Arg) -> bool:
 
     An object, or a list of lists or objects, needs ``neurokit call``,
     because flags cannot write nested values clearly.
-    """
 
+    Args:
+        arg: A manifest argument.
+
+    Returns:
+        True when flags cannot hold the argument.
+    """
     return arg.type == "object" or (
         arg.type == "list"
         and arg.items is not None
@@ -165,4 +223,8 @@ def is_nested_arg(arg: Arg) -> bool:
 
 
 class HelpRequested(Exception):
-    """``-h`` or ``--help`` was given, so run prints the command's help."""
+    """``-h`` or ``--help`` was given, so run prints the command's help.
+
+    run_with_flags catches it and returns the help output, so no request is
+    sent.
+    """

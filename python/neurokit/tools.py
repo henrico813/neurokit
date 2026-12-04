@@ -30,6 +30,12 @@ example: neurokit tools sample_tools/notes.py
 
 
 class _RefusalError(Exception):
+    """A refusal to build a tools file; its message says why.
+
+    app_runtime turns it into a ConfigError, and http_server prints its
+    message, when they load a tool file.
+    """
+
     pass
 
 
@@ -55,6 +61,17 @@ def run_tools_command(
     """Writes the tools file of the module file in args; returns exit code.
 
     A usage mistake returns 2. A refusal or a failed write returns 1.
+
+    Args:
+        args: The command-line arguments, which must be one module file
+            path, or ``-h`` or ``--help``.
+        stdout: Where the path of the written file, or the usage, is
+            printed.
+        stderr: Where usage mistakes, warnings and errors are printed.
+
+    Returns:
+        0 when the file is written or help is printed, 1 for a refusal or
+        a failed write, and 2 for a usage mistake.
     """
     if list(args) in (["-h"], ["--help"]):
         print(_USAGE, file=stdout)
@@ -84,6 +101,15 @@ def run_tools_command(
 def load_tool_broker(path: Path) -> Broker:
     """Imports the module file and returns its one Broker.
 
+    The module's code runs during the import, so pass only a file you
+    trust.
+
+    Args:
+        path: The module file to import.
+
+    Returns:
+        The one Broker the module defines.
+
     Raises:
         _RefusalError: The file is missing or is not a Python module, or it
             defines no Broker or more than one.
@@ -112,9 +138,14 @@ def load_tool_broker(path: Path) -> Broker:
 def build_tools_file(broker: Broker) -> dict:
     """Returns the tools file as a dict, with its commands sorted by name.
 
-    Raises:
-        _RefusalError: A command has no title or has an argument with no
-            manifest form. The message starts with the function's name.
+    A command the tools file cannot hold stops the build with
+    _RefusalError.
+
+    Args:
+        broker: The broker whose name, state and commands go into the file.
+
+    Returns:
+        The tools file's fields, ready for ``json.dumps``.
     """
     commands = [command for _, command in sorted(broker.commands.items())]
     return {
@@ -130,6 +161,12 @@ def _refuse_to_replace_other_file(out: Path) -> None:
 
     A symlink is refused too, so the write never replaces the file it
     points to.
+
+    Args:
+        out: The tools file path that the write would replace.
+
+    Raises:
+        _RefusalError: When ``out`` exists and is not a tools file.
     """
     if not out.exists() and not out.is_symlink():
         return
@@ -145,6 +182,15 @@ def _refuse_to_replace_other_file(out: Path) -> None:
 
 def _build_tools_entry(command: Command) -> dict:
     """Returns one command's entry in the tools file, ready for JSON.
+
+    The keys follow the MCP names, such as ``inputSchema``, so the entry
+    is checked against the same fields the tools file uses.
+
+    Args:
+        command: The broker's entry for one command.
+
+    Returns:
+        The entry as a dict, keyed by the tools file's field names.
 
     Raises:
         _RefusalError: An entry field is missing or the wrong type, most
@@ -185,6 +231,16 @@ def _build_input_schema(command: Command) -> dict:
 
     It is built from the manifest's args, so it refuses what the manifest
     refuses, such as ``pattern``, with the same message.
+
+    Args:
+        command: The command whose manifest args become the schema.
+
+    Returns:
+        An object schema with the argument names as properties.
+
+    Raises:
+        _RefusalError: The manifest refuses an argument. The message is
+            the manifest's message.
     """
     try:
         args = build_command_entry(command).get("args", {})
@@ -197,6 +253,13 @@ def _to_object_schema(fields: dict) -> dict:
     """Returns an object schema for manifest args.
 
     It allows unknown keys; the broker's argument check refuses them.
+
+    Args:
+        fields: The manifest args by name, each one a manifest argument.
+
+    Returns:
+        An object schema whose required names are the args not marked
+        optional.
     """
     return {
         "type": "object",
@@ -210,7 +273,17 @@ def _to_object_schema(fields: dict) -> dict:
 
 
 def _to_json_schema(arg: dict) -> dict:
-    """Returns the JSON Schema of one manifest argument, limits included."""
+    """Returns the JSON Schema of one manifest argument, limits included.
+
+    A list or object argument nests its own arguments, and each nested one
+    goes through this function or _to_object_schema.
+
+    Args:
+        arg: One manifest argument, such as ``{"type": "integer", ...}``.
+
+    Returns:
+        The argument's schema, with its limits such as ``maxLength``.
+    """
     match arg["type"]:
         case "string":
             schema = {"type": "string", "maxLength": arg["max_length"]}
@@ -239,6 +312,12 @@ def _build_annotations(settings: dict) -> dict:
 
     Both are always written, since MCP reads a missing destructiveHint as
     true.
+
+    Args:
+        settings: The command's settings, with ``mutating`` and ``approval``.
+
+    Returns:
+        The two hint fields as a dict.
     """
     return {
         "readOnlyHint": not settings["mutating"],
@@ -247,7 +326,17 @@ def _build_annotations(settings: dict) -> dict:
 
 
 def _warn_long_descriptions(tools: dict) -> list[str]:
-    """Returns one warning per command whose description is too long."""
+    """Returns one warning per command whose description is too long.
+
+    The limit keeps tool descriptions short, which saves tokens on every
+    model call that reads them.
+
+    Args:
+        tools: The tools file dict from build_tools_file.
+
+    Returns:
+        One warning line per long description, or an empty list.
+    """
     return [
         f"{entry['name']}: description is {len(entry['description'])} "
         f"characters, over {_MAX_DESCRIPTION_CHARS}"

@@ -51,8 +51,13 @@ def run_serve_command(args: Sequence[str]) -> int:
     <manifest>``, 1 after ``neurokit serve: <reason>``, and 0 after a
     clean stop. Signal handlers for SIGTERM and SIGINT set one StopSignal
     in the main thread, and the server runs in a worker thread.
-    """
 
+    Args:
+        args: The flags and manifest path to parse.
+
+    Returns:
+        The exit code: 0, 1 or 2, as the summary above describes.
+    """
     parser = FlagParser("neurokit serve")
     parser.add_argument("--listen", default=DEFAULT_LISTEN)
     parser.add_argument("manifest")
@@ -67,8 +72,14 @@ def run_serve_command(args: Sequence[str]) -> int:
     stop = StopSignal()
 
     def handle_signal(signum: int, frame: object) -> None:
-        """Sets stop when SIGTERM or SIGINT arrives."""
+        """Sets stop when SIGTERM or SIGINT arrives.
 
+        The main thread waits on stop, then shuts the server down.
+
+        Args:
+            signum: The signal number that arrived.
+            frame: The stack frame, which the handler does not use.
+        """
         stop.set()
 
     signal.signal(signal.SIGTERM, handle_signal)
@@ -77,8 +88,13 @@ def run_serve_command(args: Sequence[str]) -> int:
     address = flags.listen
 
     def listen() -> socket.socket:
-        """Opens the listening socket on the chosen address."""
+        """Opens the listening socket on the chosen address.
 
+        serve_broker calls this once the start checks pass.
+
+        Returns:
+            The socket that listens on the chosen address.
+        """
         sock = open_listen_socket(address)
         return sock
 
@@ -96,8 +112,13 @@ def open_listen_socket(address: str) -> socket.socket:
     An empty host, as in ``:8080``, listens on every address, so a
     broker in a container can be reached. An IPv6 host goes in
     brackets, as in ``[::1]:8080``.
-    """
 
+    Args:
+        address: The host and port, such as ``:8080`` or ``[::1]:8080``.
+
+    Returns:
+        A listening TCP socket on the chosen address.
+    """
     host, _, port = address.rpartition(":")
     host = host.removeprefix("[").removesuffix("]")
     if not host:
@@ -124,12 +145,22 @@ def serve_broker(
 ) -> None:
     """Serves until stop is set, then returns once every reply is written.
 
-    Raises ServeError before it listens, checking in this order: the
-    manifest file, PID 1, the check program, and the listen call when it
-    fails with OSError. After stop it waits at most ``GRACE_SECONDS``
-    plus 1 s for running handlers, then logs serve_stop_cut_short.
-    """
+    The start checks run in this order: the manifest file, PID 1, the
+    check program, and the listen call when it fails with OSError. After
+    stop it waits at most ``GRACE_SECONDS`` plus 1 s for running handlers,
+    then logs serve_stop_cut_short if any still run.
 
+    Args:
+        stop: The signal state that ends serving when set.
+        manifest_path: The manifest file to load and validate.
+        listen: Opens the listening socket once the start checks pass.
+        log: Where the serve log entries are written.
+        options: Settings for the broker routes.
+
+    Raises:
+        ServeError: When the manifest is invalid, the process runs as
+            PID 1, or the listen call fails.
+    """
     try:
         manifest, raw_manifest = read_and_validate(manifest_path)
     except ManifestError as exc:
@@ -194,8 +225,13 @@ def format_addr_text(sockname: tuple) -> str:
     """Returns the host:port text used for the serve_start addr field.
 
     An IPv6 host goes in brackets, as in ``[::]:8080``.
-    """
 
+    Args:
+        sockname: The address tuple that ``getsockname`` returns.
+
+    Returns:
+        The host and port as one text value.
+    """
     host, port = sockname[0], sockname[1]
     if ":" in host:
         return f"[{host}]:{port}"
@@ -210,20 +246,27 @@ class _ResponseCounter:
     """
 
     def __init__(self) -> None:
-        """Starts with no request in flight."""
+        """Starts with no request in flight.
 
+        The lock guards the count, since requests run on several threads.
+        """
         self.active = 0
         self._lock = threading.Lock()
 
     def started(self) -> None:
-        """Counts one more request in flight."""
+        """Counts one more request in flight.
 
+        The routes call this when a request enters routing.
+        """
         with self._lock:
             self.active += 1
 
     def finished(self) -> None:
-        """Ends one request after its reply is flushed."""
+        """Ends one request after its reply is flushed.
 
+        A request that is never finished keeps serve_broker waiting until
+        its grace time ends, then logs serve_stop_cut_short.
+        """
         with self._lock:
             self.active -= 1
 
@@ -254,16 +297,30 @@ class HandlerRunner:
 
         Every run, the check program at start included, watches stop, so
         SIGTERM during the check program ends it too.
-        """
 
+        Args:
+            manifest_path: The manifest file, passed to each handler.
+            manifest: The parsed manifest, which names the handler program
+                and the ready program.
+            stop: The signal state that ends every running handler.
+            log: Where each run writes its log entries.
+        """
         self._manifest_path = manifest_path
         self._manifest = manifest
         self._stop = stop
         self._log = log
 
     def run_job(self, job: Job) -> RunResult:
-        """Runs one handler and returns its exit code and answer."""
+        """Runs one handler and returns its exit code and answer.
 
+        BrokerRoutes calls this for each job it accepts.
+
+        Args:
+            job: The request to run, with its stdin and deadline.
+
+        Returns:
+            The handler's exit code and answer.
+        """
         result = run_handler(
             Process(
                 argv=self._manifest.program,
@@ -284,8 +341,11 @@ class HandlerRunner:
 
         The program is stopped after 1 s, since health checks call this
         every few seconds.
-        """
 
+        Returns:
+            The failure text from the ready program, or None when the
+            broker is ready or the manifest names no ready program.
+        """
         if not self._manifest.ready:
             return None
         try:
@@ -303,10 +363,21 @@ class HandlerRunner:
     ) -> None:
         """Runs a check or ready program the way handlers run.
 
-        Raises ServeError with ``<name> failed: <last stderr line>``, or
-        ``<name> exited <n> with nothing on stderr``.
-        """
+        serve_broker runs the check program before it listens, and
+        find_not_ready_reason runs the ready program for each health check.
 
+        Args:
+            name: The label used in log entries and error messages, such
+                as ``check``.
+            argv: The program and its arguments, from the manifest.
+            deadline: The time.monotonic value to finish by, or None when
+                the program has no limit.
+
+        Raises:
+            ServeError: With ``<name> failed: <last stderr line>``, or
+                ``<name> exited <n> with nothing on stderr``, when the
+                program exits with a non-zero code.
+        """
         result = run_handler(
             Process(
                 argv=argv,
@@ -331,8 +402,14 @@ def build_handler_env(job: Job, manifest_path: Path) -> dict[str, str]:
     Spec 1 sets NEUROKIT_MANIFEST, NEUROKIT_COMMAND, NEUROKIT_REQUEST_ID,
     NEUROKIT_DEADLINE_MS, the time left when the handler starts, and
     NEUROKIT_MUTATING, "0" or "1".
-    """
 
+    Args:
+        job: The request that the handler run serves.
+        manifest_path: The manifest file path, passed to the handler.
+
+    Returns:
+        The variables for the handler's environment.
+    """
     left_ms = int((job.deadline - time.monotonic()) * 1000)
     return {
         "NEUROKIT_MANIFEST": str(manifest_path),
@@ -353,8 +430,15 @@ def build_http_server(
     The write timeout is the longest deadline_ms plus the 2 s grace, the
     10 s read timeout and 1 s, so it never cuts off a reply that confirms
     a change.
-    """
 
+    Args:
+        manifest: The manifest whose commands set the longest deadline.
+        routes: The routes that answer each request.
+        listener: The socket that serve_broker already opened.
+
+    Returns:
+        The server, which uses the listener and no socket of its own.
+    """
     longest_deadline_ms = max(
         (command.deadline_ms for command in manifest.commands.values()),
         default=0,
@@ -380,8 +464,13 @@ def build_http_server(
 
 
 def read_version() -> str:
-    """Returns the installed neurokit-broker version, or "unknown"."""
+    """Returns the installed neurokit-broker version, or "unknown".
 
+    serve_broker writes this version in its serve_start log entry.
+
+    Returns:
+        The version text, or ``unknown`` when the package is not installed.
+    """
     try:
         return importlib.metadata.version("neurokit-broker")
     except importlib.metadata.PackageNotFoundError:
