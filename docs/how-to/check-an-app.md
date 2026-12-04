@@ -2,7 +2,7 @@
 
 This page sets up an app that people reach through a chat app, such as Discord, with `neurokit app-provider init`, and checks that setup with `neurokit app-provider check`. A missing admin or an unset bot token then shows up as one plain line instead of a silent bot.
 
-An app is a folder with an `app.toml`. It runs on Hermes, an agent that answers chat messages, with the app's tools. This page sets up and checks an app, and [Start an app in Discord](start-an-app-in-discord.md) starts one.
+An app is a folder with an `app.toml`. It runs on Hermes, an agent that answers chat messages, with the app's tools. [Start an app in Discord](start-an-app-in-discord.md) starts one.
 
 ## Install
 

@@ -145,7 +145,7 @@ def _check_model(install_path: Path, install: InstallConfig) -> None:
         raise ConfigError(f"{install_path}: model is not set; start needs one")
     named = (
         ("model_url_env", install.model_url_env),
-        ("hermes.model_key_env", install.model_key_env),
+        ("gateway.model_key_env", install.gateway.model_key_env),
     )
     for field, variable in named:
         if variable is not None and not os.environ.get(variable):

@@ -1,5 +1,6 @@
-"""The chat app tables that app provider mode needs.
+"""The chat app tables that app provider mode needs, and the plugin's name.
 
+PLUGIN_NAME is the name the profile enables and plugin.yaml declares.
 Supporting another chat app Hermes knows takes one CHAT_APPS entry, one
 CHAT_APP_BLOCKS entry and one install.toml table.
 """
@@ -44,7 +45,7 @@ CHAT_APPS = {
 
 @dataclass(frozen=True)
 class ChatAppBlock:
-    """One chat app's own config.yaml table and its bot token variable.
+    """One chat app's config.yaml table, token variable, ID rule and extras.
 
     ``token_env`` is the variable Hermes reads the token from, such as
     DISCORD_BOT_TOKEN, not install.toml's token_env. ``id_pattern`` is

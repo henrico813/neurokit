@@ -64,7 +64,10 @@ _START_USAGE = """usage: neurokit app-provider start <app folder> [--install <fi
 Runs inside the Hermes container. Checks the app as check does, writes
 the Hermes profile at <data_dir>/hermes, where data_dir is
 install.toml's, and runs the Hermes gateway until it stops, then exits
-with the gateway's exit code."""
+with the gateway's exit code.
+
+In app provider mode, neurokit runs an app on Hermes, and people use
+the app through a chat app, such as Discord."""
 
 # The starting files init writes; the admin edits them afterwards. Each
 # value, and the chat app key in the table header, goes through

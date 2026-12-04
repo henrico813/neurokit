@@ -1,4 +1,4 @@
-"""Tests for the NeuroKit Hermes plugin on the sample app.
+"""Tests for the gateway plugin on the sample app.
 
 A fake plugin context stands in for Hermes. The helpers call the hooks
 and tool bodies with the keywords Hermes v2026.8.19 passes, in its
@@ -18,6 +18,7 @@ import pytest
 
 import neurokit.gateway.plugin_files as plugin_files
 from neurokit.gateway.plugin import register_app
+from neurokit.gateway.profile import PLUGIN_NAME
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
 _SESSION = "session-1"
@@ -40,7 +41,7 @@ people = "people.toml"
 data_dir = "data"
 model = "sample-model"
 
-[hermes.chat_apps.discord]
+[gateway.chat_apps.discord]
 token_env = "SAMPLE_BOT_TOKEN"
 """
 
@@ -403,6 +404,20 @@ class TestRegisterApp:
         path, description = ctx.skills["notes"]
         assert path == _SAMPLE_APP / "skills" / "notes" / "SKILL.md"
         assert description.startswith("How to keep")
+
+    def test_plugin_yaml_name_matches_plugin_name(self):
+        """The name line in plugin.yaml equals PLUGIN_NAME.
+
+        The profile enables the plugin by PLUGIN_NAME, and Hermes loads it
+        by the manifest's name. A mismatch fails silently, since Hermes
+        then finds no plugin to enable.
+        """
+        manifest = Path(plugin_files.__file__).with_name("plugin.yaml")
+        lines = manifest.read_text().splitlines()
+
+        names = [line for line in lines if line.startswith("name:")]
+
+        assert names == [f"name: {PLUGIN_NAME}"]
 
     def test_failed_register_blocks_all_but_readers(self, tmp_path):
         """When the app does not load, only the skill readers pass.

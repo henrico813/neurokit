@@ -44,7 +44,7 @@ people = "people.toml"
 data_dir = "data"
 model = "sample-model"
 
-[hermes.chat_apps.discord]
+[gateway.chat_apps.discord]
 token_env = "SAMPLE_BOT_TOKEN"
 """
 _FAKE_HERMES = """#!PYTHON
@@ -88,7 +88,9 @@ def _write_install(folder: Path) -> Path:
     return install
 
 
-def _add_other_chat_app(tmp_path, monkeypatch, second_id):
+def _add_other_chat_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second_id: str
+) -> None:
     """Sets up a chat app that has table entries and no Discord settings."""
     monkeypatch.setitem(
         CHAT_APPS,
@@ -111,8 +113,9 @@ def _add_other_chat_app(tmp_path, monkeypatch, second_id):
         ),
     )
     _write_fake_hermes(tmp_path)
-    install = _write_install(tmp_path)
-    install.write_text(_INSTALL.replace("discord", "otherchat"))
+    (tmp_path / "install.toml").write_text(
+        _INSTALL.replace("discord", "otherchat")
+    )
     (tmp_path / "people.toml").write_text(
         _PEOPLE.replace("discord:111", "otherchat:bob").replace(
             "discord:222", f"otherchat:{second_id}"
@@ -250,7 +253,7 @@ class TestStart:
     def test_start_writes_chat_app_from_table(
         self, tmp_path, capsys, monkeypatch
     ):
-        """A chat app that only has table entries gets its .env and no Discord key.
+        """A chat app with only table entries gets its .env, no Discord key.
 
         A new chat app is a table entry with no code change, so an ID rule
         or a Discord-only setting kept outside the table would break it.
@@ -294,8 +297,8 @@ class TestStart:
         install.write_text(
             'format = 1\npeople = "people.toml"\ndata_dir = "data"\n'
             'model = "sample-model"\nmodel_url_env = "SAMPLE_MODEL_URL"\n\n'
-            '[hermes]\nmodel_key_env = "SAMPLE_MODEL_KEY"\n\n'
-            '[hermes.chat_apps.discord]\ntoken_env = "SAMPLE_BOT_TOKEN"\n'
+            '[gateway]\nmodel_key_env = "SAMPLE_MODEL_KEY"\n\n'
+            '[gateway.chat_apps.discord]\ntoken_env = "SAMPLE_BOT_TOKEN"\n'
         )
         monkeypatch.setenv("SAMPLE_MODEL_URL", "http://model.test/v1")
         monkeypatch.setenv("SAMPLE_MODEL_KEY", "sample-key")

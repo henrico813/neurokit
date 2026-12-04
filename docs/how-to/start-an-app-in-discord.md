@@ -76,22 +76,15 @@ $py -c 'import neurokit.gateway.plugin'
 neurokit app-provider --help
 ```
 
-The import prints nothing when it works, and the help lists a `start` line. When the shell does not find `neurokit`, run `$py -m neurokit.cli` in its place. When the import fails, or `start` is missing, install a neurokit release into that Python. Set `tag` to a release that has `start`, never to `main`:
+The import prints nothing when it works, and the help lists a `start` line. When the shell does not find `neurokit`, run `$py -m neurokit.cli` in its place.
 
-```sh
-tag=vX.Y.Z
-nk=github.com/henrico813/neurokit
-url=https://$nk/archive/$tag.tar.gz
-$py -m pip install "$url#subdirectory=python"
-```
+When the import fails, or `start` is missing, the Hermes image lacks a neurokit with `start`. Add neurokit to the image's build:
 
-Run the import line again. It fails on `fastmcp` only when the image lacks it; then install it too:
+- Install neurokit into the Python that runs `hermes`, from a release tag that has `start`, never from `main`.
+- Install `fastmcp` 4.1.1 or later, below 5, which the plugin needs.
+- Rebuild the image, start the new container and run the lines above again.
 
-```sh
-$py -m pip install 'fastmcp>=4.1.1,<5'
-```
-
-An install inside a running container is gone when the container is replaced. To keep it, add the same install to the image's Dockerfile.
+An install in the running container is lost when a new container starts from the image.
 
 ## Write people.toml
 
@@ -129,10 +122,10 @@ people = "~/.config/neurokit/people.toml"
 data_dir = "~/.local/state/sample-app"
 model = "vendor/model-name"
 
-[hermes]
+[gateway]
 model_key_env = "OPENROUTER_API_KEY"
 
-[hermes.chat_apps.discord]
+[gateway.chat_apps.discord]
 token_env = "NOTES_BOT_TOKEN"
 channels = ["333"]
 EOF

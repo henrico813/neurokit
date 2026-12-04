@@ -2,7 +2,7 @@
 
 This page puts a tool that holds a secret, such as a TV's key, in its own container behind `neurokit mcp`. The app reaches the tool only over HTTP with a token, so the secret never enters the agent's container, where the model works.
 
-The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. No app calls the server in this version; a later version wires the NeuroKit plugin in Hermes to make these calls.
+The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. No app calls the server in this version: the NeuroKit plugin in Hermes cannot make these calls yet, so `neurokit app-provider start` refuses an app that lists such a tool.
 
 ## How a call travels
 

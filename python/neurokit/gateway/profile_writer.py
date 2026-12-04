@@ -99,7 +99,7 @@ def _build_config(
         # A stranger's DM gets no answer, not a pairing code.
         "unauthorized_dm_behavior": "ignore",
     }
-    for name, chat_app in sorted(install.chat_apps.items()):
+    for name, chat_app in sorted(install.gateway.chat_apps.items()):
         config["platform_toolsets"][name] = ["skills", f"neurokit-{app.name}"]
         disabled.extend(CHAT_APPS[name].own_toolsets)
         admins = _list_bare_ids(people, name, admins_only=True)
@@ -127,20 +127,20 @@ def _build_model(install: InstallConfig) -> dict:
         "provider": "custom",
         "base_url": f"${{{install.model_url_env}}}",
     }
-    if install.model_key_env is not None:
-        model["api_key"] = f"${{{install.model_key_env}}}"
+    if install.gateway.model_key_env is not None:
+        model["api_key"] = f"${{{install.gateway.model_key_env}}}"
     return model
 
 
 def _build_env(install: InstallConfig, people: People) -> list[str]:
     """Returns .env's lines: bot tokens, allow lists, model URL and key."""
     lines = []
-    for name, chat_app in sorted(install.chat_apps.items()):
+    for name, chat_app in sorted(install.gateway.chat_apps.items()):
         token = _read_secret(chat_app.token_env)
         lines.append(f"{CHAT_APP_BLOCKS[name].token_env}={token}")
         allowed = _list_bare_ids(people, name, admins_only=False)
         lines.append(f"{CHAT_APPS[name].allow_list_env}={','.join(allowed)}")
-    for model_env in (install.model_url_env, install.model_key_env):
+    for model_env in (install.model_url_env, install.gateway.model_key_env):
         if model_env is not None:
             lines.append(f"{model_env}={_read_secret(model_env)}")
     return lines
@@ -164,7 +164,7 @@ def _check_people_ids(install: InstallConfig, people: People) -> None:
     """
     for platform_id, person in sorted(people.by_platform_id.items()):
         platform, _, bare_id = platform_id.partition(":")
-        if platform not in install.chat_apps:
+        if platform not in install.gateway.chat_apps:
             continue
         if not re.fullmatch(CHAT_APP_BLOCKS[platform].id_pattern, bare_id):
             raise ConfigError(
