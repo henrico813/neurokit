@@ -1,5 +1,6 @@
 # Checks lint, formatting, docstrings and tests, and runs serve in
-# Docker, on every pull request and push to main.
+# Docker, on every pull request and push to main. After all three pass on
+# main, the tag job tags a new version.
 name: ci
 
 on:
@@ -44,6 +45,7 @@ jobs:
           uv run --isolated --python 3.12 --with-editable "./python[mcp]"
           --with fastmcp==4.2.6 --with pydantic==2.14.4 --with pytest==9.1.1
           python -m pytest python/tests
+      - run: sh test/tag-version/run.sh
 
   # The Hermes image pins fastmcp 4.1.1 and mcp 2.0.0, below the mcp
   # extra's range, so this job installs those and runs the MCP server test.
@@ -71,3 +73,19 @@ jobs:
         with:
           persist-credentials: false
       - run: sh test/container/run.sh
+
+  # Tags v<version> from python/pyproject.toml when origin has no such tag.
+  tag:
+    if: github.event_name == 'push'
+    needs: [python, fastmcp-4-1, container]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The script pushes the tag with the credentials checkout keeps.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          sh .github/scripts/tag-version.sh
