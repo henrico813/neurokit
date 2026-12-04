@@ -147,7 +147,7 @@ read -rs OPENROUTER_API_KEY
 export NOTES_BOT_TOKEN OPENROUTER_API_KEY
 ```
 
-`start` copies these values into `.env` in the Hermes profile, a file only your user can read. The gateway reads them from there, and gets only PATH, HOME and LANG from your shell.
+`start` copies these values into `.env` in the Hermes profile, a file only your user can read. The gateway reads them from there, and gets only PATH, HOME and LANG from your shell. For an app with a tool behind an MCP server, `start` also passes that server's URL and token variables, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows.
 
 ## Check, then start
 
@@ -176,7 +176,7 @@ Hermes's `/yolo` command skips the approval message, so `clear_notes` is then re
 ## When start refuses
 
 - `hermes is not on PATH`: you ran `start` outside the Hermes container.
-- `tools behind an MCP server are not supported by start yet`: start runs only apps whose tools set `path`.
+- `runs behind an MCP server, which cannot ask for approval`: remove that command from `approve` in `app.toml`.
 - `model is not set; start needs one`: add `model` to `install.toml`.
 - `is unset or empty`: export the variable the line names in this shell, then start again.
 - `is not a profile neurokit wrote`: `hermes` in `data_dir` holds another program's files. Set `data_dir` to a new folder.

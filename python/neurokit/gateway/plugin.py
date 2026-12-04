@@ -2,28 +2,32 @@
 
 The plugin's ``register`` calls ``register_app`` once, when Hermes
 loads the plugin. Each tool body runs its command through the in-process
-server, on the plugin's own event loop thread. Read ``register_app``
-first, then ``make_tool_handler``.
+server or on the command's MCP server, on the plugin's own event loop
+thread. Read ``register_app`` first, then ``make_tool_handler``.
 """
 
 import asyncio
 import json
+import os
 import re
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Coroutine
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from neurokit.answer import NOT_SENT, Done, Fail
-from neurokit.app.app_runtime import load_app_brokers
+from neurokit.app.app_runtime import load_app_tools
 from neurokit.app.approvals import AskStore
 from neurokit.app.calls import Request, call_command
 from neurokit.app.config import load_app_config, load_install_config
 from neurokit.app.mcp_server import ToolSet, build_server
+from neurokit.app.server_calls import ServerTool, call_server_command
 from neurokit.app.state import StateStore
 from neurokit.gateway.asker import HermesAsker
 from neurokit.gateway.hooks import (
+    CallRecord,
     ServedApp,
     TurnStore,
     check_tool_call,
@@ -41,13 +45,20 @@ _UNCHECKED = {
     "write": NOT_SENT,
 }
 _DESCRIPTION = re.compile(r"^description:(.*)$", re.MULTILINE)
+# The most a call to an MCP server may take. The server stops it sooner
+# when the command's own deadline_ms is shorter.
+_SERVER_CALL_SECONDS = 120
+# Returns the coroutine that runs one checked call for the request.
+_SendCall = Callable[[dict, Request, CallRecord], Coroutine[Any, Any, object]]
 
 
 def register_app(ctx: object, settings_path: Path) -> None:
     """Registers the app that settings.json names with Hermes's ctx.
 
     It registers each skill, each command as a tool, then the three hooks.
-    A config error raises, and the plugin's ``register`` then blocks tools.
+    A server's URL and token come from the gateway's environment, which
+    start fills. A config error raises, and the plugin's ``register`` then
+    blocks tools.
 
     Args:
         ctx: The Hermes plugin context that receives each registration.
@@ -58,20 +69,26 @@ def register_app(ctx: object, settings_path: Path) -> None:
     app_dir = Path(settings["app_dir"])
     app = load_app_config(app_dir / "app.toml")
     install = load_install_config(Path(settings["install"]))
-    tools = ToolSet(load_app_brokers(app_dir, app))
+    app_tools = load_app_tools(app_dir, app, os.environ)
+    tools = ToolSet(app_tools.local_tools)
     loop = _start_loop_thread()
-    server = asyncio.run_coroutine_threadsafe(
-        _build_app_server(tools, install.data_dir / "kit.db"), loop
+    server, state = asyncio.run_coroutine_threadsafe(
+        _open_app_server(tools, install.data_dir / "kit.db"), loop
     ).result()
-    names = sorted(tools._commands)
+    definitions = {
+        name: tools._find_definition(name) for name in tools._commands
+    }
+    for name, server_tool in app_tools.server_commands.items():
+        definitions[name] = server_tool.commands[name]
+    names = sorted(definitions)
     skills = _find_skills(app_dir / app.skills)
     served = ServedApp(
         app_name=app.name,
         instructions=app.instructions,
         people_path=install.people,
-        titles={name: tools._find_definition(name)["title"] for name in names},
+        titles={name: definitions[name]["title"] for name in names},
         marked=frozenset(
-            name for name in names if tools._requires_approval(name)
+            name for name in tools._commands if tools._requires_approval(name)
         ),
         skill_names=tuple(name for name, _, _ in skills),
         turns=TurnStore(),
@@ -79,7 +96,14 @@ def register_app(ctx: object, settings_path: Path) -> None:
     for name, path, description in skills:
         ctx.register_skill(name, path, description)
     for name in names:
-        definition = tools._find_definition(name)
+        definition = definitions[name]
+        server_tool = app_tools.server_commands.get(name)
+        if server_tool is None:
+            send = partial(_send_in_process, name, server=server)
+        else:
+            send = partial(
+                _send_to_server, name, tool=server_tool, state=state
+            )
         ctx.register_tool(
             name=name,
             toolset=f"neurokit-{app.name}",
@@ -88,7 +112,7 @@ def register_app(ctx: object, settings_path: Path) -> None:
                 "description": definition["description"],
                 "parameters": definition["inputSchema"],
             },
-            handler=make_tool_handler(served, name, server=server, loop=loop),
+            handler=make_tool_handler(served, name, send=send, loop=loop),
             description=definition["description"],
         )
     # Hooks go last, so after a failed load the plugin's fallback hook is
@@ -104,7 +128,7 @@ def make_tool_handler(
     served: ServedApp,
     command: str,
     *,
-    server: "FastMCP",
+    send: _SendCall,
     loop: asyncio.AbstractEventLoop,
 ) -> Callable[..., str]:
     """Returns the Hermes tool body that runs command for the turn's person.
@@ -115,8 +139,8 @@ def make_tool_handler(
     Args:
         served: The app's ServedApp, which holds the stored turns.
         command: The name of the command that this tool body runs.
-        server: The in-process FastMCP server that runs the command.
-        loop: The event loop, on its own thread, that runs the command.
+        send: Starts the checked call, in process or on an MCP server.
+        loop: The event loop, on its own thread, that runs the call.
 
     Returns:
         The tool body. Hermes calls it with the arguments and gets JSON
@@ -150,9 +174,7 @@ def make_tool_handler(
             conversation=record.turn.conversation,
             way_in="chat",
         )
-        running = call_command(
-            command, args, request, HermesAsker(record), server=server
-        )
+        running = send(args, request, record)
         try:
             result = asyncio.run_coroutine_threadsafe(running, loop).result()
         except Fail as failure:
@@ -171,6 +193,71 @@ def make_tool_handler(
     return run_command
 
 
+def _send_in_process(
+    command: str,
+    args: dict,
+    request: Request,
+    record: CallRecord,
+    *,
+    server: "FastMCP",
+) -> Coroutine[Any, Any, object]:
+    """Returns the call through the in-process server.
+
+    A marked command's ask is answered from the record's approval choice.
+
+    Args:
+        command: The name of the command to run.
+        args: The command's arguments from the model.
+        request: Who asked, and through which platform.
+        record: The stored call, with its approval choice.
+        server: The in-process FastMCP server that runs the command.
+
+    Returns:
+        The coroutine that runs the call; it gives the result or raises
+        Fail.
+    """
+    return call_command(
+        command, args, request, HermesAsker(record), server=server
+    )
+
+
+def _send_to_server(
+    command: str,
+    args: dict,
+    request: Request,
+    record: CallRecord,
+    *,
+    tool: ServerTool,
+    state: StateStore,
+) -> Coroutine[Any, Any, object]:
+    """Returns the call to the command's MCP server, audited in state.
+
+    No server command is marked, so the record's choice goes unused. The
+    call gets at most ``_SERVER_CALL_SECONDS``.
+
+    Args:
+        command: The name of the command to run.
+        args: The command's arguments from the model.
+        request: Who asked, and through which platform; sent to the
+            server.
+        record: The stored call, unused here.
+        tool: The server's URL, token and commands.
+        state: kit.db's store, which gets the audit row.
+
+    Returns:
+        The coroutine that runs the call; it gives the result or raises
+        Fail.
+    """
+    return call_server_command(
+        command,
+        args,
+        request,
+        tool=tool,
+        deadline=time.monotonic() + _SERVER_CALL_SECONDS,
+        state=state,
+    )
+
+
 def _start_loop_thread() -> asyncio.AbstractEventLoop:
     """Runs a new event loop on a daemon thread and returns the loop.
 
@@ -187,23 +274,24 @@ def _start_loop_thread() -> asyncio.AbstractEventLoop:
     return loop
 
 
-async def _build_app_server(tools: ToolSet, db_path: Path) -> "FastMCP":
-    """Opens kit.db on the loop's thread and returns the server.
+async def _open_app_server(
+    tools: ToolSet, db_path: Path
+) -> tuple["FastMCP", StateStore]:
+    """Opens kit.db on the loop's thread; returns the server and its state.
 
-    register_app runs it on the calls thread, so kit.db's connections
-    open on the thread that later uses them.
+    Calls to MCP servers write their audit rows to the same state.
 
     Args:
-        tools: The app's tools, which the server exposes.
-        db_path: The kit.db file. Its folder is created when missing.
+        tools: The app's in-process commands.
+        db_path: The kit.db file.
 
     Returns:
-        The FastMCP server, with the state and ask stores attached.
+        The in-process FastMCP server and kit.db's store.
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    return build_server(
-        tools, state=StateStore(db_path), asks=AskStore(db_path)
-    )
+    state = StateStore(db_path)
+    server = build_server(tools, state=state, asks=AskStore(db_path))
+    return server, state
 
 
 def _find_skills(skills_dir: Path) -> list[tuple[str, Path, str]]:

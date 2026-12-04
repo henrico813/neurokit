@@ -4,17 +4,21 @@ start runs inside the Hermes container and runs Hermes's gateway as its
 child. Read ``start_app`` first, then ``run_gateway``.
 """
 
+import json
 import os
 import shutil
 import signal
 import subprocess
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import TYPE_CHECKING, TextIO
 
 from neurokit.app.config import (
     AppConfig,
     ConfigError,
     InstallConfig,
+    ToolRef,
     load_app_config,
     load_install_config,
     load_people,
@@ -22,6 +26,9 @@ from neurokit.app.config import (
 from neurokit.broker import Broker, Command
 from neurokit.gateway.profile_writer import write_profile
 from neurokit.tools import _RefusalError, load_tool_broker
+
+if TYPE_CHECKING:
+    from neurokit.app.server_calls import ServerTool
 
 _PROG = "neurokit app-provider start"
 _EXIT_REFUSAL = 1
@@ -53,7 +60,7 @@ def start_app(app_dir: Path, install_path: Path | None, stderr: TextIO) -> int:
         install_path = Path(install_path).expanduser()
         install = load_install_config(install_path)
         people = load_people(install.people)
-        load_app_brokers(app_dir, app)
+        load_app_tools(app_dir, app, os.environ)
         _check_model(install_path, install)
     except ConfigError as error:
         return _refuse(str(error), stderr)
@@ -75,19 +82,29 @@ def start_app(app_dir: Path, install_path: Path | None, stderr: TextIO) -> int:
         )
     except (ConfigError, OSError) as error:
         return _refuse(str(error), stderr)
-    return run_gateway(hermes, profile_dir)
+    server_names = [
+        name
+        for tool in app.tools
+        if tool.path is None
+        for name in (tool.server_url_env, tool.server_token_env)
+    ]
+    return run_gateway(hermes, profile_dir, server_names)
 
 
-def run_gateway(hermes: str, profile_dir: Path) -> int:
+def run_gateway(
+    hermes: str, profile_dir: Path, passed_names: Iterable[str] = ()
+) -> int:
     """Runs ``hermes gateway run`` on the profile; returns its exit code.
 
-    The child gets only PATH, HOME, LANG and HERMES_HOME, and SIGTERM and
-    SIGINT pass on to it. A child killed by signal N gives 128 + N.
+    The child gets only PATH, HOME, LANG, HERMES_HOME and each variable in
+    passed_names. SIGTERM and SIGINT pass on to it.
 
     Args:
         hermes: The path of the hermes program.
         profile_dir: The Hermes profile folder, passed to the child as
             HERMES_HOME.
+        passed_names: More variables the child gets when they are set,
+            such as an MCP server's URL and token variables.
 
     Returns:
         The child's exit code, or 128 plus the signal number when a signal
@@ -97,7 +114,7 @@ def run_gateway(hermes: str, profile_dir: Path) -> int:
         "PATH": os.environ.get("PATH", os.defpath),
         "HERMES_HOME": str(profile_dir),
     }
-    for name in ("HOME", "LANG"):
+    for name in ("HOME", "LANG", *passed_names):
         if name in os.environ:
             env[name] = os.environ[name]
     # Its own process group, so a Ctrl-C in the terminal reaches the
@@ -130,31 +147,54 @@ def run_gateway(hermes: str, profile_dir: Path) -> int:
     return 128 - code if code < 0 else code
 
 
-def load_app_brokers(app_dir: Path, app: AppConfig) -> list[Broker]:
-    """Loads the app's in-process tools, with app.toml's approve marks.
+@dataclass(frozen=True)
+class AppTools:
+    """The app's in-process tools and its commands behind MCP servers.
 
-    Each name in approve, such as ``clear_notes``, marks that command for
+    ``server_commands`` maps each such command, such as ``open_link``, to
+    the server tool that runs it.
+    """
+
+    local_tools: list[Broker]
+    server_commands: Mapping[str, "ServerTool"]
+
+
+def load_app_tools(
+    app_dir: Path, app: AppConfig, environ: Mapping[str, str]
+) -> AppTools:
+    """Loads the app's tools, with app.toml's approve marks.
+
+    A tool behind an MCP server loads from its tools file. Each name in
+    approve, such as ``clear_notes``, marks that in-process command for
     approval.
 
     Args:
         app_dir: The app folder that holds app.toml and the tool files.
         app: The parsed app.toml.
+        environ: The variables that hold each server's URL and token.
 
     Returns:
-        One Broker for each tool, in app.toml order.
+        The in-process tools, in app.toml order, and each command behind
+        an MCP server.
 
     Raises:
-        ConfigError: A tool is behind an MCP server, a tool file does not
-            load, or an approve name is no command.
+        ConfigError: A tool does not load, two tools share a command name,
+            or an approve name is no in-process command.
     """
     app_toml = app_dir / "app.toml"
     brokers = []
+    server_commands: dict[str, ServerTool] = {}
     for index, tool in enumerate(app.tools):
         if tool.path is None:
-            raise ConfigError(
-                f"{app_toml}: tools.{index}: tools behind an MCP server are "
-                "not supported by start yet"
-            )
+            server_tool = _load_server_tool(app_dir, index, tool, environ)
+            for name in server_tool.commands:
+                if name in server_commands:
+                    raise ConfigError(
+                        f"{app_toml}: tools.{index}: {name} is in an "
+                        "earlier tool too; rename one"
+                    )
+                server_commands[name] = server_tool
+            continue
         try:
             brokers.append(load_tool_broker(app_dir / tool.path))
         except _RefusalError as error:
@@ -162,16 +202,59 @@ def load_app_brokers(app_dir: Path, app: AppConfig) -> list[Broker]:
     unknown = set(app.approve)
     for broker in brokers:
         for name, command in broker.commands.items():
+            if command.function.__name__ in server_commands:
+                raise ConfigError(
+                    f"{app_toml}: {command.function.__name__} is in process "
+                    "and behind an MCP server; rename one"
+                )
             if command.function.__name__ in app.approve:
                 settings = {**command.settings, "approval": True}
                 broker.commands[name] = Command(command.function, settings)
                 unknown.discard(command.function.__name__)
+    on_server = sorted(unknown & server_commands.keys())
+    if on_server:
+        raise ConfigError(
+            f"{app_toml}: approve: {', '.join(on_server)} runs behind an "
+            "MCP server, which cannot ask for approval"
+        )
     if unknown:
         raise ConfigError(
             f"{app_toml}: approve: no command is named "
             f"{', '.join(sorted(unknown))}"
         )
-    return brokers
+    return AppTools(local_tools=brokers, server_commands=server_commands)
+
+
+def _load_server_tool(
+    app_dir: Path, index: int, tool: ToolRef, environ: Mapping[str, str]
+) -> "ServerTool":
+    """Loads one server entry of app.toml.
+
+    Args:
+        app_dir: The app folder that holds app.toml.
+        index: The entry's place in app.toml's tools, named in errors.
+        tool: The entry, with its tools file and variable names.
+        environ: The variables that hold the server's URL and token.
+
+    Returns:
+        The server's URL, token and commands.
+
+    Raises:
+        ConfigError: The tools file is missing or malformed, or a variable
+            is unset or empty. The message names the tools entry.
+    """
+    # Imported here, so check and init run without the mcp extra.
+    from neurokit.app.server_calls import load_server_tool
+
+    where = f"{app_dir / 'app.toml'}: tools.{index}"
+    try:
+        return load_server_tool(tool, app_dir, environ)
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ConfigError(
+            f"{where}: {tool.tools_file} is not a tools file"
+        ) from error
+    except (OSError, ValueError) as error:
+        raise ConfigError(f"{where}: {error}") from error
 
 
 def _check_model(install_path: Path, install: InstallConfig) -> None:
