@@ -86,6 +86,8 @@ Any other pairing reaches the caller as `change-unknown`: a plain return value, 
 
 `python -m neurokit manifest greeter manifest.json` imports the module `greeter` and writes its manifest. Commit the file next to the code. If a type hint has no place in the manifest, such as `Field(pattern=...)`, the command prints one line naming the parameter and writes no file.
 
+`neurokit tools greeter.py` writes `greeter.tools.json`, the tools file an app reads, from the same module. It also needs a `title` on each command, such as `@broker.command(title="Greet someone", ...)`, and refuses a command without one.
+
 In the broker container, `neurokit serve manifest.json` runs `python3 -m neurokit handle greeter` for each request. So `python3` must have this library installed and must be able to import `greeter`, for example from the folder `serve` starts in or through `PYTHONPATH`.
 
 `serve` listens on `0.0.0.0:8080` by default. `neurokit serve --listen 127.0.0.1:9000 manifest.json` listens on another address. Port 0 takes a free port, which the `serve_start` log entry shows as `addr`.
@@ -167,6 +169,10 @@ In the image, run `uv init --bare` and `uv add` the library, then put the enviro
 Manifests and handler programs do not change. Scripts that call `run` or `serve` need two dashes on each flag, so `-listen` becomes `--listen`. A flag value that starts with `-` goes after an equals sign, as in `--name=-x`.
 
 To go back, run the Install commands of `docs/how-to/write-a-python-tool.md` at tag `v0.1.0`; nothing else moves back.
+
+## Agent skills
+
+The [skills](skills/README.md) folder holds skills that help a coding agent build an app on neurokit: wrap a tool, keep its secret, start a Discord bot, host the app and find out why it won't start. Its README says which skill to load for each task and how an app's repository installs them.
 
 ## Development
 
