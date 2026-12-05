@@ -62,6 +62,8 @@ TV_API=http://192.0.2.10:8080
 chmod 600 .env
 ```
 
+Keep `.env` out of Git by adding it to `.gitignore`. Commit a `.env.example` instead, with each name and an empty value, so the next admin knows what to fill in.
+
 ## Write compose.yaml
 
 ```yaml
