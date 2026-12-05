@@ -144,7 +144,7 @@ def _build_config(
         for key in CHAT_APPS[name].admin_keys:
             _set_key(config, key, admins)
         block = dict(CHAT_APP_BLOCKS[name].config)
-        channels = _list_channels(name, chat_app)
+        channels = _list_channels(name, chat_app, people)
         if channels:
             block["allowed_channels"] = channels
         config[name] = block
@@ -153,16 +153,20 @@ def _build_config(
     return config
 
 
-def _list_channels(name: str, chat_app: ChatAppInstall) -> list[str]:
-    """Returns the sorted channel IDs from channels and channels_env.
+def _list_channels(
+    name: str, chat_app: ChatAppInstall, people: People
+) -> list[str]:
+    """Returns the sorted channel IDs where the bot answers.
 
-    _check_app has refused an unset channels_env before start gets here.
-    No message repeats the variable's value, which a mistyped name could
-    point at a secret.
+    A format 2 people file's registered places replace channels and
+    channels_env. _check_app has refused an unset channels_env before
+    start gets here. No message repeats the variable's value, which a
+    mistyped name could point at a secret.
 
     Args:
         name: The chat app's name, such as ``discord``.
         chat_app: The chat app's install.toml table.
+        people: The parsed people file.
 
     Returns:
         Every channel ID, sorted, or an empty list for none.
@@ -171,6 +175,8 @@ def _list_channels(name: str, chat_app: ChatAppInstall) -> list[str]:
         ConfigError: When an item of the variable is not a valid ID on
             that chat app, such as "*" or an empty item.
     """
+    if people.places is not None:
+        return sorted(people.places)
     channels = set(chat_app.channels)
     if chat_app.channels_env is not None:
         items = os.environ[chat_app.channels_env].split(",")
@@ -214,9 +220,9 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
     """Returns .env's lines: bot tokens, allow lists, model URL and key.
 
     A chat app with channels also gets its first channel ID, in text
-    order, as Hermes's home channel, whether it comes from channels or
-    channels_env. write_profile calls it before any
-    file is written, so a refused secret or channel stops the write.
+    order, as Hermes's home channel, whether it comes from channels,
+    channels_env or a format 2 file's places. write_profile calls it
+    before any file is written, so a refused secret or channel stops the write.
 
     Args:
         install: The parsed install.toml.
@@ -234,7 +240,7 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
         lines.append(f"{CHAT_APP_BLOCKS[name].token_env}={token}")
         allowed = _list_bare_ids(people, name, admins_only=False)
         lines.append(f"{CHAT_APPS[name].allow_list_env}={','.join(allowed)}")
-        channels = _list_channels(name, chat_app)
+        channels = _list_channels(name, chat_app, people)
         if channels:
             home = channels[0]
             if "\n" in home or "\r" in home:

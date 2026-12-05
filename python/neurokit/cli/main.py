@@ -15,11 +15,15 @@ USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
        neurokit app-provider start <app folder> [--install <file>]
        neurokit app-provider write-people <people file>
            --chat-app <name> --ids-env <VAR>
+       neurokit auth place <app folder> [--install <file>]
+       neurokit auth grant <app folder> [--name <name>] [--install <file>]
+       neurokit auth admin <app folder> <name> [--install <file>]
        neurokit serve|run|call|help|health <manifest> ...
        neurokit tools <module file>
        neurokit mcp --port <n> --token-env <VAR> [--host <addr>] <tool file>...
 
 app-provider  app provider mode: set up, check or start an app, or write people
+auth          at a terminal, pick a bot's places and add its people by proof
 serve         start a broker, which runs a tool's commands for callers
 run           send one command to a broker, with flags
 call          send one command to a broker, with JSON arguments
@@ -57,6 +61,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             from neurokit.app.app_provider import main as run_app_provider
 
             return run_app_provider(args[1:], sys.stdout, sys.stderr)
+        case "auth":
+            from neurokit.app.auth_commands import main as run_auth
+
+            return run_auth(args[1:], sys.stdin, sys.stdout, sys.stderr)
         case "serve":
             from neurokit.cli.serve import run_serve_command
 

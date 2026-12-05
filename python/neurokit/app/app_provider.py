@@ -27,6 +27,7 @@ from neurokit.app.config import (
     load_app_config,
     load_install_config,
     load_people,
+    read_people_format,
 )
 from neurokit.cli.flags import FlagError, FlagParser
 from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS
@@ -82,6 +83,8 @@ variable VAR holds, such as 111,222. The first ID becomes the admin
 and the others users, each named <chat app>-<id>, such as discord-111.
 Replaces the file, so a container can run it before each start.
 Refuses an unset or empty VAR, and an ID the chat app cannot have.
+Replaces only a format 1 people file, never one that neurokit auth
+wrote or one it cannot read.
 A refused list writes nothing."""
 
 # The starting files init writes; the admin edits them afterwards. Each
@@ -329,6 +332,17 @@ def _run_write_people(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
         print(f"{_WRITE_PEOPLE_PROG}: {error}", file=stderr)
         return _EXIT_REFUSAL
     people_path = flags.people.expanduser()
+    people_format = read_people_format(people_path)
+    # type() rather than ==, since True == 1 and 1.0 == 1 in Python.
+    is_format_1 = type(people_format) is int and people_format == 1
+    if people_path.exists() and not is_format_1:
+        print(
+            f"{_WRITE_PEOPLE_PROG}: [no-id-input] {people_path} is not a "
+            "format 1 people file, such as one neurokit auth wrote; take "
+            "write-people out of the gateway's start command",
+            file=stderr,
+        )
+        return _EXIT_REFUSAL
     try:
         people_path.parent.mkdir(parents=True, exist_ok=True)
         people_path.write_text(

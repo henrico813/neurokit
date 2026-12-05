@@ -404,6 +404,40 @@ class TestWritePeople:
         )
         assert people.read_text() == _PEOPLE
 
+    def test_refuses_format_2_file_keeping_it(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A people file that neurokit auth wrote is never replaced.
+
+        A start command that still runs write-people would otherwise wipe
+        every proven registration and bring typed IDs back at each start.
+        """
+        monkeypatch.setenv("BOT_USER_IDS", "111")
+        people = tmp_path / "people.toml"
+        people.write_text("format = 2\n")
+
+        code = main.main(_write_people_args(people))
+
+        assert code == 1
+        assert "[no-id-input]" in capsys.readouterr().err
+        assert people.read_text() == "format = 2\n"
+
+    def test_keeps_file_it_cannot_read(self, tmp_path, capsys, monkeypatch):
+        """A people file whose TOML a hand edit broke is never replaced.
+
+        Such a file may hold proven registrations, which a replacement
+        would wipe with no line in the log.
+        """
+        monkeypatch.setenv("BOT_USER_IDS", "111")
+        people = tmp_path / "people.toml"
+        people.write_text("format = 2\n[bot\n")
+
+        code = main.main(_write_people_args(people))
+
+        assert code == 1
+        assert "[no-id-input]" in capsys.readouterr().err
+        assert people.read_text() == "format = 2\n[bot\n"
+
     def test_refusal_names_item_not_value(self, tmp_path, capsys, monkeypatch):
         """The refusal line names the item's place, never its value.
 
