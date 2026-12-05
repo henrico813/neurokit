@@ -41,6 +41,32 @@ class ServerTool:
     commands: Mapping[str, dict]
 
 
+@dataclass(frozen=True)
+class ReturnedFile:
+    """One file a command returned, as ``neurokit mcp`` checked it.
+
+    ``path`` is relative to the server's output folder, such as
+    ``req-0123456789abcdef/page.txt``. The server read ``size``, in bytes,
+    and ``sha256`` from the file itself.
+    """
+
+    path: str
+    name: str
+    size: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class FilesReply:
+    """A command's result and the files it returned beside it.
+
+    call_server_command returns one for a reply that carries files.
+    """
+
+    result: object
+    files: tuple[ReturnedFile, ...]
+
+
 def load_server_tool(
     ref: ToolRef, app_dir: Path, environ: Mapping[str, str]
 ) -> ServerTool:
@@ -88,10 +114,10 @@ async def call_server_command(
     """Runs a command on its server for the asking person, or raises Fail.
 
     deadline is a ``time.monotonic()`` value, and the server gets the
-    time left. A mutating command's result comes back as Done. Each
-    mutating call writes one audit row, even when refused or lost. So
-    does a call whose reply carries a write, since the tools file can be
-    older than the server's.
+    time left. A mutating command's result comes back as Done, and a
+    result with files as FilesReply. Each mutating call writes one audit
+    row, even when refused or lost. So does a call whose reply carries a
+    write, since the tools file can be older than the server's.
 
     Args:
         command: The tools file name of the command, such as add_note.
@@ -104,7 +130,8 @@ async def call_server_command(
         clock: Returns the current time in seconds, for the audit row.
 
     Returns:
-        The command's result, as Done when its reply carries a write.
+        The command's result, as Done when its reply carries a write, or
+        as FilesReply when it carries files.
 
     Raises:
         Fail: When no command has the name, or the call fails. Its code
@@ -164,7 +191,8 @@ async def _send_call(
         mutating: True when the command changes state.
 
     Returns:
-        The command's result, as Done when its reply carries a write.
+        The command's result, as Done when its reply carries a write, or
+        as FilesReply when it carries files.
 
     Raises:
         Fail: When the deadline passed before the call was sent, the server
@@ -230,6 +258,9 @@ async def _send_call(
                 write=UNKNOWN,
             )
         raise _to_fail(result.content, content)
+    if "files" in content:
+        files = tuple(ReturnedFile(**entry) for entry in content["files"])
+        return FilesReply(content["result"], files)
     if "write" in content:
         return Done(content["result"], write=content["write"])
     return content["result"]

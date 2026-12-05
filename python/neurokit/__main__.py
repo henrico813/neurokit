@@ -2,7 +2,8 @@
 
 The manifest tells serve to run ``handle`` once per request and
 ``check`` once at start. ``neurokit mcp`` runs ``handle-file`` once per
-call, with the tool's file path instead of a module name.
+call, with the tool's file path instead of a module name, and puts the
+call's caller in NEUROKIT_CALL.
 """
 
 import importlib
@@ -12,7 +13,9 @@ import sys
 from pathlib import Path
 
 from neurokit.answer import answer_request
+from neurokit.app.state import ScopedState
 from neurokit.broker import Broker
+from neurokit.context import Call
 from neurokit.manifest import build_manifest
 from neurokit.tools import load_tool_broker
 
@@ -53,13 +56,32 @@ def main(argv):
         case ["handle-file", path]:
             # The answer pipe stays out of the tool's programs, as for handle.
             os.set_inheritable(3, False)
-            answer_request(load_tool_broker(Path(path)))
+            answer_request(load_tool_broker(Path(path)), read_call_from_env())
         case ["check", module_name]:
             check_function = find_broker(module_name).check_function
             if check_function:
                 check_function()
         case _:
             sys.exit(USAGE)
+
+
+def read_call_from_env():
+    """Returns the Call that ``neurokit mcp`` wrote to NEUROKIT_CALL.
+
+    The Call keeps no tool state, since ``neurokit mcp`` serves no tool
+    that sets state.
+
+    Returns:
+        The Call with the caller's person, app, conversation and way in,
+        and the call's output folder or None.
+    """
+    fields = json.loads(os.environ["NEUROKIT_CALL"])
+    output_dir = fields.pop("output_dir")
+    return Call(
+        **fields,
+        state=ScopedState(None, None),
+        output_dir=None if output_dir is None else Path(output_dir),
+    )
 
 
 def find_broker(module_name):

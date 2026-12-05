@@ -179,7 +179,8 @@ def load_app_tools(
 
     Raises:
         ConfigError: A tool does not load, two tools share a command name,
-            or an approve name is no in-process command.
+            an in-process command returns files, or an approve name is no
+            in-process command.
     """
     app_toml = app_dir / "app.toml"
     brokers = []
@@ -206,6 +207,11 @@ def load_app_tools(
                 raise ConfigError(
                     f"{app_toml}: {command.function.__name__} is in process "
                     "and behind an MCP server; rename one"
+                )
+            if command.settings["returns_files"]:
+                raise ConfigError(
+                    f"{app_toml}: {command.function.__name__} returns files, "
+                    "so it must run behind an MCP server"
                 )
             if command.function.__name__ in app.approve:
                 settings = {**command.settings, "approval": True}

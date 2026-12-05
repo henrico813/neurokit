@@ -4,6 +4,7 @@ Read ``Call`` first.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, Protocol
 
 # Only "chat" is set so far; "schedule" and "operator" are reserved.
@@ -14,10 +15,13 @@ WayIn = Literal["chat", "schedule", "operator"]
 class Call:
     """Who asked, through which ``way_in``, and the command's tool state.
 
-    ``way_in`` is chat, schedule or operator.
+    ``way_in`` is chat, schedule or operator. ``output_dir`` is the
+    folder ``neurokit mcp`` made for this call of a ``returns_files``
+    command, and None for any other command.
 
-    An in-process command gets it through a parameter typed ``Call``,
-    which the app's FastMCP server fills in and the model never sees.
+    A command gets it through a parameter typed ``Call``, which the app's
+    FastMCP server or ``neurokit mcp`` fills in and the model never sees.
+    ``neurokit serve`` does not fill it in.
 
     Example::
 
@@ -32,6 +36,7 @@ class Call:
     conversation: str
     way_in: WayIn
     state: "ToolState"
+    output_dir: Path | None = None
 
 
 class ToolState(Protocol):
