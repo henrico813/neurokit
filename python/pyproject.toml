@@ -26,6 +26,7 @@ neurokit = "neurokit.cli.main:main"
 [tool.setuptools]
 packages = [
     "neurokit",
+    "neurokit.access",
     "neurokit.app",
     "neurokit.gateway",
     "neurokit.gateway.plugin_files",

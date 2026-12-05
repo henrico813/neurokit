@@ -30,6 +30,14 @@ ALLOWED = {
     ),
     "client": ("server.wire", "server.manifest_checks", "answer"),
     "cli": ("server", "client", "cli"),
+    # The access package imports nothing from neurokit.app, so the core
+    # loads no app code.
+    "access": (),
+    "access.facts": (),
+    "access.rules": ("access.facts",),
+    "access.people_file": (),
+    "access.register": ("access.facts", "access.people_file", "access.rules"),
+    "access.discord": ("access.facts",),
 }
 
 # cli.main imports these only inside its main function, so serve never
@@ -38,9 +46,9 @@ INSIDE_MAIN_ONLY = ("app", "cli.serve", "tools")
 
 
 def find_covered_modules():
-    """Returns every broker module as a dotted name plus its path."""
+    """Returns every covered module as a dotted name plus its path."""
     modules = []
-    for sub in ("server", "cli"):
+    for sub in ("server", "cli", "access"):
         folder = NEUROKIT_DIR / sub
         for path in sorted(folder.glob("*.py")):
             name = f"{sub}.{path.stem}" if path.stem != "__init__" else sub

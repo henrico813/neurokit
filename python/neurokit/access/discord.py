@@ -1,0 +1,247 @@
+"""Reports Discord facts through Discord's web API, with no access decisions.
+
+Python's standard library makes the requests. The adapter never sleeps.
+It raises ChatAppNoAnswer with the wait Discord asked for instead.
+"""
+
+import json
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from http.client import HTTPException
+from typing import Any
+
+from neurokit.access.facts import (
+    Account,
+    AccountKind,
+    Bot,
+    ChatAppNoAnswer,
+    Mark,
+    Place,
+    Proof,
+)
+
+_API_URL = "https://discord.com/api/v10"
+# Discord asks each bot to name itself in this User-Agent form.
+_USER_AGENT = "DiscordBot (https://github.com/henrico813/neurokit, 1)"
+# Message type 0 is a plain message, not a reply or a system message.
+_PLAIN_MESSAGE = 0
+# Channel types 0 and 5 are text and announcement channels.
+_TEXT_CHANNELS = {0, 5}
+# A Discord ID holds its creation time in milliseconds since 2015.
+_DISCORD_EPOCH_MS = 1_420_070_400_000
+# A token is printable ASCII with no space. http.client's error for any
+# other header value repeats the header, token and all.
+_TOKEN = re.compile(r"[!-~]+")
+
+
+class DiscordAdapter:
+    """Reports Discord facts and keeps the bot token out of every error."""
+
+    chat_app = "discord"
+
+    def __init__(self, token: str, api_url: str = _API_URL) -> None:
+        """Keeps the bot token for each request's Authorization header.
+
+        Spaces and line breaks around the token, as a token file may
+        end, are dropped.
+
+        Args:
+            token: The Discord bot token.
+            api_url: Discord's API root; tests pass a local fake server.
+        """
+        self._token = token.strip()
+        self._api_url = api_url
+        self._bot_id: str | None = None
+
+    def get_bot(self) -> Bot:
+        """Returns the bot that owns the token.
+
+        Returns:
+            The bot's Discord ID and username.
+        """
+        user = self._get("/users/@me")
+        with _expect_shape():
+            self._bot_id = user["id"]
+            return Bot(
+                chat_app="discord", id=user["id"], name=user["username"]
+            )
+
+    def list_places(self) -> list[Place]:
+        """Lists the text channels of each server the bot is in.
+
+        Discord leaves out channels the bot may not view.
+
+        Returns:
+            The channels, server by server, each with its server as parent.
+        """
+        places = []
+        with _expect_shape():
+            for guild in self._get("/users/@me/guilds"):
+                server = (guild["id"], guild["name"])
+                for channel in self._get(f"/guilds/{guild['id']}/channels"):
+                    if channel["type"] in _TEXT_CHANNELS:
+                        places.append(
+                            Place(channel["id"], channel["name"], *server)
+                        )
+        return places
+
+    def mark(self, place_id: str) -> Mark:
+        """Marks a channel's newest message, before the code is shown.
+
+        Args:
+            place_id: The channel's ID.
+
+        Returns:
+            A mark after the newest message, or after the channel's own
+            ID when it has none, since each message ID is newer.
+        """
+        newest = self._get(f"/channels/{place_id}/messages?limit=1")
+        with _expect_shape():
+            after = newest[0]["id"] if newest else place_id
+        return Mark(place_id=place_id, after=after)
+
+    def read_proofs(self, mark: Mark) -> list[Proof]:
+        """Returns the messages after the mark that mention the bot.
+
+        One read returns at most the 100 messages after the mark.
+
+        Args:
+            mark: The mark taken before the code was shown.
+
+        Returns:
+            The messages, oldest first.
+        """
+        if self._bot_id is None:
+            self.get_bot()
+        bot_id = self._bot_id
+        mention = re.compile(rf"<@!?{bot_id}>")
+        messages = self._get(
+            f"/channels/{mark.place_id}/messages?after={mark.after}&limit=100"
+        )
+        with _expect_shape():
+            return [
+                _to_proof(message, mark.place_id, mention)
+                for message in sorted(messages, key=lambda m: int(m["id"]))
+                if any(user["id"] == bot_id for user in message["mentions"])
+            ]
+
+    def _get(self, path: str) -> Any:
+        """Sends one GET request and returns Discord's JSON answer.
+
+        Args:
+            path: The path under the API root, with its query.
+
+        Returns:
+            The decoded JSON.
+
+        Raises:
+            ChatAppNoAnswer: When Discord refuses, fails, asks to wait or
+                gives no answer, or when the token cannot be sent.
+        """
+        if not _TOKEN.fullmatch(self._token):
+            raise ChatAppNoAnswer(
+                "the bot token is empty or holds a space, a line break or "
+                "a character outside ASCII"
+            )
+        request = urllib.request.Request(
+            self._api_url + path,
+            headers={
+                "Authorization": f"Bot {self._token}",
+                "User-Agent": _USER_AGENT,
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as error:
+            message, wait = _read_error(error)
+            raise ChatAppNoAnswer(message, wait) from error
+        except (OSError, HTTPException, ValueError) as error:
+            raise ChatAppNoAnswer(
+                f"no answer from Discord: {error}"
+            ) from error
+
+
+@contextmanager
+def _expect_shape() -> Iterator[None]:
+    """Raises ChatAppNoAnswer when a Discord answer lacks a field or type.
+
+    Yields:
+        Nothing; the block reads fields from Discord's answer.
+
+    Raises:
+        ChatAppNoAnswer: When the block raises KeyError, TypeError or
+            ValueError.
+    """
+    try:
+        yield
+    except (KeyError, TypeError, ValueError) as error:
+        raise ChatAppNoAnswer(
+            f"Discord answered in an unexpected shape: {error!r}"
+        ) from error
+
+
+def _read_error(error: urllib.error.HTTPError) -> tuple[str, float | None]:
+    """Returns Discord's reason for an error answer, and any asked wait.
+
+    Discord's error body holds a message, such as Missing Access. A rate
+    limit's body also holds retry_after in seconds; any other value counts
+    as no wait.
+
+    Args:
+        error: Discord's answer with an error status.
+
+    Returns:
+        The message for ChatAppNoAnswer, and the wait in seconds or None.
+    """
+    try:
+        body = json.load(error)
+    except (OSError, ValueError):
+        body = None
+    if not isinstance(body, dict):
+        body = {}
+    reason = body.get("message", error.reason)
+    wait = body.get("retry_after") if error.code == 429 else None
+    message = f"Discord answered {error.code}: {reason}"
+    # type() rather than isinstance(), since True is an int in Python.
+    if type(wait) not in (int, float):
+        return message, None
+    return message, float(wait)
+
+
+def _to_proof(
+    message: dict[str, Any], place_id: str, mention: re.Pattern[str]
+) -> Proof:
+    """Returns one Discord message as a proof.
+
+    A webhook's message has a webhook_id and a bot account has bot set,
+    so both count as bots.
+
+    Args:
+        message: A message object from Discord.
+        place_id: The channel the message was read from.
+        mention: Matches the bot's mention in the message text.
+
+    Returns:
+        The proof.
+    """
+    author = message["author"]
+    milliseconds = (int(author["id"]) >> 22) + _DISCORD_EPOCH_MS
+    is_bot = message.get("webhook_id") is not None or author.get("bot", False)
+    account = Account(
+        id=author["id"],
+        shown_name=author["username"],
+        kind=AccountKind.BOT if is_bot else AccountKind.PERSON,
+        created=datetime.fromtimestamp(milliseconds / 1000, UTC),
+    )
+    return Proof(
+        account=account,
+        place_id=place_id,
+        text=mention.sub("", message["content"]).strip(),
+        ordinary=message["type"] == _PLAIN_MESSAGE
+        and message.get("edited_timestamp") is None,
+    )

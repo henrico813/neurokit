@@ -1,0 +1,132 @@
+"""Facts that a chat app adapter reports to the access core.
+
+An adapter, such as ``discord.py``, only reports what the chat app says.
+``register.py`` and ``rules.py`` make every access decision.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import Protocol
+
+
+class AccountKind(Enum):
+    """Whether an account belongs to a person, a bot or an unknown sender."""
+
+    PERSON = "person"
+    BOT = "bot"  # Includes a webhook.
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class Bot:
+    """The bot identity reported by a chat app."""
+
+    chat_app: str
+    id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class Account:
+    """A chat account; ``created`` is None when the chat app does not say."""
+
+    id: str
+    shown_name: str
+    kind: AccountKind
+    created: datetime | None
+
+
+@dataclass(frozen=True)
+class Place:
+    """A place where the bot may answer, such as a channel in a server."""
+
+    id: str
+    name: str
+    parent_id: str | None
+    parent_name: str | None
+
+
+@dataclass(frozen=True)
+class Mark:
+    """A position in one place's message order, never a host clock time."""
+
+    place_id: str
+    after: str
+
+
+@dataclass(frozen=True)
+class Proof:
+    """A message that mentions the bot, as the chat app reports it.
+
+    ``text`` leaves out the bot's mention. ``ordinary`` is False for an
+    edited message, a reply or a system message, and None when the chat
+    app cannot tell.
+    """
+
+    account: Account
+    place_id: str
+    text: str
+    ordinary: bool | None
+
+
+class ChatAppNoAnswer(Exception):
+    """The chat app gave no usable answer, such as a refusal or a rate limit.
+
+    An adapter raises it instead of sleeping, so the caller decides
+    whether to wait.
+    """
+
+    def __init__(self, message: str, wait_seconds: float | None = None):
+        """Keeps the message and the wait the chat app asked for.
+
+        Args:
+            message: What went wrong, never holding the bot token.
+            wait_seconds: The asked wait in seconds, or None.
+        """
+        super().__init__(message)
+        self.wait_seconds = wait_seconds
+
+
+class Adapter(Protocol):
+    """Reports chat app facts; each method may raise ChatAppNoAnswer."""
+
+    chat_app: str
+
+    def get_bot(self) -> Bot:
+        """Returns the bot that owns the token.
+
+        Returns:
+            The bot.
+        """
+        ...
+
+    def list_places(self) -> list[Place]:
+        """Returns the places the bot can see.
+
+        Returns:
+            The places.
+        """
+        ...
+
+    def mark(self, place_id: str) -> Mark:
+        """Marks the place's newest message, before the code is shown.
+
+        Args:
+            place_id: The place to mark.
+
+        Returns:
+            The mark.
+        """
+        ...
+
+    def read_proofs(self, mark: Mark) -> list[Proof]:
+        """Returns the messages after the mark that mention the bot.
+
+        Args:
+            mark: The mark taken before the code was shown.
+
+        Returns:
+            The messages, oldest first.
+        """
+        ...
