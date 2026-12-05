@@ -6,6 +6,7 @@ It has four subcommands, ``check``, ``init``, ``start`` and
 """
 
 import contextlib
+import json
 import os
 import re
 from argparse import Namespace
@@ -155,6 +156,9 @@ def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
         return CheckReport((str(error),), ())
     refusals = _find_chat_app_problems(install_path, install, people)
     refusals += _find_server_problems(app_dir, app)
+    refusals += _find_output_folder_problems(
+        app_dir, app, install_path, install
+    )
     warnings = []
     size = len(app.instructions.encode())
     if size > _MAX_INSTRUCTIONS_BYTES:
@@ -794,4 +798,40 @@ def _find_server_problems(app_dir: Path, app: AppConfig) -> list[str]:
                     f"{app_dir / 'app.toml'}: tools.{index}: {name} is "
                     "unset or empty, so the app cannot reach its MCP server"
                 )
+    return problems
+
+
+def _find_output_folder_problems(
+    app_dir: Path, app: AppConfig, install_path: Path, install: InstallConfig
+) -> list[str]:
+    """Returns a refusal for each files tool with no output folder.
+
+    The gateway finds a server tool's returned files only in the folder
+    that install.toml's ``tool_output_dirs`` names for it. A tools file
+    that cannot be read is skipped here, since start refuses it by name.
+
+    Args:
+        app_dir: The app folder that each tools file path is relative to.
+        app: The parsed app.toml.
+        install_path: The install.toml path, named in each line.
+        install: The parsed install.toml.
+
+    Returns:
+        One refusal line per tool, or an empty list.
+    """
+    problems = []
+    for tool in app.tools:
+        if tool.path is not None:
+            continue
+        try:
+            tools_file = json.loads((app_dir / tool.tools_file).read_text())
+            name = tools_file["tool"]
+            results = {entry["result"] for entry in tools_file["commands"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if "files" in results and name not in install.tool_output_dirs:
+            problems.append(
+                f"{install_path}: tool_output_dirs: {name} returns files but "
+                "has no output folder, so its files cannot reach the chat"
+            )
     return problems

@@ -8,6 +8,7 @@ An admin reads the audit rows with::
 import asyncio
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from neurokit.answer import Fail
@@ -37,29 +38,51 @@ CREATE TABLE IF NOT EXISTS audit (
     code TEXT,
     write TEXT
 )"""
+# One row per file a tool behind an MCP server returned. deleted_at is
+# NULL until the sweep deletes the file.
+_CREATE_RETURNED_FILES = """
+CREATE TABLE IF NOT EXISTS returned_files (
+    path TEXT PRIMARY KEY,
+    app TEXT NOT NULL,
+    person TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    returned_at REAL NOT NULL,
+    deleted_at REAL
+)"""
+# kit.db's user_version once its tables are created. Version 1 added
+# returned_files.
+_VERSION = 1
 
 
 class StateStore:
-    """Tool state and the audit rows, both in kit.db.
+    """Tool state, the audit rows and the returned files, all in kit.db.
 
     Use it from the event loop thread only, since a sqlite3 connection
     refuses other threads.
     """
 
     def __init__(self, db_path: Path) -> None:
-        """Opens kit.db and creates the tool_state and audit tables.
+        """Opens kit.db and creates its tables, after copying an older one.
 
         The tables are created only when missing, so reopening kit.db keeps
-        its rows.
+        its rows. A kit.db with tables and an older version is first copied
+        to ``kit.db.before-v1``, so a failed upgrade loses no row.
 
         Args:
             db_path: The kit.db file. sqlite3 creates it when it is missing.
         """
         self._db = sqlite3.connect(db_path)
         self._scope_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
+        version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        if version >= _VERSION:
+            return
+        _copy_before_upgrade(self._db, db_path)
         with self._db:
             self._db.execute(_CREATE_TOOL_STATE)
             self._db.execute(_CREATE_AUDIT)
+            self._db.execute(_CREATE_RETURNED_FILES)
+            self._db.execute(f"PRAGMA user_version = {_VERSION}")
 
     def lock_scope(
         self, tool: str, scope: StateScope, scope_key: str
@@ -159,12 +182,100 @@ class StateStore:
                 (now, app, person, command, label, code, write),
             )
 
+    def record_file(
+        self,
+        path: Path,
+        app: str,
+        person: str,
+        size: int,
+        sha256: str,
+        now: float,
+    ) -> None:
+        """Adds one returned file, so the sweep deletes it after an hour.
+
+        A path recorded again replaces its row, so its hour starts over.
+
+        Args:
+            path: The file's absolute path in the gateway's container.
+            app: The app whose call returned the file.
+            person: The person who asked for the call.
+            size: The file's size in bytes.
+            sha256: The file's sha256 hex digest, as the server read it.
+            now: The time the file came back, in seconds.
+        """
+        with self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO returned_files"
+                " VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                (str(path), app, person, size, sha256, now),
+            )
+
+    def find_old_files(self, cutoff: float) -> list[Path]:
+        """Returns each file returned at or before cutoff and not deleted.
+
+        The sweep deletes these files, oldest first.
+
+        Args:
+            cutoff: The latest return time to include, in seconds.
+
+        Returns:
+            The files' paths, oldest first.
+        """
+        rows = self._db.execute(
+            "SELECT path FROM returned_files"
+            " WHERE deleted_at IS NULL AND returned_at <= ?"
+            " ORDER BY returned_at",
+            (cutoff,),
+        ).fetchall()
+        return [Path(row[0]) for row in rows]
+
+    def mark_file_deleted(self, path: Path, now: float) -> None:
+        """Stores that the sweep deleted the file, so it is not swept again.
+
+        The row stays, so an admin can still see who was returned which
+        file.
+
+        Args:
+            path: The file's path, as record_file stored it.
+            now: The time of the deletion, in seconds.
+        """
+        with self._db:
+            self._db.execute(
+                "UPDATE returned_files SET deleted_at = ? WHERE path = ?",
+                (now, str(path)),
+            )
+
     def close(self) -> None:
         """Closes the connection to kit.db.
 
         Later calls on this store fail, since the connection is closed.
         """
         self._db.close()
+
+
+def _copy_before_upgrade(db: sqlite3.Connection, db_path: Path) -> None:
+    """Copies a kit.db that has tables to kit.db.before-v1, once.
+
+    A new kit.db has no tables, so it gets no copy. An existing copy is
+    never replaced, so it keeps the oldest rows.
+
+    Args:
+        db: The open connection to kit.db.
+        db_path: The kit.db file, whose folder gets the copy.
+    """
+    copy = db_path.with_name(f"{db_path.name}.before-v{_VERSION}")
+    tables = db.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table'"
+    ).fetchone()[0]
+    if tables == 0 or copy.exists():
+        return
+    # The copy gets its final name only when complete, so a crash midway
+    # leaves no partial copy that would stop the next try.
+    partial = copy.with_name(f"{copy.name}.tmp")
+    partial.unlink(missing_ok=True)
+    with closing(sqlite3.connect(partial)) as target:
+        db.backup(target)
+    partial.replace(copy)
 
 
 class ScopedState:

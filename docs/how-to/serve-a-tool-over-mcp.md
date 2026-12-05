@@ -283,6 +283,70 @@ A call the server cannot finish comes back as a refusal:
 - A call that passes its deadline gives `deadline-exceeded`. If a command that changes something had already started, its process is killed and the call gives `change-unknown`.
 - A server that drops the connection after the call went out gives `change-unknown` for a command that changes something, and `unexpected` for one that does not.
 
+## Send its files to the chat
+
+A tool that returns files, such as `fetch.py` above, needs one folder that both containers mount. The server writes each file there. The NeuroKit plugin in the gateway sends it with the reply to the turn that asked, and deletes it about an hour later.
+
+Make the folder beside `compose.yaml`, owned by the user that runs the gateway. `docker exec hermes id -u` prints that user's ID; this page uses 10000:
+
+```sh
+mkdir fetch-out
+sudo chown 10000:10000 fetch-out
+chmod 700 fetch-out
+```
+
+Mount the folder in both services. Run the server as the gateway's user, not `nobody`, so the gateway can delete what the server wrote:
+
+```yaml
+services:
+  fetch-server:
+    build: ./fetch-server
+    init: true
+    command:
+      - sh
+      - -c
+      - >-
+        FETCH_SERVER_TOKEN=$$(cat
+        /run/secrets/fetch_server_token)
+        exec setpriv --reuid=10000
+        --regid=10000 --clear-groups
+        neurokit mcp
+        --host 0.0.0.0 --port 8000
+        --token-env FETCH_SERVER_TOKEN
+        --output-dir /srv/fetch-out
+        fetch.py
+    secrets:
+      - fetch_server_token
+    volumes:
+      - ./fetch-out:/srv/fetch-out
+  hermes:
+    volumes:
+      - ./fetch-out:/srv/fetch-out
+```
+
+- Build `fetch-server` and make its token as for `tv-server` above, and keep the token file owned by the admin. User 10000 then cannot read it, just as `nobody` cannot.
+- Each call's process also runs as user 10000, so it can read the folder, which holds the files that other calls returned.
+
+Then name the folder in `install.toml`, as the gateway's container mounts it:
+
+```toml
+[tool_output_dirs]
+fetch = "/srv/fetch-out"
+```
+
+- The key is the tool's name, the first argument of its `Broker`. `start` lets Hermes send files only from these folders.
+- The check refuses a files tool that has no entry here, with a line such as `install.toml: tool_output_dirs: fetch returns files but has no output folder, so its files cannot reach the chat`.
+
+What the person and the model see:
+
+- Each file goes out only with the reply to the turn that asked for it. A file link that the model writes itself is taken out of the reply.
+- A file over NeuroKit's 20 MiB limit for Discord is not sent. The reply gets a line such as `clip.mp4 is 31.5 MiB, over NeuroKit's 20 MiB limit for Discord, so it was not sent.` instead.
+- The model sees each file's name and size, and whether it was sent, but never its path.
+
+The gateway lists each file in `kit.db` and deletes it within 10 minutes after it turns an hour old. It never deletes a file it did not list.
+
+At the first start with this version, a `kit.db` that already exists in `data_dir` is copied to `kit.db.before-v1` beside it. A new install gets no copy.
+
 ## Check it
 
 In the Hermes container, once its neurokit has this check, run it on the app folder. Until then, run it from a clone as the Install section of [Check an app](check-an-app.md) shows, with both variables set:

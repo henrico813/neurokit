@@ -1,11 +1,13 @@
 """The Hermes hooks that tie each tool call to a person in people.toml.
 
-Read ``remember_sender``, ``check_tool_call`` and ``record_human_choice``
-first, in the order Hermes calls them on a turn.
+Read ``remember_sender``, ``check_tool_call``, ``record_human_choice``
+and ``deliver_turn_files`` first, in the order Hermes calls them on a
+turn.
 """
 
 import hashlib
 import json
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -26,6 +28,10 @@ _APPROVED_CHOICES = frozenset({"once", "session", "always"})
 _OUTSIDE_APP = "Only the app's tools can be used here."
 _SKILL_EDIT = "The app's skills cannot be edited."
 _NOT_LISTED = "The person who sent this message is not on the app's list."
+# Hermes sends the file that a MEDIA tag names, in any letter case.
+_MEDIA_TAG = re.compile(r"MEDIA:\s*\S+", re.IGNORECASE)
+# Hermes sends the model's own text when the hook returns an empty one.
+_LINK_REMOVED = "A file link was taken out of this reply."
 
 
 @dataclass(frozen=True)
@@ -58,7 +64,10 @@ class CallRecord:
 
 
 class TurnStore:
-    """The turns and calls the hooks stored in the last hour.
+    """The turns and calls the hooks stored in the last hour, and reply lines.
+
+    A session's reply lines wait for its turn's end; the next turn's start
+    drops any left over.
 
     Hermes runs hooks and tool bodies on several agent threads, so each
     method holds one lock.
@@ -78,6 +87,7 @@ class TurnStore:
         self._lock = threading.Lock()
         self._turns: dict[str, tuple[float, TurnInfo]] = {}
         self._calls: dict[tuple[str, str, str], tuple[float, CallRecord]] = {}
+        self._reply_lines: dict[str, list[str]] = {}
 
     def add_turn(self, turn_id: str, turn: TurnInfo) -> None:
         """Stores the sender of the turn.
@@ -169,6 +179,33 @@ class TurnStore:
             found = self._calls.pop((session_id, command, args_digest), None)
         return None if found is None else found[1]
 
+    def add_reply_line(self, session_id: str, line: str) -> None:
+        """Queues a line for the end of the session's reply to this turn.
+
+        deliver_files queues one line per returned file.
+
+        Args:
+            session_id: The Hermes session whose reply gets the line.
+            line: The line, such as ``MEDIA:<path>`` or a too-big line.
+        """
+        with self._lock:
+            self._reply_lines.setdefault(session_id, []).append(line)
+
+    def take_reply_lines(self, session_id: str) -> list[str]:
+        """Removes and returns the session's queued lines, oldest first.
+
+        deliver_turn_files takes them for the reply, and remember_sender
+        drops them at a turn's start.
+
+        Args:
+            session_id: The Hermes session whose lines to take.
+
+        Returns:
+            The queued lines, or an empty list when none are queued.
+        """
+        with self._lock:
+            return self._reply_lines.pop(session_id, [])
+
     def _drop_old(self, now: float) -> None:
         """Drops each turn and call stored over _RECORD_SECONDS ago.
 
@@ -197,7 +234,8 @@ class ServedApp:
     """The one app the plugin serves, as the hooks and tool bodies see it.
 
     ``titles`` maps each command to its title, and ``marked`` holds the
-    commands that run only after an approval message.
+    commands that run only after an approval message. ``output_dirs``
+    are the tools' output folders, as mounted in the gateway.
     """
 
     app_name: str
@@ -207,6 +245,7 @@ class ServedApp:
     marked: frozenset[str]
     skill_names: tuple[str, ...]
     turns: TurnStore
+    output_dirs: tuple[Path, ...] = ()
 
 
 def remember_sender(
@@ -221,7 +260,9 @@ def remember_sender(
     """Stores the turn's person and returns the app's instructions.
 
     An unlisted sender gets None and no stored turn, so check_tool_call
-    blocks the turn's calls. Hermes ignores a block from this hook.
+    blocks the turn's calls. Hermes ignores a block from this hook. The
+    session's queued reply lines are dropped first, so a turn never
+    sends a file from an earlier turn.
 
     Args:
         served: The app's settings and turn store.
@@ -234,6 +275,7 @@ def remember_sender(
         A dict whose context key holds the app's instructions, or None
         for an unlisted sender.
     """
+    served.turns.take_reply_lines(session_id)
     person = find_person(served.people_path, platform, sender_id)
     if person is None:
         return None
@@ -327,6 +369,41 @@ def record_human_choice(
         return
     tool_call_id = pattern_key.removeprefix(_PATTERN_PREFIX)
     served.turns.record_choice(session_id, tool_call_id, outcome)
+
+
+def deliver_turn_files(
+    served: ServedApp,
+    *,
+    response_text: str,
+    session_id: str,
+    **_: object,
+) -> str | None:
+    """Adds this turn's file lines, removing the model's MEDIA tags and paths.
+
+    Hermes calls it once on each turn's final text and sends each file a
+    ``MEDIA:`` line names. Every ``MEDIA:`` tag and output folder path in
+    the model's text is removed first, so only lines that this session's
+    tool bodies queued can send a file.
+
+    Args:
+        served: The app's output folders and turn store.
+        response_text: The model's final text for the turn.
+        session_id: The Hermes session of the turn.
+
+    Returns:
+        The new text, or None when the text needs no change.
+    """
+    text = _MEDIA_TAG.sub("", response_text)
+    for folder in served.output_dirs:
+        # The profile lets Hermes send from the resolved folder, which a
+        # path through a symlink reaches too.
+        for spelling in {str(folder), str(folder.resolve())}:
+            text = re.sub(re.escape(spelling) + r"\S*", "", text)
+    lines = served.turns.take_reply_lines(session_id)
+    if text == response_text and not lines:
+        return None
+    parts = [text.strip(), *lines]
+    return "\n".join(part for part in parts if part) or _LINK_REMOVED
 
 
 def digest_call_args(args: Mapping[str, object]) -> str:
