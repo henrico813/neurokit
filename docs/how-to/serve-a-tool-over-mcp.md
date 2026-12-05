@@ -231,6 +231,35 @@ secrets:
 - The token lets its holder call any command as any person, so give it only to these two containers. Hermes gets it from `TV_SERVER_TOKEN` in the `.env` file, so put the same value there.
 - Compose fills each `${...}` from the shell or from a `.env` file beside `compose.yaml`. Keep that file readable only by the admin.
 
+## Give the server a folder of login files
+
+Some tools log in with files rather than one key, such as a saved session file and a client certificate. Keep those files in a folder beside `compose.yaml`, here `site-login`, and mount it read-only into the server's container only.
+
+The server and each call's process run as `nobody`, so give the folder to user 65534 and make it readable only by that user:
+
+```sh
+sudo chown -R 65534:65534 site-login
+sudo chmod -R u=rwX,go= site-login
+```
+
+Mount the folder in the server's service, and name it in a variable the tool reads:
+
+```yaml
+services:
+  site-server:
+    volumes:
+      - ./site-login:/run/site-login:ro
+    environment:
+      SITE_LOGIN_DIR: /run/site-login
+```
+
+- The tool reads the files from the folder in `SITE_LOGIN_DIR` when a call runs, as `tv.py` reads `TV_KEY`.
+- `:ro` stops a call from changing the files, so a session the site renews during a call is not saved. Replace the files on the host when the login expires, then restart the server with `docker compose restart site-server`.
+- Mount the folder in the server's service only. The Hermes or gateway container never mounts it, so the model cannot read it.
+- Keep the folder out of the app folder and out of Git, since anyone who holds the files is logged in.
+
+## When the server stops
+
 Each call's process ends at the call's deadline. If the server itself stops, the container stops with it and takes any running call's process along. A started server prints nothing until its first call; `docker compose ps tv-server` shows whether it runs.
 
 ## List it in app.toml

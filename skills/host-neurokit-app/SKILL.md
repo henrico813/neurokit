@@ -1,0 +1,131 @@
+---
+name: host-neurokit-app
+description: Makes a NeuroKit app folder and its setup files, then writes the Docker Compose files that run the app's Discord bot on a host machine, in a gateway container built from NeuroKit's Dockerfile, next to any tool server that holds a secret. Use when a NeuroKit app needs an app folder, a Discord bot or a compose.yaml, or when deploying one. To write a tool, use wrap-neurokit-tool; to keep a tool's login away from the model, use keep-neurokit-secret.
+metadata:
+  scope: extra
+---
+
+# Host a NeuroKit app
+
+A NeuroKit app is a folder with an `app.toml`, run by Hermes, the
+agent that answers chat messages, with the app's tools. The gateway
+container runs Hermes. NeuroKit's Dockerfile builds it, and the bot
+token, the people and the channels come from variables in a `.env`
+file. So the admin who runs the app writes only settings, never code.
+This skill makes the app folder, then writes those files for one app.
+
+The exact commands live in the how-to pages this skill links. Open
+each page before the step that uses it.
+
+Not for: writing a tool, which `wrap-neurokit-tool` covers, or a
+tool's login, which `keep-neurokit-secret` covers.
+
+## Inputs
+
+- The app's name, which becomes its folder's name.
+- The tools, from `wrap-neurokit-tool`. The app folder may come
+  first, with tools added later.
+- Each tool server's folder and token file, from
+  `keep-neurokit-secret`, when a tool holds a secret.
+- From the user: whether a Discord bot exists, the admin's Discord
+  user ID, the channel IDs, and the model to use. Ask for these, since
+  a wrong guess makes a bot that answers no one.
+- The NeuroKit release tag to build from. Use the newest release tag
+  in neurokit's repository, or the one the user names.
+
+## Make the app folder
+
+1. When the user has no Discord bot, give them "Make the Discord bot"
+   and "Find the Discord IDs" in
+   [Start an app in Discord][start-an-app-in-discord]. Those steps
+   need a person in a browser, so wait for the IDs before step 2.
+2. Make the folder and its files by following "Run init once" in
+   [Set up and check an app][check-an-app]. Use the variable names
+   the Compose page uses, such as `--token-env DISCORD_TOKEN`, so
+   one set of names serves both.
+3. Edit `app.toml` by following "Edit app.toml" on the same page.
+   Replace the placeholder `instructions`, and add each tool's
+   `[[tools]]` entry.
+4. Add `model` to `install.toml` by following "Edit install.toml" on
+   the same page, with `model_key_env` for a hosted model's key or
+   `model_url_env` for a local model's URL. init writes neither, and
+   `start` refuses a file without `model`.
+5. Check the app and fix each line the check prints:
+
+   ```sh
+   neurokit app-provider check <app folder>
+   ```
+
+   Leave an unset token variable when the user has no bot token yet,
+   and say so in your report. To try the bot before Compose, the
+   user can follow [Start an app in Discord][start-an-app-in-discord].
+
+## Write the Compose files
+
+The exact files live in
+[Run an app with Docker Compose][run-an-app-with-compose].
+
+1. Follow the page from "Get NeuroKit's Dockerfile" to "Write
+   compose.yaml", but skip "Write .env", which step 2 covers. The
+   page's example app is `tv-app`, whose tool reads `TV_KEY`; put
+   the app's own names in their place.
+   - The page's `install.toml` replaces init's, since its paths point
+     inside the container. Keep init's `model`, channels and variable
+     names in it.
+   - Use one set of variable names in `install.toml`, the gateway's
+     `environment`, `.env` and `.env.example`, or `start` finds the
+     variable unset.
+   - A tool with a folder of login files mounts it only in its
+     server's service, as `keep-neurokit-secret` says.
+2. Write `.env.example` with empty values, and add `.env` to
+   `.gitignore`, as "Write .env" on the page says. Leave `.env`
+   itself to the user.
+3. Pin the hermes-agent image by following "Pick the hermes-agent
+   version" on the page.
+4. Check the files without starting anything:
+
+   ```sh
+   docker compose config --quiet
+   ```
+
+   It exits 0 when the files parse. Until the user fills `.env`, it
+   also warns that each variable is not set; leave those warnings.
+   Fix each other line it prints.
+5. Give the admin "Start it" from the page. It names the log lines to
+   look for, and the line a refusal leaves.
+
+## Guardrails
+
+- Never write the bot token, the model key or a tool's secret into a
+  file, a command line or your reply. The user types each one with
+  `read -rs`, or fills `.env` themselves, so the value stays out of
+  the chat and the shell history.
+- Keep secrets and people out of `app.toml`, which goes into the
+  app's Git repository. Keep `people.toml` out of Git too, since it
+  lists people's IDs.
+- Keep each tool's secret only in its server's service, as
+  `keep-neurokit-secret` says. So pass the gateway each variable by
+  name, as the Compose page shows.
+- Keep `setpriv` in the gateway's command. The page gives the reason:
+  `start` run as root writes a profile the gateway cannot read.
+
+## Final checks
+
+- `neurokit app-provider check <app folder>` prints
+  `no problems found in <app folder>`, or only the unset token line
+  your report names.
+- `instructions` in `app.toml` is no longer init's placeholder, and
+  `install.toml` has `model`.
+- `docker compose config --quiet` exits 0.
+- `.gitignore` names `.env`, and `.env.example` is committed.
+- Your report says what you could not try, such as the bot answering
+  in Discord.
+
+## References
+
+- [references/evaluation.md](references/evaluation.md): read only
+  when testing or revising this skill.
+
+[check-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/check-an-app.md
+[run-an-app-with-compose]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/run-an-app-with-compose.md
+[start-an-app-in-discord]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/start-an-app-in-discord.md

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from neurokit.app.config import load_install_config
+from neurokit.app.config import load_install_config, load_people
 from neurokit.cli import main
 from neurokit.tools import build_tools_file, load_tool_broker
 
@@ -88,6 +88,19 @@ def _init_args(
     if install is not None:
         args += ["--install", str(install)]
     return args
+
+
+def _write_people_args(people: Path) -> list[str]:
+    """The arguments of write-people for Discord IDs in BOT_USER_IDS."""
+    return [
+        "app-provider",
+        "write-people",
+        str(people),
+        "--chat-app",
+        "discord",
+        "--ids-env",
+        "BOT_USER_IDS",
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -290,6 +303,121 @@ class TestAppCheck:
             " returns files but has no output folder, so its files cannot"
             " reach the chat\n"
         )
+
+    @pytest.mark.parametrize(
+        "value",
+        [pytest.param(None, id="unset"), pytest.param("", id="empty")],
+    )
+    def test_check_app_refuses_missing_channels_variable(
+        self, tmp_path, capsys, monkeypatch, value
+    ):
+        """A channels_env variable that is unset or empty is refused, by name.
+
+        A container that lost the variable would start a bot with no
+        channel limit, so it would answer in every channel it can read.
+        """
+        if value is None:
+            monkeypatch.delenv("NEVER_SET_CHANNELS", raising=False)
+        else:
+            monkeypatch.setenv("NEVER_SET_CHANNELS", value)
+        install = _write_install(tmp_path)
+        install.write_text(
+            install.read_text() + 'channels_env = "NEVER_SET_CHANNELS"\n'
+        )
+
+        code, out, err = _run_check(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert err.count("\n") == 1
+        assert "NEVER_SET_CHANNELS is unset or empty" in err
+
+
+class TestWritePeople:
+    """The command a container runs to list a bot's people before start."""
+
+    def test_first_id_admin_others_users(self, tmp_path, capsys, monkeypatch):
+        """The first listed ID is the admin and the others are users.
+
+        start refuses a chat app with no admin, and an admin role on the
+        wrong ID would hand /approvals to a friend.
+        """
+        monkeypatch.setenv("BOT_USER_IDS", "111, 222")
+        people = tmp_path / "people.toml"
+
+        code = main.main(_write_people_args(people))
+
+        assert code == 0
+        assert "wrote 2 people" in capsys.readouterr().out
+        assert {
+            platform_id: (person.name, person.role)
+            for platform_id, person in load_people(
+                people
+            ).by_platform_id.items()
+        } == {
+            "discord:111": ("discord-111", "admin"),
+            "discord:222": ("discord-222", "user"),
+        }
+
+    def test_replaces_existing_file(self, tmp_path, monkeypatch):
+        """A second run replaces the file with the new list.
+
+        A container runs it before each start, so a refusal to overwrite
+        would stop every restart, and a merge would keep removed people.
+        """
+        people = tmp_path / "people.toml"
+        monkeypatch.setenv("BOT_USER_IDS", "111,222")
+        main.main(_write_people_args(people))
+        monkeypatch.setenv("BOT_USER_IDS", "333")
+
+        code = main.main(_write_people_args(people))
+
+        assert code == 0
+        assert list(load_people(people).by_platform_id) == ["discord:333"]
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(None, id="unset"),
+            pytest.param("111,abc", id="not-digits"),
+        ],
+    )
+    def test_refuses_bad_ids_keeping_old_file(
+        self, value, tmp_path, capsys, monkeypatch
+    ):
+        """A bad list is refused, and the old people file stays as it was.
+
+        A file written from a bad list could drop the admin or hold an ID
+        start refuses, so the bot would not come back after a restart.
+        """
+        if value is None:
+            monkeypatch.delenv("BOT_USER_IDS", raising=False)
+        else:
+            monkeypatch.setenv("BOT_USER_IDS", value)
+        people = tmp_path / "people.toml"
+        people.write_text(_PEOPLE)
+
+        code = main.main(_write_people_args(people))
+
+        assert code == 1
+        assert capsys.readouterr().err.startswith(
+            "neurokit app-provider write-people: "
+        )
+        assert people.read_text() == _PEOPLE
+
+    def test_refusal_names_item_not_value(self, tmp_path, capsys, monkeypatch):
+        """The refusal line names the item's place, never its value.
+
+        A mistyped variable name, such as the bot token's, would
+        otherwise put the token in the container's log.
+        """
+        monkeypatch.setenv("BOT_USER_IDS", "111,sk-secret-token")
+
+        code = main.main(_write_people_args(tmp_path / "people.toml"))
+
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "item 2" in err
+        assert "sk-secret-token" not in err
 
 
 class TestInit:

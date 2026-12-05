@@ -1,12 +1,14 @@
 """App provider mode, which runs an app for people in a chat app.
 
-It has three subcommands, ``check``, ``init`` and ``start``. Read
-``main`` and ``check_app`` first, then ``start_app`` in ``app_runtime``.
+It has four subcommands, ``check``, ``init``, ``start`` and
+``write-people``. Read ``main`` and ``check_app`` first, then
+``start_app`` in ``app_runtime``.
 """
 
 import contextlib
 import json
 import os
+import re
 from argparse import Namespace
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -27,18 +29,22 @@ from neurokit.app.config import (
     load_people,
 )
 from neurokit.cli.flags import FlagError, FlagParser
-from neurokit.gateway.profile import CHAT_APPS
+from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS
 
 _CHECK_PROG = "neurokit app-provider check"
 _INIT_PROG = "neurokit app-provider init"
 _START_PROG = "neurokit app-provider start"
+_WRITE_PEOPLE_PROG = "neurokit app-provider write-people"
 _USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
        neurokit app-provider init <app folder> --chat-app <name>
            --token-env <VAR> --admin-id <id> [--channel <id>]...
            [--install <file>]
        neurokit app-provider start <app folder> [--install <file>]
+       neurokit app-provider write-people <people file>
+           --chat-app <name> --ids-env <VAR>
 
-Sets up, checks or starts an app people use through a chat app.
+Sets up, checks or starts an app people use through a chat app, or
+writes its people file.
 
 In app provider mode, neurokit runs an app on Hermes, and people use
 the app through a chat app, such as Discord."""
@@ -69,6 +75,14 @@ with the gateway's exit code.
 
 In app provider mode, neurokit runs an app on Hermes, and people use
 the app through a chat app, such as Discord."""
+_WRITE_PEOPLE_USAGE = """usage: neurokit app-provider write-people <people file>
+           --chat-app <name> --ids-env <VAR>
+Writes the people file from the comma-separated chat app IDs that the
+variable VAR holds, such as 111,222. The first ID becomes the admin
+and the others users, each named <chat app>-<id>, such as discord-111.
+Replaces the file, so a container can run it before each start.
+Refuses an unset or empty VAR, and an ID the chat app cannot have.
+A refused list writes nothing."""
 
 # The starting files init writes; the admin edits them afterwards. Each
 # value, and the chat app key in the table header, goes through
@@ -179,6 +193,8 @@ def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
         return _run_init(args[1:], stdout, stderr)
     if args[:1] == ["start"]:
         return _run_start(args[1:], stdout, stderr)
+    if args[:1] == ["write-people"]:
+        return _run_write_people(args[1:], stdout, stderr)
     if args[-1:] in (["-h"], ["--help"]):
         print(_USAGE, file=stdout)
         return _EXIT_SUCCESS
@@ -282,6 +298,56 @@ def _run_init(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
     return _init_app(flags, stdout, stderr)
 
 
+def _run_write_people(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
+    """Runs ``app-provider write-people``; returns its exit code.
+
+    Args:
+        args: The arguments after ``write-people``.
+        stdout: Where help text and the written-file line are printed.
+        stderr: Where refusals and usage mistakes are printed.
+
+    Returns:
+        0 for help or a written file, 1 for a refusal or a failed write,
+        or 2 for bad arguments.
+    """
+    if args[-1:] in (["-h"], ["--help"]):
+        print(_WRITE_PEOPLE_USAGE, file=stdout)
+        return _EXIT_SUCCESS
+    parser = FlagParser(_WRITE_PEOPLE_PROG)
+    parser.add_argument("people", metavar="<people file>", type=Path)
+    parser.add_argument("--chat-app", required=True)
+    parser.add_argument("--ids-env", required=True)
+    try:
+        flags = parser.parse_args(args)
+    except FlagError as error:
+        print(f"{_WRITE_PEOPLE_PROG}: {error}", file=stderr)
+        print(_WRITE_PEOPLE_USAGE, file=stderr)
+        return _EXIT_USAGE_ERROR
+    try:
+        ids = _read_listed_ids(flags.chat_app, flags.ids_env)
+    except ValueError as error:
+        print(f"{_WRITE_PEOPLE_PROG}: {error}", file=stderr)
+        return _EXIT_REFUSAL
+    people_path = flags.people.expanduser()
+    try:
+        people_path.parent.mkdir(parents=True, exist_ok=True)
+        people_path.write_text(
+            _render_people_toml(flags.chat_app, ids), encoding="utf-8"
+        )
+    except OSError as error:
+        print(
+            f"{_WRITE_PEOPLE_PROG}: cannot write {people_path}: "
+            f"{error.strerror}",
+            file=stderr,
+        )
+        return _EXIT_REFUSAL
+    print(
+        f"{_WRITE_PEOPLE_PROG}: wrote {len(ids)} people to {people_path}",
+        file=stdout,
+    )
+    return _EXIT_SUCCESS
+
+
 def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
     """Writes the app's files, then runs the check on what it wrote.
 
@@ -355,6 +421,72 @@ def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
         print(f"{_INIT_PROG}: keeping {people_path}", file=stdout)
     report = check_app(app_dir, install_path)
     return _print_report(_INIT_PROG, app_dir, report, stdout, stderr)
+
+
+def _read_listed_ids(chat_app: str, ids_env: str) -> list[str]:
+    """Returns the chat app IDs in the variable ids_env, in their order.
+
+    No message repeats the variable's value, since a mistyped name such
+    as DISCORD_TOKEN would point at a secret.
+
+    Args:
+        chat_app: The --chat-app value, such as ``discord``.
+        ids_env: The --ids-env value, the variable's name.
+
+    Returns:
+        The IDs with the spaces around each one removed.
+
+    Raises:
+        ValueError: When chat_app is not supported, ids_env is not a
+            variable name, the variable is unset or empty, or an item
+            is not a valid ID on that chat app.
+    """
+    if chat_app not in CHAT_APPS:
+        raise ValueError(
+            f"--chat-app {chat_app}: this neurokit supports "
+            f"{', '.join(CHAT_APPS)}"
+        )
+    if not is_valid_env_variable_name(ids_env):
+        raise ValueError(
+            "--ids-env is not a variable name, such as DISCORD_USER_IDS"
+        )
+    value = os.environ.get(ids_env, "")
+    if not value.strip():
+        raise ValueError(f"{ids_env} is unset or empty")
+    ids = [item.strip() for item in value.split(",")]
+    for number, chat_id in enumerate(ids, start=1):
+        if not re.fullmatch(CHAT_APP_BLOCKS[chat_app].id_pattern, chat_id):
+            raise ValueError(
+                f"{ids_env}: item {number} is not a valid {chat_app} user ID"
+            )
+    return ids
+
+
+def _render_people_toml(chat_app: str, ids: Sequence[str]) -> str:
+    """Returns people.toml with one person per ID, the first the admin.
+
+    Each person is named after the ID, such as discord-111, since the
+    list holds no names.
+
+    Args:
+        chat_app: The chat app the IDs belong to, such as ``discord``.
+        ids: The checked IDs, in their listed order.
+
+    Returns:
+        The people.toml text.
+    """
+    blocks = ["format = 1\n"]
+    for number, chat_id in enumerate(ids):
+        name = _quote_toml_string(f"{chat_app}-{chat_id}")
+        role = "admin" if number == 0 else "user"
+        platform_id = _quote_toml_string(f"{chat_app}:{chat_id}")
+        blocks.append(
+            "[[people]]\n"
+            f"name = {name}\n"
+            f'role = "{role}"\n'
+            f"ids = [{platform_id}]\n"
+        )
+    return "\n".join(blocks)
 
 
 def _find_flag_refusal(flags: Namespace, name: str) -> str | None:
@@ -595,8 +727,8 @@ def _find_chat_app_problems(
     """Returns the refusals about install.toml's chat apps.
 
     It refuses an install.toml with no chat app table, and a chat app that
-    is not in CHAT_APPS, has an unset or empty token, or has no admin ID in
-    people.toml.
+    is not in CHAT_APPS, has an unset or empty token or channels
+    variable, or has no admin ID in people.toml.
 
     Args:
         install_path: The install.toml path, named in each line.
@@ -629,6 +761,12 @@ def _find_chat_app_problems(
             problems.append(
                 f"{install_path}: chat app {name}: {chat_app.token_env} is "
                 "unset or empty, so Hermes cannot sign in the bot"
+            )
+        channels_env = chat_app.channels_env
+        if channels_env is not None and not os.environ.get(channels_env):
+            problems.append(
+                f"{install_path}: chat app {name}: {channels_env} is "
+                "unset or empty, so the bot's channels are unknown"
             )
         if name not in admin_platforms:
             problems.append(

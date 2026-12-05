@@ -93,6 +93,8 @@ tools_file = "notes.tools.json"
 - Each `[[tools]]` entry names one tool. An in-process tool sets `path`, its module file, and a tool behind an MCP server sets `server_url_env` and `server_token_env` instead, the variables that hold the server's URL and token.
 - Every entry also sets `tools_file`, the file `neurokit tools` writes. Both paths are relative to the app folder. The check reads neither file and never calls an MCP server.
 - `approve` is an optional list of command names that need a person's yes before they run, such as `approve = ["add-note"]`. This version reads the list but does not enforce it yet.
+- To ask for a yes today, mark the command `approval=True` in the tool module, as the sample app's `clear_notes` is. A tool behind an MCP server cannot ask.
+- `skills` names the folder of skills the model reads, by default `skills` in the app folder. Each skill is a folder that holds a `SKILL.md`, such as `skills/notes/SKILL.md`. The model can read these skills but not change them.
 
 ### Edit people.toml
 
@@ -115,6 +117,7 @@ ids = ["discord:222"]
 - `name` starts with a lowercase letter and uses only `a-z`, `0-9` and `-`, like the app's name, and each name appears once.
 - `role` is `admin` or `user`. For each chat app in `install.toml`, the check refuses a file with no admin ID on that chat app, since Hermes then lets everyone there use the approval commands `/yolo` and `/approvals`.
 - `ids` holds each chat app ID as `<platform>:<id>`, such as `discord:111`. An ID belongs to one person only.
+- `neurokit app-provider write-people <file> --chat-app discord --ids-env DISCORD_USER_IDS` replaces the file with one person per ID in that variable, such as `111,222`. The first becomes the admin, and each is named after its ID, such as `discord-111`.
 
 ### Edit install.toml
 
@@ -133,5 +136,6 @@ channels = ["9002"]
 - `people` is the path to `people.toml`, by default `~/.config/neurokit/people.toml`; `data_dir` is the folder for the app's own data, kept outside the app folder.
 - Each `[gateway.chat_apps.<name>]` table turns on one chat app, by Hermes's name for it. This version supports `discord`.
 - `token_env` names the variable that holds the bot token, never the token itself. The check refuses a value that is not a variable name, such as a pasted token, without printing it. `channels` lists the channel IDs where the bot answers.
+- `channels_env` names a variable that holds more channel IDs, comma-separated, such as `channels_env = "DISCORD_CHANNEL_ID"`. Its IDs join `channels`, and the check refuses it when the variable is unset or empty. start also refuses an item that is not a channel ID.
 - `model` and `model_url_env` go at the top of the file, and `model_key_env` goes in the `[gateway]` table. The check accepts the file with or without these three settings, but `neurokit app-provider start` needs `model`.
 - `[tool_output_dirs]` names the output folder of each tool that returns files. [Send its files to the chat](serve-a-tool-over-mcp.md#send-its-files-to-the-chat) shows how to set it.

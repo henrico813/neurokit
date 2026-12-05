@@ -86,6 +86,8 @@ Any other pairing reaches the caller as `change-unknown`: a plain return value, 
 
 `python -m neurokit manifest greeter manifest.json` imports the module `greeter` and writes its manifest. Commit the file next to the code. If a type hint has no place in the manifest, such as `Field(pattern=...)`, the command prints one line naming the parameter and writes no file.
 
+`neurokit tools greeter.py` writes `greeter.tools.json`, the tools file an app reads, from the same module. It also needs a `title` on each command, such as `@broker.command(title="Greet someone", ...)`, and refuses a command without one.
+
 In the broker container, `neurokit serve manifest.json` runs `python3 -m neurokit handle greeter` for each request. So `python3` must have this library installed and must be able to import `greeter`, for example from the folder `serve` starts in or through `PYTHONPATH`.
 
 `serve` listens on `0.0.0.0:8080` by default. `neurokit serve --listen 127.0.0.1:9000 manifest.json` listens on another address. Port 0 takes a free port, which the `serve_start` log entry shows as `addr`.
@@ -127,6 +129,8 @@ You need Python 3.12 or later and neurokit installed from a clone of this reposi
 
 `neurokit app-provider start <app folder>` checks the app the same way, writes Hermes's settings and runs Hermes's gateway, which connects the chat app's bot to Hermes. [Start an app in Discord](docs/how-to/start-an-app-in-discord.md) takes the sample app from a new Discord bot to a running app.
 
+`neurokit app-provider write-people <people file> --chat-app <name> --ids-env <VAR>` writes `people.toml` from a variable's comma-separated IDs, the first as admin, and `channels_env` in `install.toml` takes the channels from a variable. `docker/gateway/Dockerfile` builds a gateway-only image on the hermes-agent image you name. [Run an app with Docker Compose](docs/how-to/run-an-app-with-compose.md) uses all three.
+
 `neurokit --help` lists every subcommand with one line on what it does.
 
 ## Serving tools to NeuroKit's plugin
@@ -143,11 +147,12 @@ The distribution is `neurokit-broker`, and its command is `neurokit`. Each part 
 - `python/neurokit/cli`: the `neurokit` command: `app-provider`, `serve`, `run`, `call`, `help`, `health`, `tools` and `mcp`.
 - `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
 - `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
-- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check`, `init` and `start`.
+- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check`, `init`, `start` and `write-people`.
 - `python/neurokit/app/app_runtime.py`: what `start` does after the check: writes the Hermes profile and runs the gateway.
 - `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
 - `python/neurokit/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
 - `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check, start and plugin tests run on.
+- `docker/gateway`: the Dockerfile of a gateway-only image, which runs one app with `start`.
 - `test/container`: runs `serve` in a tool-shaped Docker image.
 - `.github/scripts/tag-version.sh`: tags a new version on `main`; `test/tag-version` tests it.
 
@@ -164,6 +169,10 @@ In the image, run `uv init --bare` and `uv add` the library, then put the enviro
 Manifests and handler programs do not change. Scripts that call `run` or `serve` need two dashes on each flag, so `-listen` becomes `--listen`. A flag value that starts with `-` goes after an equals sign, as in `--name=-x`.
 
 To go back, run the Install commands of `docs/how-to/write-a-python-tool.md` at tag `v0.1.0`; nothing else moves back.
+
+## Agent skills
+
+The [skills](skills/README.md) folder holds skills that help a coding agent build an app on neurokit: wrap a tool, keep its secret, start a Discord bot, host the app and find out why it won't start. Its README says which skill to load for each task and how an app's repository installs them.
 
 ## Development
 
