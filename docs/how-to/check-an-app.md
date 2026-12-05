@@ -134,3 +134,4 @@ channels = ["9002"]
 - Each `[gateway.chat_apps.<name>]` table turns on one chat app, by Hermes's name for it. This version supports `discord`.
 - `token_env` names the variable that holds the bot token, never the token itself. The check refuses a value that is not a variable name, such as a pasted token, without printing it. `channels` lists the channel IDs where the bot answers.
 - `model` and `model_url_env` go at the top of the file, and `model_key_env` goes in the `[gateway]` table. The check accepts the file with or without these three settings, but `neurokit app-provider start` needs `model`.
+- `[tool_output_dirs]` names the output folder of each tool that returns files. [Send its files to the chat](serve-a-tool-over-mcp.md#send-its-files-to-the-chat) shows how to set it.

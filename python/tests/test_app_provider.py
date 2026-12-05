@@ -5,6 +5,7 @@ reads the admin's own files. The check tests write their own install.toml
 and people.toml there; the init tests let init write them.
 """
 
+import json
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 
 from neurokit.app.config import load_install_config
 from neurokit.cli import main
+from neurokit.tools import build_tools_file, load_tool_broker
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
 _PEOPLE = """format = 1
@@ -256,6 +258,38 @@ class TestAppCheck:
         assert code == 1
         assert err.count("\n") == 1
         assert token_env in err
+
+    def test_check_refuses_files_tool_without_folder(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A server tool that returns files needs an output folder.
+
+        Without one the gateway cannot find the tool's files, so each
+        file it returns would fail in chat instead of at setup.
+        """
+        monkeypatch.setenv("FETCH_SERVER_URL", "http://fetch-server:8000/mcp")
+        monkeypatch.setenv("FETCH_SERVER_TOKEN", "fetch-token")
+        fetch = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
+        app_dir = tmp_path / "app"
+        app_dir.mkdir()
+        tools_file = build_tools_file(load_tool_broker(fetch))
+        (app_dir / "fetch.tools.json").write_text(json.dumps(tools_file))
+        (app_dir / "app.toml").write_text(
+            'format = 1\nname = "fetch-app"\ninstructions = "Pages."\n\n'
+            '[[tools]]\nserver_url_env = "FETCH_SERVER_URL"\n'
+            'server_token_env = "FETCH_SERVER_TOKEN"\n'
+            'tools_file = "fetch.tools.json"\n'
+        )
+        install = _write_install(tmp_path)
+
+        code, out, err = _run_check(app_dir, install, capsys)
+
+        assert code == 1
+        assert err == (
+            f"neurokit app-provider check: {install}: tool_output_dirs: fetch"
+            " returns files but has no output folder, so its files cannot"
+            " reach the chat\n"
+        )
 
 
 class TestInit:

@@ -280,8 +280,9 @@ class GatewayInstall(_StrictModel):
 class InstallConfig(_StrictModel):
     """What the admin sets in install.toml.
 
-    ``people`` and ``data_dir`` are absolute after load_install_config:
-    a relative path in the file is taken from install.toml's folder.
+    ``people``, ``data_dir`` and each ``tool_output_dirs`` path are
+    absolute after load_install_config: a relative path in the file is
+    taken from install.toml's folder.
     """
 
     format: Literal[1]
@@ -290,6 +291,9 @@ class InstallConfig(_StrictModel):
     model: str | None = None
     model_url_env: _TomlEnvName | None = None
     gateway: GatewayInstall = Field(default_factory=GatewayInstall)
+    # A tool's name, its tools file's "tool", to where its MCP server's
+    # output folder is mounted in the gateway's container.
+    tool_output_dirs: Mapping[str, _TomlPath] = {}
 
 
 class Person(_StrictModel):
@@ -342,21 +346,25 @@ def load_install_config(path: Path) -> InstallConfig:
 
     ``token_env``, ``model_url_env`` and ``model_key_env`` must be variable
     names, such as ``NOTES_BOT_TOKEN``, so a pasted secret is refused
-    without being printed. A relative people or
-    data_dir path is taken from install.toml's folder, and ``~`` is
-    expanded.
+    without being printed. A relative people, data_dir or output folder
+    path is taken from install.toml's folder, and ``~`` is expanded.
 
     Args:
         path: The install.toml file to read.
 
     Returns:
-        The parsed install.toml, with people and data_dir made absolute.
+        The parsed install.toml, with its paths made absolute.
     """
     config = _read_toml(path, InstallConfig)
+    output_dirs = {
+        name: _resolve_path(path, folder)
+        for name, folder in config.tool_output_dirs.items()
+    }
     return config.model_copy(
         update={
             "people": _resolve_path(path, config.people),
             "data_dir": _resolve_path(path, config.data_dir),
+            "tool_output_dirs": output_dirs,
         }
     )
 
@@ -453,8 +461,8 @@ def _read_toml[M: _StrictModel](path: Path, model: type[M]) -> M:
 def _resolve_path(install_path: Path, raw: Path) -> Path:
     """Expands ``~`` and takes a relative path from install.toml's folder.
 
-    load_install_config calls it for people and data_dir, so both are
-    absolute before a caller sees them.
+    load_install_config calls it for each path in install.toml, so each
+    is absolute before a caller sees it.
 
     Args:
         install_path: The install.toml file that relative paths come from.

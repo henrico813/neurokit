@@ -3,7 +3,9 @@
 The plugin's ``register`` calls ``register_app`` once, when Hermes
 loads the plugin. Each tool body runs its command through the in-process
 server or on the command's MCP server, on the plugin's own event loop
-thread. Read ``register_app`` first, then ``make_tool_handler``.
+thread. A server command's files go out with the turn's reply, as
+``gateway/files.py`` says. Read ``register_app`` first, then
+``make_tool_handler``.
 """
 
 import asyncio
@@ -23,14 +25,24 @@ from neurokit.app.approvals import AskStore
 from neurokit.app.calls import Request, call_command
 from neurokit.app.config import load_app_config, load_install_config
 from neurokit.app.mcp_server import ToolSet, build_server
-from neurokit.app.server_calls import ServerTool, call_server_command
+from neurokit.app.server_calls import (
+    FilesReply,
+    ServerTool,
+    call_server_command,
+)
 from neurokit.app.state import StateStore
 from neurokit.gateway.asker import HermesAsker
+from neurokit.gateway.files import (
+    FilesSent,
+    deliver_files,
+    sweep_files_forever,
+)
 from neurokit.gateway.hooks import (
     CallRecord,
     ServedApp,
     TurnStore,
     check_tool_call,
+    deliver_turn_files,
     digest_call_args,
     record_human_choice,
     remember_sender,
@@ -55,10 +67,10 @@ _SendCall = Callable[[dict, Request, CallRecord], Coroutine[Any, Any, object]]
 def register_app(ctx: object, settings_path: Path) -> None:
     """Registers the app that settings.json names with Hermes's ctx.
 
-    It registers each skill, each command as a tool, then the three hooks.
-    A server's URL and token come from the gateway's environment, which
-    start fills. A config error raises, and the plugin's ``register`` then
-    blocks tools.
+    It registers each skill, each command as a tool, then the four hooks,
+    and starts the sweep of old returned files. A server's URL and token
+    come from the gateway's environment, which start fills. A config error
+    raises, and the plugin's ``register`` then blocks tools.
 
     Args:
         ctx: The Hermes plugin context that receives each registration.
@@ -75,6 +87,8 @@ def register_app(ctx: object, settings_path: Path) -> None:
     server, state = asyncio.run_coroutine_threadsafe(
         _open_app_server(tools, install.data_dir / "kit.db"), loop
     ).result()
+    # The sweep runs until the gateway stops, and logs its own failures.
+    asyncio.run_coroutine_threadsafe(sweep_files_forever(state), loop)
     definitions = {
         name: tools._find_definition(name) for name in tools._commands
     }
@@ -92,6 +106,7 @@ def register_app(ctx: object, settings_path: Path) -> None:
         ),
         skill_names=tuple(name for name, _, _ in skills),
         turns=TurnStore(),
+        output_dirs=tuple(install.tool_output_dirs.values()),
     )
     for name, path, description in skills:
         ctx.register_skill(name, path, description)
@@ -102,7 +117,12 @@ def register_app(ctx: object, settings_path: Path) -> None:
             send = partial(_send_in_process, name, server=server)
         else:
             send = partial(
-                _send_to_server, name, tool=server_tool, state=state
+                _send_to_server,
+                name,
+                tool=server_tool,
+                state=state,
+                output_dir=install.tool_output_dirs.get(server_tool.tool),
+                turns=served.turns,
             )
         ctx.register_tool(
             name=name,
@@ -121,6 +141,9 @@ def register_app(ctx: object, settings_path: Path) -> None:
     ctx.register_hook("pre_tool_call", partial(check_tool_call, served))
     ctx.register_hook(
         "post_approval_response", partial(record_human_choice, served)
+    )
+    ctx.register_hook(
+        "transform_llm_output", partial(deliver_turn_files, served)
     )
 
 
@@ -186,6 +209,8 @@ def make_tool_handler(
         else:
             if isinstance(result, Done):
                 content = {"result": result.result, "write": result.write}
+            elif isinstance(result, FilesSent):
+                content = {"result": result.result, "files": result.files}
             else:
                 content = {"result": result}
         return json.dumps(content, ensure_ascii=False)
@@ -221,7 +246,7 @@ def _send_in_process(
     )
 
 
-def _send_to_server(
+async def _send_to_server(
     command: str,
     args: dict,
     request: Request,
@@ -229,32 +254,58 @@ def _send_to_server(
     *,
     tool: ServerTool,
     state: StateStore,
-) -> Coroutine[Any, Any, object]:
-    """Returns the call to the command's MCP server, audited in state.
+    output_dir: Path | None,
+    turns: TurnStore,
+) -> object:
+    """Runs the call on the command's MCP server, audited in state.
 
     No server command is marked, so the record's choice goes unused. The
-    call gets at most ``_SERVER_CALL_SECONDS``.
+    call gets at most ``_SERVER_CALL_SECONDS``. Returned files are queued
+    for the reply of the record's session.
 
     Args:
         command: The name of the command to run.
         args: The command's arguments from the model.
         request: Who asked, and through which platform; sent to the
             server.
-        record: The stored call, unused here.
+        record: The stored call, whose session gets the file lines.
         tool: The server's URL, token and commands.
-        state: kit.db's store, which gets the audit row.
+        state: kit.db's store, which gets the audit row and the files.
+        output_dir: Where the tool's output folder is mounted here, or
+            None when install.toml names none.
+        turns: The turn store that queues the reply lines.
 
     Returns:
-        The coroutine that runs the call; it gives the result or raises
-        Fail.
+        The command's result, as Done or FilesSent when it has a write or
+        files.
+
+    Raises:
+        Fail: When the call fails, or files come back from a tool with no
+            output folder or from outside it.
     """
-    return call_server_command(
+    result = await call_server_command(
         command,
         args,
         request,
         tool=tool,
         deadline=time.monotonic() + _SERVER_CALL_SECONDS,
         state=state,
+    )
+    if not isinstance(result, FilesReply):
+        return result
+    if output_dir is None:
+        raise Fail(
+            "unexpected",
+            "The app names no output folder for this tool, so its files"
+            " cannot be sent.",
+        )
+    return deliver_files(
+        result,
+        request,
+        session_id=record.session_id,
+        output_dir=output_dir,
+        state=state,
+        turns=turns,
     )
 
 

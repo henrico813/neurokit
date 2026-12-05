@@ -24,8 +24,10 @@ from neurokit.gateway.profile import (
     ChatApp,
     ChatAppBlock,
 )
+from neurokit.tools import build_tools_file, load_tool_broker
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
+_NOTES_TOOLS = _SAMPLE_APP.parent / "sample_tools" / "notes.tools.json"
 _PYTHON_DIR = Path(__file__).resolve().parents[1]
 _PEOPLE = """format = 1
 
@@ -124,8 +126,10 @@ def _add_other_chat_app(
     )
 
 
-def _write_server_app(tmp_path: Path, approve: str = "[]") -> Path:
-    """Writes an app whose notes tool runs behind an MCP server.
+def _write_server_app(
+    tmp_path: Path, approve: str = "[]", tools_file: Path = _NOTES_TOOLS
+) -> Path:
+    """Writes an app whose tool, notes by default, runs behind a server.
 
     The server's URL and token come from TV_SERVER_URL and
     TV_SERVER_TOKEN.
@@ -133,11 +137,11 @@ def _write_server_app(tmp_path: Path, approve: str = "[]") -> Path:
     Args:
         tmp_path: The folder that gets the app folder.
         approve: app.toml's approve list, as TOML text.
+        tools_file: The tool's tools file.
 
     Returns:
         The app folder.
     """
-    tools_file = _SAMPLE_APP.parent / "sample_tools" / "notes.tools.json"
     app_dir = tmp_path / "app"
     app_dir.mkdir()
     (app_dir / "app.toml").write_text(
@@ -499,6 +503,35 @@ class TestStart:
         env = json.loads(child_file.read_text())["env"]
         assert env["TV_SERVER_URL"] == "http://tool-server:8000/mcp"
         assert env["TV_SERVER_TOKEN"] == "tv-token"
+
+    def test_start_allows_media_from_output_folders(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """The profile lets Hermes send files from each tool's output folder.
+
+        Hermes's strict mode drops each file outside its allowed folders
+        without a word. start runs the check first, so this also shows
+        that the check passes a files tool that has its folder.
+        """
+        pytest.importorskip("fastmcp")
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(_INSTALL + '\n[tool_output_dirs]\nfetch = "out"\n')
+        monkeypatch.setenv("TV_SERVER_URL", "http://tool-server:8000/mcp")
+        monkeypatch.setenv("TV_SERVER_TOKEN", "tv-token")
+        fetch = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
+        tools_file = tmp_path / "fetch.tools.json"
+        tools = build_tools_file(load_tool_broker(fetch))
+        tools_file.write_text(json.dumps(tools))
+        app_dir = _write_server_app(tmp_path, tools_file=tools_file)
+
+        code, err = _run_start(app_dir, install, capsys)
+
+        assert (code, err) == (0, "")
+        profile = tmp_path / "data" / "hermes"
+        config = json.loads((profile / "config.yaml").read_text())
+        allowed = config["gateway"]["media_delivery_allow_dirs"]
+        assert allowed == [str(tmp_path / "out")]
 
     def test_start_refuses_approve_on_server_command(
         self, tmp_path, capsys, monkeypatch

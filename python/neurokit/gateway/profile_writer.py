@@ -115,11 +115,16 @@ def _build_config(
         "onboarding": {"profile_build": "off"},
         "display": {"busy_input_mode": "queue"},
         "approvals": {"mode": "manual"},
-        # The model may send no file from the host.
+        # Hermes sends files only from the tools' output folders, resolved
+        # as in the plugin's MEDIA lines. The plugin removes any file link
+        # the model writes itself.
         "gateway": {
             "strict": True,
             "trust_recent_files": False,
-            "media_delivery_allow_dirs": [],
+            "media_delivery_allow_dirs": sorted(
+                str(folder.resolve())
+                for folder in install.tool_output_dirs.values()
+            ),
         },
         "group_sessions_per_user": True,
         "thread_sessions_per_user": True,

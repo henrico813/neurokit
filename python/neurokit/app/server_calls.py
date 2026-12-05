@@ -33,11 +33,14 @@ _CALL_ERRORS = (MCPError, RuntimeError, httpx2.HTTPError)
 class ServerTool:
     """A tool behind an MCP server: its URL, its token and its commands.
 
-    ``commands`` maps each command's name to its tools file entry.
+    ``tool`` is the tools file's tool name, which keys install.toml's
+    ``tool_output_dirs``. ``commands`` maps each command's name to its
+    tools file entry.
     """
 
     url: str
     token: str = field(repr=False)
+    tool: str
     commands: Mapping[str, dict]
 
 
@@ -98,7 +101,12 @@ def load_server_tool(
         values.append(value)
     tools_file = json.loads((app_dir / ref.tools_file).read_text())
     commands = {entry["name"]: entry for entry in tools_file["commands"]}
-    return ServerTool(url=values[0], token=values[1], commands=commands)
+    return ServerTool(
+        url=values[0],
+        token=values[1],
+        tool=tools_file["tool"],
+        commands=commands,
+    )
 
 
 async def call_server_command(

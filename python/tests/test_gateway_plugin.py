@@ -2,10 +2,13 @@
 
 A fake plugin context stands in for Hermes. The helpers call the hooks
 and tool bodies with the keywords Hermes v2026.8.19 passes, in its
-order; no test runs a real Hermes. The server command test starts a real
-``neurokit mcp`` process.
+order; no test runs a real Hermes. The server command and returned file
+tests start a real ``neurokit mcp`` process.
 """
 
+import asyncio
+import contextlib
+import dataclasses
 import importlib.util
 import json
 import os
@@ -23,8 +26,14 @@ import pytest
 
 import neurokit.gateway.plugin as plugin_module
 import neurokit.gateway.plugin_files as plugin_files
+from neurokit.answer import Fail
+from neurokit.app.calls import Request
+from neurokit.app.server_calls import FilesReply, ReturnedFile
+from neurokit.app.state import StateStore
+from neurokit.gateway.files import deliver_files, sweep_returned_files
+from neurokit.gateway.hooks import TurnStore
 from neurokit.gateway.plugin import register_app
-from neurokit.gateway.profile import PLUGIN_NAME
+from neurokit.gateway.profile import CHAT_APPS, PLUGIN_NAME
 from neurokit.tools import build_tools_file, load_tool_broker
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
@@ -74,6 +83,9 @@ model = "sample-model"
 [gateway.chat_apps.discord]
 token_env = "SAMPLE_BOT_TOKEN"
 """
+_FETCH_TOOL = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
+# The fetch tool's output folder is tmp_path / "out".
+_FETCH_INSTALL = _INSTALL + '\n[tool_output_dirs]\nfetch = "out"\n'
 
 
 class FakeContext:
@@ -126,11 +138,52 @@ def tv_app(tmp_path, monkeypatch) -> Path:
         'server_token_env = "TV_SERVER_TOKEN"\n'
         'tools_file = "tv.tools.json"\n'
     )
+    with _run_server(tmp_path, app_dir / "tv.py", "TV_SERVER_TOKEN") as port:
+        monkeypatch.setenv("TV_SERVER_URL", f"http://127.0.0.1:{port}/mcp")
+        monkeypatch.setenv("TV_SERVER_TOKEN", _SERVER_TOKEN)
+        yield app_dir
+
+
+@pytest.fixture
+def fetch_app(tmp_path, monkeypatch) -> Path:
+    """An app whose fetch tool returns files from a real neurokit mcp.
+
+    The server writes into tmp_path / "out", the folder _FETCH_INSTALL
+    names, as one folder mounted in both containers would be.
+    """
+    app_dir = tmp_path / "fetch-app"
+    app_dir.mkdir()
+    (tmp_path / "out").mkdir()
+    tools_file = build_tools_file(load_tool_broker(_FETCH_TOOL))
+    (app_dir / "fetch.tools.json").write_text(json.dumps(tools_file))
+    (app_dir / "app.toml").write_text(
+        'format = 1\nname = "fetch-app"\ninstructions = "Pages."\n\n'
+        '[[tools]]\nserver_url_env = "FETCH_SERVER_URL"\n'
+        'server_token_env = "FETCH_SERVER_TOKEN"\n'
+        'tools_file = "fetch.tools.json"\n'
+    )
+    output = ("--output-dir", str(tmp_path / "out"))
+    with _run_server(
+        tmp_path, _FETCH_TOOL, "FETCH_SERVER_TOKEN", *output
+    ) as port:
+        url = f"http://127.0.0.1:{port}/mcp"
+        monkeypatch.setenv("FETCH_SERVER_URL", url)
+        monkeypatch.setenv("FETCH_SERVER_TOKEN", _SERVER_TOKEN)
+        yield app_dir
+
+
+@contextlib.contextmanager
+def _run_server(tmp_path: Path, tool_file: Path, token_env: str, *flags):
+    """Runs neurokit mcp on tool_file with flags; yields its port.
+
+    The server's token is _SERVER_TOKEN in token_env, and its log goes
+    under tmp_path. The server stops when the block ends.
+    """
     port = _find_free_port()
     env = {
         **os.environ,
         "PYTHONPATH": str(_PYTHON_DIR),
-        "TV_SERVER_TOKEN": _SERVER_TOKEN,
+        token_env: _SERVER_TOKEN,
     }
     argv = [
         sys.executable,
@@ -140,16 +193,15 @@ def tv_app(tmp_path, monkeypatch) -> Path:
         "--port",
         str(port),
         "--token-env",
-        "TV_SERVER_TOKEN",
-        str(app_dir / "tv.py"),
+        token_env,
+        *flags,
+        str(tool_file),
     ]
-    with open(tmp_path / "server.log", "wb") as log:
+    with open(tmp_path / f"{tool_file.stem}-server.log", "wb") as log:
         server = subprocess.Popen(argv, env=env, stderr=log)
     try:
         _wait_for_port(port, server)
-        monkeypatch.setenv("TV_SERVER_URL", f"http://127.0.0.1:{port}/mcp")
-        monkeypatch.setenv("TV_SERVER_TOKEN", _SERVER_TOKEN)
-        yield app_dir
+        yield port
     finally:
         server.terminate()
         server.wait(10)
@@ -184,11 +236,13 @@ def _wait_for_port(port: int, process: subprocess.Popen) -> None:
     pytest.fail("neurokit mcp did not start listening")
 
 
-def _register(tmp_path: Path, app_dir: Path) -> FakeContext:
+def _register(
+    tmp_path: Path, app_dir: Path, install_text: str = _INSTALL
+) -> FakeContext:
     """Registers the app in app_dir, with people and data under tmp_path."""
     (tmp_path / "people.toml").write_text(_PEOPLE)
     install = tmp_path / "install.toml"
-    install.write_text(_INSTALL)
+    install.write_text(install_text)
     settings = tmp_path / "settings.json"
     settings.write_text(
         json.dumps({"app_dir": str(app_dir), "install": str(install)})
@@ -294,6 +348,26 @@ def _call(ctx: FakeContext, tool: str, args: dict, choice=None):
             session_id=_SESSION,
         )
     return _run_body(ctx, tool, args)
+
+
+def _finish_turn(
+    ctx: FakeContext, text: str, session_id: str = _SESSION
+) -> str | None:
+    """Runs transform_llm_output on a turn's final text; returns its reply."""
+    return ctx.hooks["transform_llm_output"](
+        response_text=text,
+        session_id=session_id,
+        model="sample-model",
+        platform="discord",
+    )
+
+
+def _read_file_rows(tmp_path: Path) -> list[tuple]:
+    """Reads each returned file's path and person from data/kit.db."""
+    db = sqlite3.connect(tmp_path / "data" / "kit.db")
+    rows = db.execute("SELECT path, person FROM returned_files").fetchall()
+    db.close()
+    return rows
 
 
 def _audit_rows(tmp_path: Path) -> list[tuple]:
@@ -590,6 +664,153 @@ class TestServerCommands:
         assert late["write"] == "not-sent"
 
 
+class TestReturnedFiles:
+    """Files the fetch tool returns, on their way to the chat and out."""
+
+    def test_returned_file_sent_and_recorded(self, fetch_app, tmp_path):
+        """The friend's file goes out as a MEDIA line, and kit.db lists it.
+
+        Hermes sends only a file that the reply names, and the sweep deletes
+        only a file kit.db lists. The model sees the file's name and size,
+        never its path.
+        """
+        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        _send(context, _FRIEND)
+
+        fetched = _call(context, "fetch_page", {"name": "page.txt"})
+        reply = _finish_turn(context, "Here.")
+
+        text, media = reply.splitlines()
+        page = Path(media.removeprefix("MEDIA:"))
+        assert text == "Here."
+        assert page.read_text() == "A page for friend1 of fetch-app.\n"
+        assert fetched == {
+            "result": {"person": "friend1", "app": "fetch-app"},
+            "files": [{"name": "page.txt", "size": 33, "sent": True}],
+        }
+        assert _read_file_rows(tmp_path) == [(str(page), "friend1")]
+
+    def test_reply_drops_file_links_model_wrote(self, tmp_path):
+        """A MEDIA tag or output folder path the model wrote is removed.
+
+        Hermes sends any file in an allowed folder that the reply names, so
+        a link the model wrote could send another friend's returned file.
+        """
+        context = _register(tmp_path, _SAMPLE_APP, _FETCH_INSTALL)
+        _send(context, _FRIEND)
+        guessed = tmp_path / "out" / "req-0000000000000000" / "old.txt"
+
+        reply = _finish_turn(context, f"Here. MEDIA:/etc/hostname {guessed}")
+
+        assert reply == "Here."
+
+    def test_returned_file_reaches_only_its_turn(self, fetch_app, tmp_path):
+        """Another session's reply and the next turn's reply get no file.
+
+        Friends share one gateway, so a file sent with any other reply
+        could reach the wrong friend. Hermes skips the hook on a turn it
+        cuts short, so its lines must not wait for the next turn.
+        """
+        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        _send(context, _FRIEND)
+        _call(context, "fetch_page", {"name": "page.txt"})
+
+        other = _finish_turn(context, "Hi.", session_id="session-2")
+        _send(context, _FRIEND, turn_id="turn-2")
+        next_turn = _finish_turn(context, "Done.")
+
+        assert other is None
+        assert next_turn is None
+
+    def test_too_big_file_refused_but_recorded(
+        self, fetch_app, tmp_path, monkeypatch
+    ):
+        """A file over the limit gets a line with its size and the limit.
+
+        The chat app refuses an upload over its limit, and the friend would
+        then get nothing, with no word of why. kit.db still lists the file,
+        so the sweep deletes it, and too-big files are the largest ones.
+        """
+        small = dataclasses.replace(CHAT_APPS["discord"], max_file_bytes=10)
+        monkeypatch.setitem(CHAT_APPS, "discord", small)
+        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        _send(context, _FRIEND)
+
+        fetched = _call(context, "fetch_page", {"name": "page.txt"})
+        reply = _finish_turn(context, "Here.")
+
+        refusal = (
+            "page.txt is 33 bytes, over NeuroKit's 10 bytes limit for"
+            " Discord, so it was not sent."
+        )
+        assert reply == f"Here.\n{refusal}"
+        assert fetched["files"] == [
+            {"name": "page.txt", "size": 33, "refused": refusal}
+        ]
+        assert len(_read_file_rows(tmp_path)) == 1
+
+    def test_sweep_deletes_only_old_recorded_files(self, tmp_path):
+        """The sweep deletes a file an hour old, and keeps every other one.
+
+        Returned files fill the shared folder unless they go. A younger
+        file may not have reached the chat yet, and a file kit.db never
+        recorded is not the app's to delete.
+        """
+        state = StateStore(tmp_path / "kit.db")
+        folder = tmp_path / "out" / "req-0123456789abcdef"
+        folder.mkdir(parents=True)
+        old, young, unrecorded = (
+            folder / name for name in ("old.txt", "young.txt", "other.txt")
+        )
+        for path in (old, young, unrecorded):
+            path.write_text("page")
+        state.record_file(old, "fetch-app", "friend1", 4, "0" * 64, now=1000)
+        state.record_file(young, "fetch-app", "friend1", 4, "0" * 64, now=1001)
+
+        asyncio.run(sweep_returned_files(state, now=4600))
+
+        assert not old.exists()
+        assert young.exists()
+        assert unrecorded.exists()
+
+    def test_deliver_files_refuses_symlinked_file(self, tmp_path):
+        """A returned path through a symlink raises Fail and queues nothing.
+
+        Friends share one output folder, so a link from this request's
+        folder to another request's file would send that friend's file to
+        this one.
+        """
+        out = tmp_path / "out"
+        other = out / "req-1111111111111111" / "notes.txt"
+        other.parent.mkdir(parents=True)
+        other.write_text("friend2's notes")
+        link = out / "req-2222222222222222" / "page.txt"
+        link.parent.mkdir()
+        link.symlink_to(other)
+        returned = ReturnedFile(
+            path="req-2222222222222222/page.txt",
+            name="page.txt",
+            size=other.stat().st_size,
+            sha256="0" * 64,
+        )
+        state = StateStore(tmp_path / "kit.db")
+        turns = TurnStore()
+
+        with pytest.raises(Fail) as refused:
+            deliver_files(
+                FilesReply(result={}, files=(returned,)),
+                Request("friend1", "fetch-app", "discord", "chat-1", "chat"),
+                session_id=_SESSION,
+                output_dir=out,
+                state=state,
+                turns=turns,
+            )
+
+        assert refused.value.code == "unexpected"
+        assert turns.take_reply_lines(_SESSION) == []
+        assert state.find_old_files(float("inf")) == []
+
+
 class TestRegisterApp:
     """What register_app offers Hermes for the sample app."""
 
@@ -628,6 +849,29 @@ class TestRegisterApp:
         names = [line for line in lines if line.startswith("name:")]
 
         assert names == [f"name: {PLUGIN_NAME}"]
+
+    def test_old_kit_db_copied_before_upgrade(self, tmp_path):
+        """Loading the app on an older kit.db first copies it beside itself.
+
+        The upgrade changes the admin's only record of who did what, so a
+        copy taken before it lets them get the audit rows back. The copy
+        must still be at the old version, or it was taken too late.
+        """
+        (tmp_path / "data").mkdir()
+        old = sqlite3.connect(tmp_path / "data" / "kit.db")
+        old.execute("CREATE TABLE audit (person TEXT, command TEXT)")
+        old.execute("INSERT INTO audit VALUES ('friend1', 'add_note')")
+        old.commit()
+        old.close()
+
+        _register(tmp_path, _SAMPLE_APP)
+
+        copy = sqlite3.connect(tmp_path / "data" / "kit.db.before-v1")
+        rows = copy.execute("SELECT person, command FROM audit").fetchall()
+        version = copy.execute("PRAGMA user_version").fetchone()[0]
+        copy.close()
+        assert rows == [("friend1", "add_note")]
+        assert version == 0
 
     def test_failed_register_blocks_all_but_readers(self, tmp_path):
         """When the app does not load, only the skill readers pass.
