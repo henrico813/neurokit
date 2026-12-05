@@ -69,13 +69,15 @@ class Broker:
         approval: bool = False,
         errors: Sequence[str] = (),
         max_state_bytes: int = 0,
+        returns_files: bool = False,
     ) -> Callable[[F], F]:
         """Makes the function a command named after it, with ``_`` as ``-``.
 
         The arguments become manifest settings, which the README's Terms
         describe. ``title`` and ``max_state_bytes`` go only into the tools
         file. ``errors`` lists the extra codes this command's ``Fail`` may
-        use.
+        use. A command with ``returns_files`` returns ``Files``, and only
+        ``neurokit mcp`` started with ``--output-dir`` serves it.
 
         Args:
             deadline_ms: Milliseconds a call may run before it is stopped.
@@ -92,6 +94,8 @@ class Broker:
                 into the manifest.
             max_state_bytes: The size limit for the command's state, in
                 bytes. The tools file records it.
+            returns_files: True when the command returns Files. The tools
+                file records it as ``"result": "files"``.
 
         Returns:
             The decorator, which registers a function and returns it
@@ -120,6 +124,7 @@ class Broker:
                 "errors": list(errors),
                 "title": title,
                 "max_state_bytes": max_state_bytes,
+                "returns_files": returns_files,
             }
             name = function.__name__.replace("_", "-")
             self.commands[name] = Command(function, settings)

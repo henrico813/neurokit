@@ -207,8 +207,7 @@ def _build_tools_entry(command: Command) -> dict:
         "inputSchema": _build_input_schema(command),
         "approval": settings["approval"],
         "annotations": _build_annotations(settings),
-        # No command returns a file yet, so the result is always a value.
-        "result": "value",
+        "result": "files" if settings["returns_files"] else "value",
     }
     if settings["title"]:
         entry["title"] = settings["title"]

@@ -1,7 +1,7 @@
 """Write a neurokit tool's commands as Python functions, and call them.
 
-The broker side imports Broker, Call, Done and Fail; the caller's side
-imports call.
+The broker side imports Broker, Call, Done, Files and Fail; the
+caller's side imports call.
 """
 
 from neurokit.answer import (
@@ -12,6 +12,7 @@ from neurokit.answer import (
     VERIFIED,
     Done,
     Fail,
+    Files,
 )
 from neurokit.broker import Broker
 from neurokit.client import call
@@ -27,5 +28,6 @@ __all__ = [
     "Call",
     "Done",
     "Fail",
+    "Files",
     "call",
 ]

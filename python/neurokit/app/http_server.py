@@ -2,15 +2,19 @@
 
 The server runs in its own container, so the tools' secrets stay out of
 the agent's process. Each call needs the bearer token, and runs in a
-handler process killed at its deadline. Read ``run_mcp_command`` first,
-then ``build_http_server``.
+handler process killed at its deadline. A command with ``returns_files``
+writes into a folder the server makes for that call under
+``--output-dir``. Read ``run_mcp_command`` first, then
+``build_http_server``.
 """
 
 import asyncio
 import ctypes
+import hashlib
 import hmac
 import json
 import os
+import shutil
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -48,7 +52,7 @@ _PROG = "neurokit mcp"
 _PR_SET_DUMPABLE = 4
 USAGE = (
     f"usage: {_PROG} --port <n> --token-env <VAR> [--host <addr>]"
-    " <tool file>..."
+    " [--output-dir <folder>] <tool file>..."
 )
 
 
@@ -57,7 +61,8 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
 
     The token comes from the variable --token-env names, never from a
     flag. Returns 2 after USAGE and 1 after ``neurokit mcp: <reason>``,
-    such as an unset token variable.
+    such as an unset token variable or an output path that is not a
+    folder.
 
     Args:
         args: The flags and tool file paths to parse.
@@ -71,6 +76,7 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--token-env", required=True)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--output-dir", type=Path)
     parser.add_argument("tool_files", nargs="+", type=Path)
     try:
         flags = parser.parse_args(list(args))
@@ -91,13 +97,22 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     if not token:
         print(f"{_PROG}: {flags.token_env} is unset or empty", file=stderr)
         return 1
+    output_dir = flags.output_dir
+    if output_dir is not None:
+        if not output_dir.is_dir():
+            print(f"{_PROG}: {output_dir} is not a folder", file=stderr)
+            return 1
+        output_dir = output_dir.resolve()
     try:
         tool_files = [
             (path.resolve(), load_tool_broker(path))
             for path in flags.tool_files
         ]
         server = build_http_server(
-            tool_files, token=token, log=JsonLog(sys.stderr)
+            tool_files,
+            token=token,
+            log=JsonLog(sys.stderr),
+            output_dir=output_dir,
         )
     except (_RefusalError, ValueError) as error:
         print(f"{_PROG}: {error}", file=stderr)
@@ -123,7 +138,11 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
 
 
 def build_http_server(
-    tool_files: Sequence[tuple[Path, Broker]], *, token: str, log: JsonLog
+    tool_files: Sequence[tuple[Path, Broker]],
+    *,
+    token: str,
+    log: JsonLog,
+    output_dir: Path | None = None,
 ) -> FastMCP:
     """Returns a server of one MCP tool per command, only for calls with token.
 
@@ -135,13 +154,15 @@ def build_http_server(
         tool_files: The resolved path and loaded broker of each tool file.
         token: The bearer token that every call must send.
         log: Where each call's log entry is written.
+        output_dir: The resolved folder that holds each files command's
+            call folders, or None when the server was given none.
 
     Returns:
         The FastMCP server with one tool for each command.
 
     Raises:
         ValueError: When a tool sets state, a command needs approval, or
-            a command takes a Call.
+            a command returns files and output_dir is None.
 
     Example::
 
@@ -160,8 +181,11 @@ def build_http_server(
             raise ValueError(
                 f"{name} needs approval, which {_PROG} cannot ask for"
             )
-        if tools._commands[name].call_parameter is not None:
-            raise ValueError(f"{name} takes a Call, which {_PROG} cannot fill")
+        returns_files = tools._find_definition(name)["result"] == "files"
+        if returns_files and output_dir is None:
+            raise ValueError(
+                f"{name} returns files, so {_PROG} needs --output-dir"
+            )
     by_route = {}
     for path, broker in tool_files:
         served = _ServedFile(
@@ -190,6 +214,8 @@ def build_http_server(
         # The broker routes add_note as add-note.
         tool._file = by_route[name.replace("_", "-")]
         tool._log = log
+        if definition["result"] == "files":
+            tool._output_dir = output_dir
         server.add_tool(tool)
     return server
 
@@ -228,11 +254,13 @@ class _ServedTool(Tool):
 
     A refusal reaches the client as an error result whose structured
     content holds its code and write, as ``build_server``'s tools send.
+    ``_output_dir`` is set only for a command that returns files.
     """
 
     _tools: ToolSet | None = PrivateAttr(default=None)
     _file: _ServedFile | None = PrivateAttr(default=None)
     _log: JsonLog | None = PrivateAttr(default=None)
+    _output_dir: Path | None = PrivateAttr(default=None)
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         """Runs one call and returns its result or its refusal.
@@ -244,13 +272,15 @@ class _ServedTool(Tool):
             arguments: The call's arguments from the MCP client.
 
         Returns:
-            The result, or an error result that holds the refusal.
+            The result, with any files, or an error result that holds the
+            refusal.
         """
         ctx = get_context()
         meta = ctx.request_context.meta if ctx.request_context else None
         limits = self._tools._commands[self.name].limits
         request_id = generate_request_id()
         log = self._log.bind(request_id=request_id, command=self.name)
+        files: list[dict] = []
         try:
             request = _read_request(meta)
             log = log.bind(person=request.person, app=request.app)
@@ -268,13 +298,30 @@ class _ServedTool(Tool):
                 deadline=time.monotonic()
                 + min(left_ms, limits.deadline_ms) / 1000,
             )
+            request_dir, output_dir = None, None
+            if self._output_dir is not None:
+                request_dir = self._output_dir / request_id
+                output_dir = str(request_dir)
+            call = {
+                "person": request.person,
+                "app": request.app,
+                "conversation": request.conversation,
+                "way_in": request.way_in,
+                "output_dir": output_dir,
+            }
             # One thread waits and runs, so a cancelled call cannot free
             # the slots while its handler still runs.
-            reply = await asyncio.to_thread(
-                _run_handler_in_slots, job, limits, self._file, log
+            reply, files = await asyncio.to_thread(
+                _run_handler_in_slots,
+                job,
+                limits,
+                self._file,
+                log,
+                call,
+                request_dir,
             )
         log.write_entry(Level.INFO, "call", code=reply.code, write=reply.write)
-        return _to_tool_result(reply)
+        return _to_tool_result(reply, files)
 
 
 def _read_time_left(meta: Mapping[str, object] | None) -> int:
@@ -302,21 +349,34 @@ def _read_time_left(meta: Mapping[str, object] | None) -> int:
 
 
 def _run_handler_in_slots(
-    job: Job, limits: Command, served: _ServedFile, log: JsonLog
-) -> CallerReply:
-    """Waits for slots, runs the handler and returns its reply.
+    job: Job,
+    limits: Command,
+    served: _ServedFile,
+    log: JsonLog,
+    call: dict,
+    request_dir: Path | None,
+) -> tuple[CallerReply, list[dict]]:
+    """Waits for slots, runs the handler and returns its reply and files.
 
     The slots are freed only after ``run_handler`` has killed the
-    handler's group. A deadline that passes first refuses the call.
+    handler's group. A deadline that passes first refuses the call. The
+    call's folder is made before the handler runs, and removed again when
+    no file goes out, even after an error, so a failed call leaves
+    nothing behind.
 
     Args:
         job: The call to run, with its stdin and deadline.
         limits: The command's limits from the manifest.
         served: The tool file and the slots its commands share.
         log: Where the handler's log entries are written.
+        call: The Call's fields, which the handler reads from
+            NEUROKIT_CALL.
+        request_dir: The folder to make for this call's files, or None
+            for a command that returns none.
 
     Returns:
-        The reply to send to the caller.
+        The reply to send to the caller, and the entry of each file it
+        returned.
     """
     count = count_slots_needed(limits.lock, served.max_handlers)
     wait = served.slots.acquire_slots(
@@ -326,51 +386,144 @@ def _run_handler_in_slots(
         is_client_gone=lambda: False,
     )
     if wait is not SlotWait.TAKEN:
-        return refuse_before_run(
+        reply = refuse_before_run(
             limits,
             "deadline-exceeded",
             "the deadline passed before the command could start",
         )
+        return reply, []
+    files: list[dict] = []
     try:
-        result = run_handler(
-            Process(
-                argv=[
-                    sys.executable,
-                    "-P",
-                    "-m",
-                    "neurokit",
-                    "handle-file",
-                    str(served.path),
-                ],
-                env={
-                    "NEUROKIT_COMMAND": job.command,
-                    "NEUROKIT_REQUEST_ID": job.request_id,
-                    "NEUROKIT_DEADLINE_MS": str(
-                        int((job.deadline - time.monotonic()) * 1000)
-                    ),
-                    "NEUROKIT_MUTATING": "1" if job.mutating else "0",
-                },
-                log=log,
-                stdin=job.stdin,
-                max_answer_bytes=job.max_response_bytes,
-                deadline=job.deadline,
+        try:
+            if request_dir is not None:
+                request_dir.mkdir()
+            result = run_handler(
+                Process(
+                    argv=[
+                        sys.executable,
+                        "-P",
+                        "-m",
+                        "neurokit",
+                        "handle-file",
+                        str(served.path),
+                    ],
+                    env={
+                        "NEUROKIT_COMMAND": job.command,
+                        "NEUROKIT_REQUEST_ID": job.request_id,
+                        "NEUROKIT_DEADLINE_MS": str(
+                            int((job.deadline - time.monotonic()) * 1000)
+                        ),
+                        "NEUROKIT_MUTATING": "1" if job.mutating else "0",
+                        "NEUROKIT_CALL": json.dumps(call),
+                    },
+                    log=log,
+                    stdin=job.stdin,
+                    max_answer_bytes=job.max_response_bytes,
+                    deadline=job.deadline,
+                )
             )
-        )
+        finally:
+            served.slots.release_slots(count)
+        answer, paths = result.answer, []
+        if request_dir is not None:
+            answer, paths = _split_files(result.answer)
+        run = RunResult(exit_code=result.exit_code, answer=answer)
+        timed_out = time.monotonic() >= job.deadline
+        reply = build_reply_from_handler_run(limits, run, timed_out)
+        if request_dir is not None and reply.code is None:
+            # A symlink loop raises RuntimeError and an unreadable file
+            # OSError, and both are refused like a path outside the folder.
+            try:
+                files = _describe_files(paths, request_dir)
+            except (ValueError, OSError, RuntimeError) as error:
+                log.write_entry(Level.WARN, "file refused", detail=str(error))
+                reply = CallerReply(
+                    code="unexpected",
+                    message="The tool returned a file outside the folder made"
+                    " for its call.",
+                )
+        return reply, files
     finally:
-        served.slots.release_slots(count)
-    run = RunResult(exit_code=result.exit_code, answer=result.answer)
-    timed_out = time.monotonic() >= job.deadline
-    return build_reply_from_handler_run(limits, run, timed_out)
+        # A call folder stays only when a file in it goes out.
+        if request_dir is not None and not files:
+            shutil.rmtree(request_dir, ignore_errors=True)
 
 
-def _to_tool_result(reply: CallerReply) -> ToolResult:
+def _split_files(answer: bytes) -> tuple[bytes, object]:
+    """Returns the answer without its ``files`` key, and that key's value.
+
+    ``decode_reply`` refuses a ``files`` key, so it comes out before the
+    answer is read. An answer that is not a JSON object with that key
+    comes back unchanged, with no files.
+
+    Args:
+        answer: The bytes the handler wrote to the answer pipe.
+
+    Returns:
+        The answer to decode, and the paths the handler listed.
+    """
+    try:
+        body = json.loads(answer)
+    except ValueError:
+        return answer, []
+    if not isinstance(body, dict) or "files" not in body:
+        return answer, []
+    paths = body.pop("files")
+    return json.dumps(body).encode(), paths
+
+
+def _describe_files(paths: object, request_dir: Path) -> list[dict]:
+    """Returns the path, name, size and sha256 of each returned file.
+
+    Each path must name a regular file directly in request_dir once
+    symlinks are followed, so a tool cannot hand out any other file. An
+    entry's path is relative to the output folder, such as
+    ``req-0123456789abcdef/page.txt``, and a file listed twice gets one
+    entry.
+
+    Args:
+        paths: The ``files`` value from the handler's answer.
+        request_dir: The folder made for this call.
+
+    Returns:
+        One entry per file, in the order the handler listed them.
+
+    Raises:
+        ValueError: When paths is not a list of text, or one names
+            anything but a file directly in request_dir.
+    """
+    if not isinstance(paths, list) or not all(
+        isinstance(raw, str) for raw in paths
+    ):
+        raise ValueError("files must be a list of paths")
+    folder = request_dir.resolve()
+    entries: dict[str, dict] = {}
+    for raw in paths:
+        path = (folder / raw).resolve()
+        if path.parent != folder or not path.is_file():
+            raise ValueError(f"{raw} is not a file in {folder}")
+        with path.open("rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+            size = os.fstat(file.fileno()).st_size
+        entries[path.name] = {
+            "path": f"{folder.name}/{path.name}",
+            "name": path.name,
+            "size": size,
+            "sha256": digest,
+        }
+    return list(entries.values())
+
+
+def _to_tool_result(reply: CallerReply, files: list[dict]) -> ToolResult:
     """Returns reply as the ToolResult that ``call_server_command`` reads.
 
     A refusal always holds a write, None for a read-only command. A
-    success holds one only for a mutating command.
+    success holds one only for a mutating command, and holds ``files``
+    only when the command returned any.
 
     Args:
         reply: The reply to convert.
+        files: The entry of each file the command returned.
 
     Returns:
         The ToolResult with the reply's text, structured content and
@@ -386,4 +539,6 @@ def _to_tool_result(reply: CallerReply) -> ToolResult:
     content = {"result": json.loads(reply.result)}
     if write is not None:
         content["write"] = write
+    if files:
+        content["files"] = files
     return ToolResult(structured_content=content)

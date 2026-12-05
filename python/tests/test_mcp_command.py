@@ -5,6 +5,7 @@ call it over HTTP, as the NeuroKit plugin would from another container.
 """
 
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -128,22 +129,6 @@ def dim() -> str:
     """Dims the lights."""
     return "dimmed"
 '''
-CALL_TOOL = '''
-from neurokit import Broker, Call
-
-broker = Broker("greeter", broker_url_env="GREETER_URL", max_handlers=1)
-
-
-@broker.command(
-    title="Greet the caller",
-    deadline_ms=5_000,
-    max_body_bytes=1_000,
-    max_response_bytes=1_000,
-)
-def greet(call: Call) -> str:
-    """Greets the calling person."""
-    return f"hello {call.person}"
-'''
 
 
 def _find_free_port() -> int:
@@ -216,6 +201,55 @@ def tv_server(tv_process, tmp_path):
         "TV_TOKEN_VAR": TOKEN,
     }
     return load_server_tool(ref, tmp_path, environ)
+
+
+@pytest.fixture
+def fetch_server(tmp_path):
+    """The sample fetch tool behind a running neurokit mcp, as a ServerTool.
+
+    The server's output folder is tmp_path / "out".
+    """
+    tool_file = SAMPLE_TOOLS / "fetch.py"
+    tools_file = build_tools_file(load_tool_broker(tool_file))
+    (tmp_path / "fetch.tools.json").write_text(json.dumps(tools_file))
+    (tmp_path / "out").mkdir()
+    port = _find_free_port()
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(PYTHON_DIR),
+        "FETCH_SERVER_TOKEN": TOKEN,
+    }
+    argv = [
+        sys.executable,
+        "-m",
+        "neurokit.cli",
+        "mcp",
+        "--port",
+        str(port),
+        "--token-env",
+        "FETCH_SERVER_TOKEN",
+        "--output-dir",
+        str(tmp_path / "out"),
+        str(tool_file),
+    ]
+    with open(tmp_path / "fetch-server.log", "wb") as log:
+        process = subprocess.Popen(argv, cwd=PYTHON_DIR, env=env, stderr=log)
+    try:
+        _wait_for_port(port, process)
+        ref = ToolRef(
+            path=None,
+            server_url_env="FETCH_URL_VAR",
+            server_token_env="FETCH_TOKEN_VAR",
+            tools_file=Path("fetch.tools.json"),
+        )
+        environ = {
+            "FETCH_URL_VAR": f"http://127.0.0.1:{port}/mcp",
+            "FETCH_TOKEN_VAR": TOKEN,
+        }
+        yield load_server_tool(ref, tmp_path, environ)
+    finally:
+        process.terminate()
+        process.wait(10)
 
 
 def _call(server, command, args, state, *, seconds=5.0):
@@ -504,6 +538,70 @@ class TestMcpCommand:
         ]
 
 
+class TestMcpFiles:
+    """A command behind ``neurokit mcp`` that sees its caller and files."""
+
+    def test_fetch_page_returns_file_with_digest(self, fetch_server, tmp_path):
+        """The caller gets the page with its path, size and sha256.
+
+        The chat side finds the file by its path and checks it by these
+        facts before it sends it.
+        """
+        state = StateStore(tmp_path / "kit.db")
+
+        reply = _call(fetch_server, "fetch_page", {"name": "page.txt"}, state)
+
+        [returned] = reply.files
+        page = (tmp_path / "out" / returned.path).read_bytes()
+        assert (returned.name, returned.size) == ("page.txt", len(page))
+        assert returned.sha256 == hashlib.sha256(page).hexdigest()
+
+    def test_file_outside_call_folder_is_refused(self, fetch_server, tmp_path):
+        """A file the tool writes outside its call's folder never goes out.
+
+        A tool that could name any path could hand the chat any file the
+        server can read, such as another call's file.
+        """
+        state = StateStore(tmp_path / "kit.db")
+
+        with pytest.raises(Fail) as refused:
+            _call(fetch_server, "fetch_page", {"name": "../out.txt"}, state)
+
+        assert refused.value.code == "unexpected"
+        assert "outside the folder" in refused.value.message
+
+    def test_fetch_page_names_each_concurrent_caller(
+        self, fetch_server, tmp_path
+    ):
+        """Two calls at the same time each get a page for their own person.
+
+        Friends use one app at once, and a caller mixed up between two
+        calls would hand one friend's file to the other.
+        """
+        state = StateStore(tmp_path / "kit.db")
+        friend = replace(REQUEST, person="person-2")
+
+        async def call_both():
+            """Starts both calls together and waits for both replies."""
+            calls = [
+                call_server_command(
+                    "fetch_page",
+                    {"name": "page.txt"},
+                    request,
+                    tool=fetch_server,
+                    deadline=time.monotonic() + 5,
+                    state=state,
+                )
+                for request in (REQUEST, friend)
+            ]
+            return await asyncio.gather(*calls)
+
+        first, second = asyncio.run(call_both())
+
+        assert first.result == {"person": "person-1", "app": "tv-app"}
+        assert second.result == {"person": "person-2", "app": "tv-app"}
+
+
 class TestMcpStart:
     """``neurokit mcp`` refusing to start."""
 
@@ -527,9 +625,9 @@ class TestMcpStart:
             ),
             pytest.param(
                 TOKEN,
-                "greet.py",
-                "greet takes a Call, which neurokit mcp cannot fill",
-                id="call-command",
+                str(SAMPLE_TOOLS / "fetch.py"),
+                "fetch_page returns files, so neurokit mcp needs --output-dir",
+                id="files-without-output-dir",
             ),
         ],
     )
@@ -540,12 +638,11 @@ class TestMcpStart:
 
         A server with no token would let anyone in. One serving state would
         drop it, one serving an approval command would run it unasked, and
-        one serving a Call command would run it with no caller.
+        one serving a files command with no folder would lose its files.
         """
         monkeypatch.chdir(tmp_path)
         (tmp_path / "tv.py").write_text(TV_TOOL)
         (tmp_path / "lights.py").write_text(APPROVAL_TOOL)
-        (tmp_path / "greet.py").write_text(CALL_TOOL)
         monkeypatch.setenv("TV_SERVER_TOKEN", token)
         stderr = io.StringIO()
 

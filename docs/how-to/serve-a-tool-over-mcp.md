@@ -93,7 +93,55 @@ def set_volume(level: Level) -> Done:
 - `Broker` needs `broker_url_env`, but `neurokit mcp` does not read it.
 - `set_volume` reads the volume back before it says `write=VERIFIED`, as [Write a Python tool](write-a-python-tool.md) explains. A failed request is a crash, which the caller gets as `change-unknown`.
 
-The server refuses to start on a tool that sets `state`, has a command with `approval=True` or has a command with a `Call` parameter. It keeps no state, cannot ask a person for a yes, and cannot fill a Call.
+The server refuses to start on a tool that sets `state` or has a command with `approval=True`. It keeps no state and cannot ask a person for a yes.
+
+## See who asked, and return a file
+
+A command can take a parameter typed `Call`, as an in-process command does. Its `person` and `app` name who asked, as the app tells the server. The server keeps no tool state, so `call.state.set` fails.
+
+A command that hands back a file sets `returns_files=True`, writes the file into `call.output_dir` and returns `Files`:
+
+```python
+# fetch.py
+"""Saves a page for the caller."""
+
+from typing import Annotated
+
+from neurokit import Broker, Call, Files
+from pydantic import Field
+
+Topic = Annotated[str, Field(max_length=40)]
+
+broker = Broker(
+    "fetch",
+    broker_url_env="FETCH_URL",
+    max_handlers=2,
+)
+
+
+@broker.command(
+    title="Fetch a page",
+    returns_files=True,
+    deadline_ms=5_000,
+    max_body_bytes=1_000,
+    max_response_bytes=1_000,
+)
+def fetch_page(topic: Topic, call: Call) -> Files:
+    """Saves a page and returns it as a file."""
+    page = call.output_dir / "page.txt"
+    page.write_text(f"{topic}\n")
+    return Files(
+        {"person": call.person},
+        paths=[page],
+    )
+```
+
+- Start the server with `--output-dir <folder>`. For each call of such a command, it makes a folder in it named after the call's request ID, and `call.output_dir` names that folder.
+- The server refuses to start on a files command without `--output-dir`, and `start` refuses an app that runs one in process. Only the server makes the call's folder.
+- Each path in `Files` must name a file directly in `call.output_dir`. Any other path, such as a symlink out of it, refuses the whole call as `unexpected`.
+- Never build a file's path from an argument, since the model picks the arguments. A name such as `../x` would write outside the call's folder before the server can check it.
+- The caller gets each file's path, its name, its size in bytes and its sha256. The path is relative to the output folder, such as `req-0123456789abcdef/page.txt`, so the caller must be able to read that same folder, such as through a shared mount.
+- A call that returns no file leaves no folder behind. The server does not delete a call's folder that holds returned files.
 
 ## Write its tools file
 

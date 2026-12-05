@@ -3,7 +3,9 @@
 import json
 import os
 import sys
+from collections.abc import Sequence
 from dataclasses import KW_ONLY, dataclass
+from pathlib import Path
 
 UNKNOWN, NOT_SENT, SENT, VERIFIED = "unknown", "not-sent", "sent", "verified"
 # The shared codes, sent by neurokit or by any tool. A failure with any
@@ -46,6 +48,26 @@ class Done:
     write: str
 
 
+@dataclass(frozen=True)
+class Files:
+    """A ``returns_files`` command's result and the files it wrote.
+
+    Each path must name a file directly in ``call.output_dir``, or
+    ``neurokit mcp`` refuses the whole answer as unexpected. The caller
+    gets each file's size and sha256 beside the result.
+
+    Example::
+
+        page = call.output_dir / "page.txt"
+        page.write_text(text)
+        return Files({"pages": 1}, paths=[page])
+    """
+
+    result: object
+    _: KW_ONLY
+    paths: Sequence[Path]
+
+
 class Fail(Exception):  # noqa: N818
     """A known failure, which the caller gets as a code and a message.
 
@@ -72,23 +94,37 @@ class Fail(Exception):  # noqa: N818
         self.request_id: str | None = None
 
 
-def answer_request(broker):
+def answer_request(broker, call=None):
     """Runs the command named by NEUROKIT_COMMAND and writes its answer.
 
     The arguments arrive as JSON on stdin, and the answer goes to file 3,
     the answer pipe. The process exits 0 after a result and 1 after a Fail.
     Any other exception exits 1 with nothing written, so the broker reports
-    a crash and the traceback stays in its log.
+    a crash and the traceback stays in its log. A Files result adds a
+    ``files`` key that lists its paths.
 
     Args:
         broker: The Broker whose commands hold the named command.
+        call: The Call for a command that takes one, or None when the
+            caller gives none, as serve does.
     """
+    # Imported here, since manifest needs pydantic and health, which
+    # imports this module, uses only the standard library.
+    from neurokit.manifest import find_call_parameter
+
     function = broker.commands[os.environ["NEUROKIT_COMMAND"]].function
     status = 0
     try:
-        value = function(**json.load(sys.stdin))
+        args = json.load(sys.stdin)
+        call_parameter = find_call_parameter(function)
+        if call is not None and call_parameter is not None:
+            args[call_parameter] = call
+        value = function(**args)
         if isinstance(value, Done):
             body = {"result": value.result, "write": value.write}
+        elif isinstance(value, Files):
+            paths = [str(path) for path in value.paths]
+            body = {"result": value.result, "files": paths}
         else:
             body = {"result": value}
     except Fail as failure:
