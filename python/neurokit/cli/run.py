@@ -55,8 +55,8 @@ def run_with_flags(
     except ManifestError as refused:
         return printer.refuse_arguments(None, refused)
     try:
-        body = build_body_from_flags(command, args[2:])
-    except HelpRequested:
+        body = _build_body_from_flags(command, args[2:])
+    except _HelpRequested:
         # Only --help needs the help module, so it is imported here.
         from neurokit.cli.help import run_help
 
@@ -66,7 +66,7 @@ def run_with_flags(
     return printer.check_and_send_command(manifest, args[1], command, body)
 
 
-def build_body_from_flags(command: Command, flags: Sequence[str]) -> bytes:
+def _build_body_from_flags(command: Command, flags: Sequence[str]) -> bytes:
     """Returns the JSON body, leaving out each flag that is not given.
 
     A value that is not text goes to the manifest check as raw JSON
@@ -82,7 +82,7 @@ def build_body_from_flags(command: Command, flags: Sequence[str]) -> bytes:
         The JSON body as bytes.
 
     Raises:
-        HelpRequested: When the flags include ``-h`` or ``--help``.
+        _HelpRequested: When the flags include ``-h`` or ``--help``.
     """
     parser = FlagParser("neurokit run")
     for arg_name in sorted(command.args):
@@ -119,7 +119,7 @@ def build_body_from_flags(command: Command, flags: Sequence[str]) -> bytes:
     )
     values = vars(parser.parse_args(flags))
     if values.pop("help", False):
-        raise HelpRequested()
+        raise _HelpRequested()
     return encode_json_like_go(values, sort_keys=True)
 
 
@@ -222,7 +222,7 @@ def is_nested_arg(arg: Arg) -> bool:
     )
 
 
-class HelpRequested(Exception):
+class _HelpRequested(Exception):
     """``-h`` or ``--help`` was given, so run prints the command's help.
 
     run_with_flags catches it and returns the help output, so no request is

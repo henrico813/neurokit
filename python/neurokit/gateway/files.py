@@ -21,10 +21,10 @@ from neurokit.gateway.hooks import TurnStore
 from neurokit.gateway.profile import CHAT_APPS
 
 # A returned file is deleted once it is this many seconds old.
-FILE_SECONDS = 3600
+_FILE_SECONDS = 3600
 # The sweep runs this often, so a file goes at most this long past
-# FILE_SECONDS.
-SWEEP_SECONDS = 600
+# _FILE_SECONDS.
+_SWEEP_SECONDS = 600
 _MIB = 1024 * 1024
 _log = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def deliver_files(
 async def sweep_files_forever(
     state: StateStore, clock: Callable[[], float] = time.time
 ) -> None:
-    """Sweeps old returned files at once, then every SWEEP_SECONDS.
+    """Sweeps old returned files at once, then every _SWEEP_SECONDS.
 
     It runs on the plugin's loop, which owns kit.db, until the gateway
     stops. A failed sweep is logged, and the next one tries again.
@@ -114,11 +114,11 @@ async def sweep_files_forever(
             await sweep_returned_files(state, clock())
         except Exception:
             _log.exception("the returned-file sweep failed")
-        await asyncio.sleep(SWEEP_SECONDS)
+        await asyncio.sleep(_SWEEP_SECONDS)
 
 
 async def sweep_returned_files(state: StateStore, now: float) -> None:
-    """Deletes each recorded file that is FILE_SECONDS old, and only those.
+    """Deletes each recorded file that is _FILE_SECONDS old, and only those.
 
     A file it cannot delete stays recorded for the next sweep. Its emptied
     request folder is removed too. Each file's unlink and kit.db write run
@@ -128,7 +128,7 @@ async def sweep_returned_files(state: StateStore, now: float) -> None:
         state: kit.db's store, which lists the returned files.
         now: The current time, in seconds.
     """
-    for path in state.find_old_files(now - FILE_SECONDS):
+    for path in state.find_old_files(now - _FILE_SECONDS):
         await asyncio.sleep(0)
         try:
             path.unlink(missing_ok=True)

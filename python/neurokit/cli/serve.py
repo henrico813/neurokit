@@ -38,10 +38,10 @@ from neurokit.server.runner import (
     run_handler,
 )
 
-DEFAULT_LISTEN = "0.0.0.0:8080"
+_DEFAULT_LISTEN = "0.0.0.0:8080"
 READ_HEADER_TIMEOUT_SECONDS = 5.0
 READ_TIMEOUT_SECONDS = 10.0
-READY_LIMIT_SECONDS = 1.0
+_READY_LIMIT_SECONDS = 1.0
 
 
 def run_serve_command(args: Sequence[str]) -> int:
@@ -59,7 +59,7 @@ def run_serve_command(args: Sequence[str]) -> int:
         The exit code: 0, 1 or 2, as the summary above describes.
     """
     parser = FlagParser("neurokit serve")
-    parser.add_argument("--listen", default=DEFAULT_LISTEN)
+    parser.add_argument("--listen", default=_DEFAULT_LISTEN)
     parser.add_argument("manifest")
     try:
         flags = parser.parse_args(list(args))
@@ -171,7 +171,7 @@ def serve_broker(
             "never cleaned up; start the container with an init process "
             "(docker run --init, or init: true in Compose)"
         )
-    handlers = HandlerRunner(manifest_path, manifest, stop, log)
+    handlers = _HandlerRunner(manifest_path, manifest, stop, log)
     # The check runs the way handlers do, so an unwritable /tmp fails
     # here, not on the first request.
     handlers.run_check_program("check", manifest.check, None)
@@ -184,7 +184,7 @@ def serve_broker(
     log.write_entry(
         Level.INFO,
         "serve_start",
-        version=read_version(),
+        version=_read_version(),
         spec=manifest.spec,
         addr=format_addr_text(listener.getsockname()),
     )
@@ -197,7 +197,7 @@ def serve_broker(
         stop,
         options,
     )
-    server = build_http_server(manifest, routes, listener)
+    server = _build_http_server(manifest, routes, listener)
     responses = _ResponseCounter()
     server.responses = responses
     worker = threading.Thread(
@@ -279,7 +279,7 @@ class ServeError(Exception):
     """
 
 
-class HandlerRunner:
+class _HandlerRunner:
     """Starts the manifest's program for each job that BrokerRoutes runs.
 
     It implements the Runner protocol of ``server/routes.py``. Setting
@@ -324,7 +324,7 @@ class HandlerRunner:
         result = run_handler(
             Process(
                 argv=self._manifest.program,
-                env=build_handler_env(job, self._manifest_path),
+                env=_build_handler_env(job, self._manifest_path),
                 log=self._log.bind(
                     request_id=job.request_id, command=job.command
                 ),
@@ -352,7 +352,7 @@ class HandlerRunner:
             self.run_check_program(
                 "ready",
                 self._manifest.ready,
-                time.monotonic() + READY_LIMIT_SECONDS,
+                time.monotonic() + _READY_LIMIT_SECONDS,
             )
         except ServeError as exc:
             return str(exc)
@@ -396,7 +396,7 @@ class HandlerRunner:
         raise ServeError(f"{name} failed: {result.last_stderr_line}")
 
 
-def build_handler_env(job: Job, manifest_path: Path) -> dict[str, str]:
+def _build_handler_env(job: Job, manifest_path: Path) -> dict[str, str]:
     """Returns the NEUROKIT_ variables for one handler run.
 
     Spec 1 sets NEUROKIT_MANIFEST, NEUROKIT_COMMAND, NEUROKIT_REQUEST_ID,
@@ -420,7 +420,7 @@ def build_handler_env(job: Job, manifest_path: Path) -> dict[str, str]:
     }
 
 
-def build_http_server(
+def _build_http_server(
     manifest: Manifest,
     routes: BrokerRoutes,
     listener: socket.socket,
@@ -463,7 +463,7 @@ def build_http_server(
     return server
 
 
-def read_version() -> str:
+def _read_version() -> str:
     """Returns the installed neurokit-broker version, or "unknown".
 
     serve_broker writes this version in its serve_start log entry.

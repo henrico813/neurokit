@@ -35,7 +35,7 @@ from neurokit.server.manifest_checks import (
 from neurokit.server.wire import decode_one_json_value
 from neurokit.tools import build_tools_file
 
-logger = logging.getLogger(__name__)
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -490,7 +490,7 @@ async def _run_with_tool_state(
                 "deadline-exceeded", f'"{title}" ran out of time.'
             ) from None
         except Exception:
-            logger.exception("%s raised an exception", command)
+            _logger.exception("%s raised an exception", command)
             if tools._is_mutating(command):
                 raise Fail(
                     "change-unknown", unknown_change, write=UNKNOWN

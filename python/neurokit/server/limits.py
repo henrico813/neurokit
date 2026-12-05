@@ -14,11 +14,11 @@ from enum import Enum
 from typing import BinaryIO
 
 # A slot wait rechecks the deadline and the client at least this often.
-SLOT_POLL_SECONDS = 0.05
+_SLOT_POLL_SECONDS = 0.05
 
 # Go's chunked reader refuses a size line longer than this, and a trailer
 # block whose blank end line lands past this many bytes from the block.
-MAX_CHUNK_LINE_BYTES = 4096
+_MAX_CHUNK_LINE_BYTES = 4096
 
 # One to sixteen hex digits, the only chunk sizes Go's reader accepts.
 _CHUNK_SIZE = re.compile(rb"[0-9a-fA-F]{1,16}")
@@ -101,7 +101,7 @@ class HandlerSlots:
                         return SlotWait.TAKEN
                     if is_client_gone():
                         return SlotWait.CANCELLED
-                    self._woken.wait(min(left, SLOT_POLL_SECONDS))
+                    self._woken.wait(min(left, _SLOT_POLL_SECONDS))
             finally:
                 if ticket in self._waiting:
                     self._waiting.remove(ticket)
@@ -250,8 +250,8 @@ def _read_trailer(stream: BinaryIO) -> None:
             within 4096 bytes.
     """
     read_bytes = 0
-    while read_bytes < MAX_CHUNK_LINE_BYTES:
-        line = stream.readline(MAX_CHUNK_LINE_BYTES - read_bytes)
+    while read_bytes < _MAX_CHUNK_LINE_BYTES:
+        line = stream.readline(_MAX_CHUNK_LINE_BYTES - read_bytes)
         if line == b"\r\n":  # the end of any trailers
             return
         if not line.endswith(b"\r\n"):
@@ -278,7 +278,7 @@ def _read_chunk_size(stream: BinaryIO) -> int:
         ValueError: The line does not end in CRLF, or its size is not one
             to sixteen hex digits.
     """
-    line = stream.readline(MAX_CHUNK_LINE_BYTES)
+    line = stream.readline(_MAX_CHUNK_LINE_BYTES)
     if not line.endswith(b"\r\n"):
         raise ValueError("bad chunk size line")
     digits = line[:-2].rstrip(b" \t").split(b";", 1)[0]

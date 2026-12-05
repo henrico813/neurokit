@@ -56,7 +56,7 @@ def serve_broker(manifest, env=None):
                 env=env,
             )
         try:
-            yield "http://" + wait_for_address(serve, log_path)
+            yield "http://" + _wait_for_address(serve, log_path)
         finally:
             serve.terminate()
             try:
@@ -66,7 +66,7 @@ def serve_broker(manifest, env=None):
                 serve.wait()
 
 
-def wait_for_address(serve, log_path):
+def _wait_for_address(serve, log_path):
     """Returns the host and port that serve logged once it listened.
 
     serve_broker calls it once after it starts serve, so the URL is known

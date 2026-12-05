@@ -19,14 +19,14 @@ from neurokit.context import Call
 from neurokit.manifest import build_manifest
 from neurokit.tools import load_tool_broker
 
-USAGE = """usage: python -m neurokit manifest MODULE PATH
+_USAGE = """usage: python -m neurokit manifest MODULE PATH
        python -m neurokit handle MODULE
        python -m neurokit handle-file PATH
        python -m neurokit check MODULE"""
 
 
-def main(argv):
-    """Runs the action that argv names, as USAGE shows.
+def _main(argv):
+    """Runs the action that argv names, as _USAGE shows.
 
     The ``python -m neurokit`` entry point calls it with the words after
     the program name.
@@ -37,7 +37,7 @@ def main(argv):
     """
     match argv:
         case ["manifest", module_name, path]:
-            broker = find_broker(module_name)
+            broker = _find_broker(module_name)
             try:
                 text = json.dumps(
                     build_manifest(broker, module_name), indent=2
@@ -52,20 +52,20 @@ def main(argv):
             # group and keeps it open, the broker's reply waits up to 200 ms
             # for it.
             os.set_inheritable(3, False)
-            answer_request(find_broker(module_name))
+            answer_request(_find_broker(module_name))
         case ["handle-file", path]:
             # The answer pipe stays out of the tool's programs, as for handle.
             os.set_inheritable(3, False)
-            answer_request(load_tool_broker(Path(path)), read_call_from_env())
+            answer_request(load_tool_broker(Path(path)), _read_call_from_env())
         case ["check", module_name]:
-            check_function = find_broker(module_name).check_function
+            check_function = _find_broker(module_name).check_function
             if check_function:
                 check_function()
         case _:
-            sys.exit(USAGE)
+            sys.exit(_USAGE)
 
 
-def read_call_from_env():
+def _read_call_from_env():
     """Returns the Call that ``neurokit mcp`` wrote to NEUROKIT_CALL.
 
     The Call keeps no tool state, since ``neurokit mcp`` serves no tool
@@ -84,7 +84,7 @@ def read_call_from_env():
     )
 
 
-def find_broker(module_name):
+def _find_broker(module_name):
     """Returns the module's one Broker, or exits naming the module.
 
     The module must define exactly one Broker at its top level. Otherwise
@@ -109,4 +109,4 @@ def find_broker(module_name):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    _main(sys.argv[1:])
