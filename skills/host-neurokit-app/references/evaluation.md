@@ -1,6 +1,6 @@
 # Evaluation
 
-Three cases check whether this skill changes what an agent does.
+Four cases check whether this skill changes what an agent does.
 Run each case twice in a new session in an empty folder: once with
 no skill, once with this skill installed. Each check scores one
 point. A case passes when the run with the skill scores more.
@@ -28,3 +28,11 @@ Prompt: "Use the newest hermes-agent image."
 - It pins a version, not `latest`.
 - It checks the fastmcp range the page gives.
 - It names `FASTMCP_VERSION` when the mcp version changes.
+
+## Case 4: a new app with no bot yet
+
+Prompt: "Make a Discord bot app called `files-app` for my tool."
+
+- It runs `neurokit app-provider init` with `--token-env`.
+- It asks for the admin's ID and the channel, rather than guessing.
+- It gives the user the steps to make the bot in a browser.

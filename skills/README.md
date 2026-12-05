@@ -14,21 +14,15 @@ the app's own `skills/` folder, as the wrap-neurokit-tool skill says.
 | --- | --- | --- |
 | Turn a script into a tool the model calls | `wrap-neurokit-tool` | [Write a Python tool](../docs/how-to/write-a-python-tool.md) |
 | Keep a login, API key or folder of login files away from the model | `keep-neurokit-secret` | [Serve a tool over MCP](../docs/how-to/serve-a-tool-over-mcp.md) |
-| Let people use the app in Discord | `start-neurokit-discord-bot` | [Start an app in Discord](../docs/how-to/start-an-app-in-discord.md) |
-| Run the app on a host's machine with Compose | `host-neurokit-app` | [Run an app with Docker Compose](../docs/how-to/run-an-app-with-compose.md) |
-| Find out why the app won't start | `check-neurokit-app` | [Set up and check an app](../docs/how-to/check-an-app.md) |
+| Make the app folder, its Discord bot and its Compose files | `host-neurokit-app` | [Set up and check an app](../docs/how-to/check-an-app.md), [Start an app in Discord](../docs/how-to/start-an-app-in-discord.md), [Run an app with Docker Compose](../docs/how-to/run-an-app-with-compose.md) |
 
 ## The usual order for a new app
 
 1. `wrap-neurokit-tool`: one tool per script, with its tools file
    and tests.
 2. `keep-neurokit-secret`: only when a tool needs a login or a key.
-3. `start-neurokit-discord-bot`: the app folder, its setup files and
-   a check that passes, or names only the unset bot token.
-4. `host-neurokit-app`: the Compose files that run the app for good.
-
-Load `check-neurokit-app` at any step where a check, `start` or a
-container refuses.
+3. `host-neurokit-app`: the app folder, its setup files, and the
+   Compose files that run the app for good.
 
 ## Install the skills in an app's repository
 

@@ -1,6 +1,6 @@
 ---
 name: wrap-neurokit-tool
-description: Turns a script or a few functions into a NeuroKit tool that an app's chat model calls, with its tools file, its app.toml entry, tests and a skill for the chat model. Use when building a NeuroKit app's tool, or moving a script onto neurokit. When the tool needs a login, a key or login files, also use keep-neurokit-secret. To set up the chat bot itself, use start-neurokit-discord-bot.
+description: Turns a script or a few functions into a NeuroKit tool that an app's chat model calls, with its tools file, its app.toml entry, tests and a skill for the chat model. Use when building a NeuroKit app's tool, or moving a script onto neurokit. When the tool needs a login, a key or login files, also use keep-neurokit-secret. To set up the app folder and the chat bot, use host-neurokit-app.
 metadata:
   scope: extra
 ---
@@ -17,14 +17,14 @@ links. Open each page before the step that uses it.
 
 Not for: keeping a secret away from the model, which
 `keep-neurokit-secret` covers, or the bot's setup files, which
-`start-neurokit-discord-bot` covers.
+`host-neurokit-app` covers.
 
 ## Inputs
 
 - The script, or the functions, to wrap.
 - What the people in the chat should be able to ask for.
 - The app folder. When there is none yet, make it with
-  `neurokit app-provider init`, as `start-neurokit-discord-bot` says,
+  `neurokit app-provider init`, as `host-neurokit-app` says,
   before you add the tool to `app.toml`.
 
 ## Steps
@@ -113,7 +113,7 @@ Not for: keeping a secret away from the model, which
 - The app's skills folder has a skill that names each command.
 - `neurokit app-provider check <app folder>` prints
   `no problems found in <app folder>`, or only the unset bot token
-  line, which `start-neurokit-discord-bot` fixes.
+  line, which `host-neurokit-app` fixes.
 
 ## References
 

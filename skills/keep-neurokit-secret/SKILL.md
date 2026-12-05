@@ -1,6 +1,6 @@
 ---
 name: keep-neurokit-secret
-description: Keeps a NeuroKit tool's login, API key or folder of login files, such as a saved session file and a client certificate, away from the app's chat model by running the tool behind an MCP server in its own container. Use when a NeuroKit tool needs a secret. To write the tool itself, use wrap-neurokit-tool; for the bot token and model key, use start-neurokit-discord-bot or host-neurokit-app.
+description: Keeps a NeuroKit tool's login, API key or folder of login files, such as a saved session file and a client certificate, away from the app's chat model by running the tool behind an MCP server in its own container. Use when a NeuroKit tool needs a secret. To write the tool itself, use wrap-neurokit-tool; for the bot token and model key, use host-neurokit-app.
 metadata:
   scope: extra
 ---
@@ -20,8 +20,7 @@ The exact commands live in
 1.
 
 Not for: the bot token and the model key, which the gateway needs,
-and which `start-neurokit-discord-bot` and `host-neurokit-app`
-handle.
+and which `host-neurokit-app` handles.
 
 ## Inputs
 
