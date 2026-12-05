@@ -127,6 +127,8 @@ You need Python 3.12 or later and neurokit installed from a clone of this reposi
 
 `neurokit app-provider start <app folder>` checks the app the same way, writes Hermes's settings and runs Hermes's gateway, which connects the chat app's bot to Hermes. [Start an app in Discord](docs/how-to/start-an-app-in-discord.md) takes the sample app from a new Discord bot to a running app.
 
+`neurokit app-provider write-people <people file> --chat-app <name> --ids-env <VAR>` writes `people.toml` from a variable's comma-separated IDs, the first as admin, and `channels_env` in `install.toml` takes the channels from a variable. `docker/gateway/Dockerfile` builds a gateway-only image on the hermes-agent image you name. [Run an app with Docker Compose](docs/how-to/run-an-app-with-compose.md) uses all three.
+
 `neurokit --help` lists every subcommand with one line on what it does.
 
 ## Serving tools to NeuroKit's plugin
@@ -143,11 +145,12 @@ The distribution is `neurokit-broker`, and its command is `neurokit`. Each part 
 - `python/neurokit/cli`: the `neurokit` command: `app-provider`, `serve`, `run`, `call`, `help`, `health`, `tools` and `mcp`.
 - `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
 - `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
-- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check`, `init` and `start`.
+- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check`, `init`, `start` and `write-people`.
 - `python/neurokit/app/app_runtime.py`: what `start` does after the check: writes the Hermes profile and runs the gateway.
 - `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
 - `python/neurokit/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
 - `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check, start and plugin tests run on.
+- `docker/gateway`: the Dockerfile of a gateway-only image, which runs one app with `start`.
 - `test/container`: runs `serve` in a tool-shaped Docker image.
 - `.github/scripts/tag-version.sh`: tags a new version on `main`; `test/tag-version` tests it.
 

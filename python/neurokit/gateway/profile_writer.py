@@ -11,7 +11,13 @@ import shutil
 from importlib.resources import files
 from pathlib import Path
 
-from neurokit.app.config import AppConfig, ConfigError, InstallConfig, People
+from neurokit.app.config import (
+    AppConfig,
+    ChatAppInstall,
+    ConfigError,
+    InstallConfig,
+    People,
+)
 from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS, PLUGIN_NAME
 
 _PLUGIN_FILES = ("__init__.py", "plugin.yaml")
@@ -133,12 +139,45 @@ def _build_config(
         for key in CHAT_APPS[name].admin_keys:
             _set_key(config, key, admins)
         block = dict(CHAT_APP_BLOCKS[name].config)
-        if chat_app.channels:
-            block["allowed_channels"] = sorted(chat_app.channels)
+        channels = _list_channels(name, chat_app)
+        if channels:
+            block["allowed_channels"] = channels
         config[name] = block
         for key, value in CHAT_APP_BLOCKS[name].extra_keys.items():
             _set_key(config, key, value)
     return config
+
+
+def _list_channels(name: str, chat_app: ChatAppInstall) -> list[str]:
+    """Returns the sorted channel IDs from channels and channels_env.
+
+    check_app has refused an unset channels_env before start gets here.
+    No message repeats the variable's value, which a mistyped name could
+    point at a secret.
+
+    Args:
+        name: The chat app's name, such as ``discord``.
+        chat_app: The chat app's install.toml table.
+
+    Returns:
+        Every channel ID, sorted, or an empty list for none.
+
+    Raises:
+        ConfigError: When an item of the variable is not a valid ID on
+            that chat app, such as "*" or an empty item.
+    """
+    channels = set(chat_app.channels)
+    if chat_app.channels_env is not None:
+        items = os.environ[chat_app.channels_env].split(",")
+        for number, item in enumerate(items, start=1):
+            channel = item.strip()
+            if not re.fullmatch(CHAT_APP_BLOCKS[name].id_pattern, channel):
+                raise ConfigError(
+                    f"{chat_app.channels_env}: item {number} is not a "
+                    f"valid {name} channel ID"
+                )
+            channels.add(channel)
+    return sorted(channels)
 
 
 def _build_model(install: InstallConfig) -> dict:
@@ -170,7 +209,8 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
     """Returns .env's lines: bot tokens, allow lists, model URL and key.
 
     A chat app with channels also gets its first channel ID, in text
-    order, as Hermes's home channel. write_profile calls it before any
+    order, as Hermes's home channel, whether it comes from channels or
+    channels_env. write_profile calls it before any
     file is written, so a refused secret or channel stops the write.
 
     Args:
@@ -189,8 +229,9 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
         lines.append(f"{CHAT_APP_BLOCKS[name].token_env}={token}")
         allowed = _list_bare_ids(people, name, admins_only=False)
         lines.append(f"{CHAT_APPS[name].allow_list_env}={','.join(allowed)}")
-        if chat_app.channels:
-            home = min(chat_app.channels)
+        channels = _list_channels(name, chat_app)
+        if channels:
+            home = channels[0]
             if "\n" in home or "\r" in home:
                 raise ConfigError(f"{name}: a channel holds a line break")
             lines.append(f"{CHAT_APPS[name].home_channel_env}={home}")
