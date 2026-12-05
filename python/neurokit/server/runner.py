@@ -23,12 +23,12 @@ from neurokit.server.audit import JsonLog, Level
 GRACE_SECONDS = 2.0
 # A process that left the group can hold a pipe open for as long as it
 # lives, so reading stops this long after the group is killed.
-DRAIN_LIMIT_SECONDS = 0.2
+_DRAIN_LIMIT_SECONDS = 0.2
 # Without a pidfd, each poll waits at most this long, so the round
 # that follows asks waitid whether the leader exited.
-LEADER_POLL_SECONDS = 0.02
-MAX_OUTPUT_BYTES = 64 * 1024
-LINE_PIECE_BYTES = 4096
+_LEADER_POLL_SECONDS = 0.02
+_MAX_OUTPUT_BYTES = 64 * 1024
+_LINE_PIECE_BYTES = 4096
 _READ_BYTES = 65536
 
 
@@ -390,8 +390,8 @@ class _Watch:
         self.stdout_r = stdout_r
         self.stderr_r = stderr_r
         self.answer_r = answer_r
-        self.budget = OutputBudget()
-        self.held = HeldOutput(self.budget)
+        self.budget = _OutputBudget()
+        self.held = _HeldOutput(self.budget)
         self.splitters = {
             "stdout": _LineSplitter(self.held, "stdout"),
             "stderr": _LineSplitter(self.held, "stderr"),
@@ -451,8 +451,8 @@ class _Watch:
                 break
             if self.pidfd is None and not self.exited:
                 # A short poll lets each round check the exit below.
-                if timeout is None or timeout > LEADER_POLL_SECONDS:
-                    timeout = LEADER_POLL_SECONDS
+                if timeout is None or timeout > _LEADER_POLL_SECONDS:
+                    timeout = _LEADER_POLL_SECONDS
             ready = _poll_readable(watch, timeout)
             if (
                 self.process.stop is not None
@@ -466,7 +466,7 @@ class _Watch:
                 # new group.
                 _kill_group(self.pid, signal.SIGKILL)
                 self.killed = True
-                self.drain_ends = time.monotonic() + DRAIN_LIMIT_SECONDS
+                self.drain_ends = time.monotonic() + _DRAIN_LIMIT_SECONDS
             self.read_ready_streams(ready)
         self.close_streams_after_drain()
 
@@ -628,14 +628,14 @@ class _LineSplitter:
     piece by piece, as in Go.
     """
 
-    def __init__(self, held: "HeldOutput", name: str) -> None:
+    def __init__(self, held: "_HeldOutput", name: str) -> None:
         """Starts with no bytes held back.
 
         Bytes after the last newline wait here until more arrive or
         finish is called.
 
         Args:
-            held: The HeldOutput that receives the pieces.
+            held: The _HeldOutput that receives the pieces.
             name: The stream the pieces come from, stdout or stderr.
         """
         self._held = held
@@ -643,7 +643,7 @@ class _LineSplitter:
         self._leftover = b""
 
     def feed(self, chunk: bytes) -> None:
-        """Splits chunk into pieces and passes each to the HeldOutput.
+        """Splits chunk into pieces and passes each to the _HeldOutput.
 
         A partial line stays held until more bytes or finish arrive.
 
@@ -653,11 +653,14 @@ class _LineSplitter:
         data = self._leftover + chunk
         while data:
             index = data.find(b"\n")
-            if index != -1 and index < LINE_PIECE_BYTES:
+            if index != -1 and index < _LINE_PIECE_BYTES:
                 piece, data = data[: index + 1], data[index + 1 :]
                 self._held.add_piece(self._name, piece, True)
-            elif len(data) >= LINE_PIECE_BYTES:
-                piece, data = data[:LINE_PIECE_BYTES], data[LINE_PIECE_BYTES:]
+            elif len(data) >= _LINE_PIECE_BYTES:
+                piece, data = (
+                    data[:_LINE_PIECE_BYTES],
+                    data[_LINE_PIECE_BYTES:],
+                )
                 self._held.add_piece(self._name, piece, False)
             else:
                 break
@@ -675,7 +678,7 @@ class _LineSplitter:
             self._leftover = b""
 
 
-class HeldOutput:
+class _HeldOutput:
     """The stdout and stderr lines of one run, held until the handler exits.
 
     Lines keep their arrival order across both streams. It holds at most
@@ -683,13 +686,13 @@ class HeldOutput:
     more memory than that.
     """
 
-    def __init__(self, budget: "OutputBudget") -> None:
+    def __init__(self, budget: "_OutputBudget") -> None:
         """Starts empty; each piece with text spends the shared budget.
 
         Nothing is logged until write_log_and_return_last_stderr runs.
 
         Args:
-            budget: The OutputBudget that every piece with text spends from.
+            budget: The _OutputBudget that every piece with text spends from.
         """
         self._budget = budget
         self._lines: list[tuple[str, bytes]] = []
@@ -710,7 +713,7 @@ class HeldOutput:
 
         Args:
             name: The stream the piece came from, stdout or stderr.
-            piece: The bytes of one piece, up to LINE_PIECE_BYTES long.
+            piece: The bytes of one piece, up to _LINE_PIECE_BYTES long.
             ends_line: True when the piece ends a line, False when it was
                 cut at the piece limit.
         """
@@ -754,8 +757,8 @@ class HeldOutput:
             bytes replaced. It is empty when no stderr piece arrived.
         """
         for name, line in self._lines:
-            for start in range(0, len(line), LINE_PIECE_BYTES):
-                piece = line[start : start + LINE_PIECE_BYTES].rstrip(b"\r\n")
+            for start in range(0, len(line), _LINE_PIECE_BYTES):
+                piece = line[start : start + _LINE_PIECE_BYTES].rstrip(b"\r\n")
                 if piece:
                     log.write_entry(
                         Level.INFO,
@@ -775,14 +778,14 @@ class HeldOutput:
         return self._last_stderr_piece.decode("utf-8", errors="replace")
 
 
-class OutputBudget:
+class _OutputBudget:
     """The stdout and stderr bytes one run may still log, shared by both.
 
-    HeldOutput spends from it for each piece. _Watch makes one per run,
+    _HeldOutput spends from it for each piece. _Watch makes one per run,
     and _run logs its dropped count after the handler exits.
     """
 
-    def __init__(self, limit: int = MAX_OUTPUT_BYTES) -> None:
+    def __init__(self, limit: int = _MAX_OUTPUT_BYTES) -> None:
         """Starts with limit bytes left and none dropped.
 
         The lock guards the counts, which both streams share.

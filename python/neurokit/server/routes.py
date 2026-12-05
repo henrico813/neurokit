@@ -51,7 +51,7 @@ from neurokit.server.wire import (
 
 # Shared codes a handler may send. The rest, such as spec-mismatch,
 # report what only the broker or the client can know.
-HANDLER_SHARED_CODES = (
+_HANDLER_SHARED_CODES = (
     "invalid-request",
     "forbidden",
     "not-found",
@@ -99,7 +99,7 @@ class RunResult:
 
 
 class Runner(Protocol):
-    """Runs one job; HandlerRunner in ``cli/serve.py`` is the real one.
+    """Runs one job; _HandlerRunner in ``cli/serve.py`` is the real one.
 
     BrokerRoutes needs only run_job, so any object with that method works.
     """
@@ -220,7 +220,7 @@ class BrokerRoutes:
         is_command = request.path.startswith(COMMAND_ROUTE_PREFIX)
         name = request.path[len(COMMAND_ROUTE_PREFIX) :] if is_command else ""
         command = self.manifest.commands.get(name) if is_command else None
-        if command is None and is_body_declared(request.headers):
+        if command is None and _is_body_declared(request.headers):
             # This path never reads a body, so a leftover body must not
             # be read as the next request.
             request.close_connection = True
@@ -391,18 +391,18 @@ class BrokerRoutes:
             The checked stdin and approval label, or the refusal to send.
         """
         if request.method != "POST":
-            request.close_connection = is_body_declared(request.headers)
+            request.close_connection = _is_body_declared(request.headers)
             return refuse_before_run(
                 command, "method-not-allowed", "commands take POST"
             )
         if request.query:
-            request.close_connection = is_body_declared(request.headers)
+            request.close_connection = _is_body_declared(request.headers)
             return refuse_before_run(
                 command, "invalid-request", "commands take no query string"
             )
         spec = request.headers.get(SPEC_HEADER, "")
         if spec != str(self.manifest.spec):
-            request.close_connection = is_body_declared(request.headers)
+            request.close_connection = _is_body_declared(request.headers)
             return refuse_before_run(
                 command,
                 "spec-mismatch",
@@ -529,7 +529,7 @@ class BrokerRequestHandler(BaseHTTPRequestHandler):
                 method=self.command,
                 path=unquote(path),
                 query=query,
-                headers=strip_header_values(self.headers),
+                headers=_strip_header_values(self.headers),
                 body=self.rfile,
                 is_client_gone=self._is_client_gone,
             )
@@ -592,7 +592,7 @@ class BrokerRequestHandler(BaseHTTPRequestHandler):
             return True
 
 
-def is_body_declared(headers: Mapping[str, str]) -> bool:
+def _is_body_declared(headers: Mapping[str, str]) -> bool:
     """Tells whether the headers declare a body, without reading it.
 
     True for a chunked Transfer-Encoding, or a Content-Length that is
@@ -612,7 +612,7 @@ def is_body_declared(headers: Mapping[str, str]) -> bool:
         return True
 
 
-def strip_header_values(
+def _strip_header_values(
     headers: email.message.Message,
 ) -> email.message.Message:
     """Returns a copy of headers with spaces and tabs cut from each value.
@@ -671,7 +671,7 @@ def build_reply_from_handler_run(
 ) -> CallerReply:
     """Returns the reply for a handler's exit code and answer.
 
-    The answer is decoded first, then choose_reply_for_handler_run turns
+    The answer is decoded first, then _choose_reply_for_handler_run turns
     the pair into a reply, and a mutation whose code and write do not
     agree becomes change-unknown through mark_unclear_change_as_unknown.
 
@@ -689,15 +689,15 @@ def build_reply_from_handler_run(
         answer = decode_reply(run.answer, command.max_response_bytes)
     except Exception as exc:
         decode_error = exc
-    reply = choose_reply_for_handler_run(
+    reply = _choose_reply_for_handler_run(
         command, run, answer, decode_error, timed_out
     )
     if not command.mutating:
         return replace(reply, write=None)
-    return replace_unclear_change(reply)
+    return _replace_unclear_change(reply)
 
 
-def choose_reply_for_handler_run(
+def _choose_reply_for_handler_run(
     command: Command,
     run: RunResult,
     answer: Optional[Reply],
@@ -743,7 +743,7 @@ def choose_reply_for_handler_run(
             message=answer.error.message,
             write=answer.write,
         )
-        if not is_allowed_handler_code(command, reply.code or ""):
+        if not _is_allowed_handler_code(command, reply.code or ""):
             return replace(
                 reply,
                 code="unexpected",
@@ -764,7 +764,7 @@ def choose_reply_for_handler_run(
     )
 
 
-def replace_unclear_change(reply: CallerReply) -> CallerReply:
+def _replace_unclear_change(reply: CallerReply) -> CallerReply:
     """Returns the change-unknown reply when a mutation's pair is unclear.
 
     A mutation never answers plain success or not-sent when its outcome
@@ -796,7 +796,7 @@ def replace_unclear_change(reply: CallerReply) -> CallerReply:
     )
 
 
-def is_allowed_handler_code(command: Command, code: str) -> bool:
+def _is_allowed_handler_code(command: Command, code: str) -> bool:
     """Tells whether a handler may send this code.
 
     A shared code the handler can know, or one its manifest declares.
@@ -808,4 +808,4 @@ def is_allowed_handler_code(command: Command, code: str) -> bool:
     Returns:
         True when the code is shared or declared, else False.
     """
-    return code in HANDLER_SHARED_CODES or code in command.errors
+    return code in _HANDLER_SHARED_CODES or code in command.errors

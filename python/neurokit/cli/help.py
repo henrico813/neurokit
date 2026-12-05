@@ -63,13 +63,13 @@ def run_help(
         case 0:
             print(USAGE, file=stdout)
         case 1:
-            print_command_list(stdout, manifest)
+            _print_command_list(stdout, manifest)
         case 2:
-            print_command_flags(stdout, manifest.commands[args[1]])
+            _print_command_flags(stdout, manifest.commands[args[1]])
     return 0
 
 
-def print_command_list(out: TextIO, manifest: Manifest) -> None:
+def _print_command_list(out: TextIO, manifest: Manifest) -> None:
     """Prints each command, sorted, with ``(mutating)`` after a mutating one.
 
     The last line shows the usage of ``neurokit run``, which runs a command.
@@ -87,7 +87,7 @@ def print_command_list(out: TextIO, manifest: Manifest) -> None:
     print(USAGES["run"], file=out)
 
 
-def print_command_flags(out: TextIO, command: Command) -> None:
+def _print_command_flags(out: TextIO, command: Command) -> None:
     """Prints each flag with its limits in words, and --approval when allowed.
 
     A boolean flag is shown as ``[=false]``, because a bare flag means true.
@@ -102,7 +102,7 @@ def print_command_flags(out: TextIO, command: Command) -> None:
         # A boolean flag alone means true, so false is written --name=false.
         if arg.type == "boolean":
             flag_text += "[=false]"
-        print(f"  {flag_text}: {describe_arg(arg)}", file=out)
+        print(f"  {flag_text}: {_describe_arg(arg)}", file=out)
     if command.approval:
         print(
             "  --approval: a label for the broker's audit log, optional",
@@ -111,7 +111,7 @@ def print_command_flags(out: TextIO, command: Command) -> None:
     print(USAGES["run"], file=out)
 
 
-def describe_arg(arg: Arg) -> str:
+def _describe_arg(arg: Arg) -> str:
     """Returns an argument's limits in words for the help output.
 
     A string reads as ``text of 1 to 20 characters``, so a person sees the
@@ -134,7 +134,7 @@ def describe_arg(arg: Arg) -> str:
     else:
         text = (
             f"repeat for up to {arg.max_items} items, "
-            f"each {describe_arg(arg.items)}"
+            f"each {_describe_arg(arg.items)}"
         )
     if arg.optional:
         text += ", optional"

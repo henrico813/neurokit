@@ -1,7 +1,7 @@
 """Runs an app for people in a chat app: ``neurokit app-provider start``.
 
 start runs inside the Hermes container and runs Hermes's gateway as its
-child. Read ``start_app`` first, then ``run_gateway``.
+child. Read ``start_app`` first, then ``_run_gateway``.
 """
 
 import json
@@ -38,7 +38,7 @@ _FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 def start_app(app_dir: Path, install_path: Path | None, stderr: TextIO) -> int:
     """Writes the app's Hermes profile and runs the gateway until it stops.
 
-    Call it only after ``check_app`` passes, since it reads the bot token
+    Call it only after ``_check_app`` passes, since it reads the bot token
     without checking it.
 
     Args:
@@ -53,7 +53,7 @@ def start_app(app_dir: Path, install_path: Path | None, stderr: TextIO) -> int:
     try:
         app = load_app_config(app_dir / "app.toml")
         if install_path is None:
-            # The same default as check_app's.
+            # The same default as _check_app's.
             install_path = Path(
                 "~/.config/neurokit-apps", app.name, "install.toml"
             )
@@ -88,10 +88,10 @@ def start_app(app_dir: Path, install_path: Path | None, stderr: TextIO) -> int:
         if tool.path is None
         for name in (tool.server_url_env, tool.server_token_env)
     ]
-    return run_gateway(hermes, profile_dir, server_names)
+    return _run_gateway(hermes, profile_dir, server_names)
 
 
-def run_gateway(
+def _run_gateway(
     hermes: str, profile_dir: Path, passed_names: Iterable[str] = ()
 ) -> int:
     """Runs ``hermes gateway run`` on the profile; returns its exit code.
@@ -126,7 +126,7 @@ def run_gateway(
     def forward_signal(signum: int, _frame: object) -> None:
         """Sends the signal start got on to the gateway.
 
-        run_gateway installs it for SIGTERM and SIGINT while the child runs,
+        _run_gateway installs it for SIGTERM and SIGINT while the child runs,
         so a Ctrl-C reaches the child once.
 
         Args:

@@ -24,10 +24,10 @@ LIVEZ_ROUTE = "/livez"
 READYZ_ROUTE = "/readyz"
 MANIFEST_ROUTE = "/manifest"
 
-DECLARED_CODE_STATUS = 422
+_DECLARED_CODE_STATUS = 422
 
 # Each shared code and its HTTP status. None means no broker sends it.
-SHARED_CODE_STATUSES: Mapping[str, int | None] = {
+_SHARED_CODE_STATUSES: Mapping[str, int | None] = {
     "invalid-request": 400,
     "forbidden": 403,
     "not-found": 404,
@@ -130,7 +130,7 @@ def is_shared_code(code: str, spec: int) -> bool:
         ValueError: When spec is not 1.
     """
     if spec == 1:
-        return code in SHARED_CODE_STATUSES
+        return code in _SHARED_CODE_STATUSES
     raise ValueError(f"spec {spec} is not supported")
 
 
@@ -146,15 +146,15 @@ def get_http_status(code: str) -> int:
     Returns:
         The HTTP status for the code.
     """
-    status = SHARED_CODE_STATUSES.get(code)
+    status = _SHARED_CODE_STATUSES.get(code)
     if status is not None:
         return status
-    if code in SHARED_CODE_STATUSES:
+    if code in _SHARED_CODE_STATUSES:
         return 0  # broker-unavailable maps to Go's 0; no broker sends it
-    return DECLARED_CODE_STATUS
+    return _DECLARED_CODE_STATUS
 
 
-def parse_write_state(text: str) -> WriteState:
+def _parse_write_state(text: str) -> WriteState:
     """Returns the write state, or raises ValueError for "Sent" or "done".
 
     The states are lowercase, so a capitalized spelling is refused.
@@ -249,7 +249,7 @@ def decode_reply(data: bytes, max_bytes: int) -> Reply:
     """Returns the Reply in data, refusing unknown keys as Go does.
 
     Keys match without regard to case, as Go's decoder matches struct
-    fields. A ``write`` that parse_write_state refuses is an error.
+    fields. A ``write`` that _parse_write_state refuses is an error.
     A ``files`` key is an unknown key here, so a spec 1 answer with
     ``files`` is refused, as Go refuses it. ``result`` keeps the text
     the handler sent, escapes included, as Go's json.RawMessage does.
@@ -284,7 +284,7 @@ def decode_reply(data: bytes, max_bytes: int) -> Reply:
                 if member is not None:
                     if not is_json_text(member):
                         raise JsonError('field "write" must be string')
-                    write = parse_write_state(member)
+                    write = _parse_write_state(member)
             case _:
                 raise JsonError(f"json: unknown field {quote_like_go(key)}")
     return Reply(result=result, error=error, write=write)
@@ -600,7 +600,7 @@ def quote_like_go(text: str) -> str:
             parts.append(_GO_QUOTE_ESCAPES[char])
         elif code < 0x20 or code == 0x7F:
             parts.append(f"\\x{code:02x}")
-        elif is_go_printable(char):
+        elif _is_go_printable(char):
             parts.append(char)
         elif code <= 0xFFFF:
             parts.append(f"\\u{code:04x}")
@@ -623,7 +623,7 @@ _GO_QUOTE_ESCAPES = {
 }
 
 
-def is_go_printable(char: str) -> bool:
+def _is_go_printable(char: str) -> bool:
     """Tells whether Go's unicode.IsPrint holds for char.
 
     quote_like_go uses this to decide which characters to escape.

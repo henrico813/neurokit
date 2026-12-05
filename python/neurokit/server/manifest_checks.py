@@ -21,17 +21,17 @@ from neurokit.server.wire import (
 )
 
 SPEC_V1 = 1
-MAX_MANIFEST_BYTES = 1 << 20
-MAX_APPROVAL_LENGTH = 200
+_MAX_MANIFEST_BYTES = 1 << 20
+_MAX_APPROVAL_LENGTH = 200
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 _INT_TEXT = re.compile(r"-?[0-9]+")
 
 # Each pattern is used with fullmatch. A Python "$" also matches before
 # a final newline, which Go's "$" does not.
-COMMAND_NAME = re.compile(r"[a-z][a-z0-9-]*")
-ARG_NAME = re.compile(r"[a-z][a-z0-9_]*")
-CODE_NAME = re.compile(r"[a-z]+(-[a-z]+)*")
+_COMMAND_NAME = re.compile(r"[a-z][a-z0-9-]*")
+_ARG_NAME = re.compile(r"[a-z][a-z0-9_]*")
+_CODE_NAME = re.compile(r"[a-z]+(-[a-z]+)*")
 
 
 @dataclass(frozen=True)
@@ -83,8 +83,8 @@ class Command:
 class Manifest:
     """A whole manifest: its programs, limits and commands.
 
-    ``read_manifest_fields`` builds it, so a command entry can be None
-    until ``validate_manifest`` refuses that; a manifest leaves
+    ``_read_manifest_fields`` builds it, so a command entry can be None
+    until ``_validate_manifest`` refuses that; a manifest leaves
     ``parse_and_validate`` only once it passed every check.
     """
 
@@ -124,7 +124,7 @@ def read_and_validate(path: Path) -> tuple[Manifest, bytes]:
     """
     try:
         with open(path, "rb") as handle:
-            data = handle.read(MAX_MANIFEST_BYTES + 1)
+            data = handle.read(_MAX_MANIFEST_BYTES + 1)
     except OSError as exc:
         raise ManifestError(f"manifest {path}: cannot read: {exc}") from None
     try:
@@ -151,17 +151,17 @@ def parse_and_validate(data: bytes) -> Manifest:
         ManifestError: When the spec is unsupported, the JSON nests too
             deeply, or a field or rule fails.
     """
-    spec = read_loose_spec(data)
+    spec = _read_loose_spec(data)
     if spec is not None and spec != SPEC_V1:
         raise ManifestError(
             f"spec {spec} is not supported; this binary knows spec {SPEC_V1}"
         )
-    value = decode_one_json_value(data, MAX_MANIFEST_BYTES)
+    value = decode_one_json_value(data, _MAX_MANIFEST_BYTES)
     # The readers and checks recurse once per nested argument, so a
     # value that decodes can still nest too deeply for them.
     try:
-        manifest = read_manifest_fields(value)
-        validate_manifest(manifest)
+        manifest = _read_manifest_fields(value)
+        _validate_manifest(manifest)
     except RecursionError:
         raise ManifestError("JSON nests too deeply") from None
     return manifest
@@ -194,9 +194,9 @@ def decode_and_validate_args(
     args = dict(decoded)
     approval_label = ""
     if "approval" in args and command.approval:
-        if not is_text_within(args["approval"], 0, MAX_APPROVAL_LENGTH):
+        if not _is_text_within(args["approval"], 0, _MAX_APPROVAL_LENGTH):
             raise ManifestError(
-                f"approval must be text of at most {MAX_APPROVAL_LENGTH} characters"
+                f"approval must be text of at most {_MAX_APPROVAL_LENGTH} characters"
             )
         approval_label = str(args["approval"])
         del args["approval"]
@@ -204,7 +204,7 @@ def decode_and_validate_args(
     return args, approval_label
 
 
-def parse_int(value: object) -> Optional[int]:
+def _parse_int(value: object) -> Optional[int]:
     """Returns value as an int when it is plain integer text within int64.
 
     It returns None instead of raising, so each caller words its own
@@ -224,7 +224,7 @@ def parse_int(value: object) -> Optional[int]:
     return None
 
 
-def describe_json_kind(value: object) -> str:
+def _describe_json_kind(value: object) -> str:
     """Names the JSON kind of value for a type error, such as ``number 5``.
 
     Two error messages use it, so each names a bad value by its JSON
@@ -250,7 +250,7 @@ def describe_json_kind(value: object) -> str:
     return "null"
 
 
-def join_path(parent: str, name: str) -> str:
+def _join_path(parent: str, name: str) -> str:
     """Returns ``parent.name``, or name alone at the top level.
 
     Each error path passes through here, so a nested field and a list
@@ -266,7 +266,7 @@ def join_path(parent: str, name: str) -> str:
     return f"{parent}.{name}" if parent else name
 
 
-def build_type_error(
+def _build_type_error(
     parent: str, name: str, type_word: str, value: object
 ) -> ManifestError:
     """Returns the error for a value of the wrong type.
@@ -283,9 +283,9 @@ def build_type_error(
     Returns:
         The error to raise. It names the field's path and the value's kind.
     """
-    path = join_path(parent, name)
+    path = _join_path(parent, name)
     return ManifestError(
-        f'field "{path}" must be {type_word}, not {describe_json_kind(value)}'
+        f'field "{path}" must be {type_word}, not {_describe_json_kind(value)}'
     )
 
 
@@ -311,7 +311,7 @@ def _want_str(parent: str, name: str, given: Mapping[str, object]) -> str:
         return ""
     if is_json_text(value):
         return value
-    raise build_type_error(parent, name, "string", value)
+    raise _build_type_error(parent, name, "string", value)
 
 
 def _want_bool(parent: str, name: str, given: Mapping[str, object]) -> bool:
@@ -336,7 +336,7 @@ def _want_bool(parent: str, name: str, given: Mapping[str, object]) -> bool:
         return False
     if isinstance(value, bool):
         return value
-    raise build_type_error(parent, name, "boolean", value)
+    raise _build_type_error(parent, name, "boolean", value)
 
 
 def _want_int(parent: str, name: str, given: Mapping[str, object]) -> int:
@@ -357,15 +357,15 @@ def _want_int(parent: str, name: str, given: Mapping[str, object]) -> int:
         ManifestError: When the value is not a whole number within int64,
             such as a bool, a float or a string.
     """
-    number = parse_int(given.get(name))
+    number = _parse_int(given.get(name))
     if number is not None:
         return number
     if name not in given or given[name] is None:
         return 0
-    raise build_type_error(parent, name, "integer", given.get(name))
+    raise _build_type_error(parent, name, "integer", given.get(name))
 
 
-def read_optional_int(
+def _read_optional_int(
     parent: str, name: str, given: Mapping[str, object]
 ) -> Optional[int]:
     """Reads one integer bound; a missing key or null leaves None.
@@ -411,16 +411,16 @@ def _want_str_list(
     if value is None:
         return ()
     if not isinstance(value, (list, tuple)):
-        raise build_type_error(parent, name, "list of strings", value)
+        raise _build_type_error(parent, name, "list of strings", value)
     for index, item in enumerate(value):
         if not is_json_text(item):
-            raise build_type_error(
-                join_path(parent, name), str(index), "string", item
+            raise _build_type_error(
+                _join_path(parent, name), str(index), "string", item
             )
     return tuple(value)
 
 
-def lower_keys_or_refuse_unknown(
+def _lower_keys_or_refuse_unknown(
     value: Mapping[str, object], known: tuple[str, ...]
 ) -> dict[str, object]:
     """Returns the map's keys lower-cased, refusing one Go would not know.
@@ -466,7 +466,7 @@ def _reject_constant(name: str) -> object:
     raise ValueError(f"JSON has invalid constant {name}")
 
 
-def read_loose_spec(data: bytes) -> Optional[int]:
+def _read_loose_spec(data: bytes) -> Optional[int]:
     """Returns the spec a loose read finds, or 0 when the object has none.
 
     The key matches in any letter case and the last match wins, as in the
@@ -499,10 +499,10 @@ def read_loose_spec(data: bytes) -> Optional[int]:
             spec = member
     if spec is None:
         return 0
-    return parse_int(spec)
+    return _parse_int(spec)
 
 
-def read_manifest_fields(value: object) -> Manifest:
+def _read_manifest_fields(value: object) -> Manifest:
     """Builds a Manifest from JSON, refusing unknown keys and bad types.
 
     An unknown key gets ``json: unknown field "<key>"``. A key matches its
@@ -514,7 +514,7 @@ def read_manifest_fields(value: object) -> Manifest:
 
     Returns:
         The manifest, with each command still unchecked. A command entry
-        may be None until validate_manifest refuses it.
+        may be None until _validate_manifest refuses it.
 
     Raises:
         ManifestError: When the value is not a JSON object.
@@ -522,9 +522,9 @@ def read_manifest_fields(value: object) -> Manifest:
     if not isinstance(value, Mapping):
         raise ManifestError(
             "the top level must be a JSON object, "
-            f"not {describe_json_kind(value)}"
+            f"not {_describe_json_kind(value)}"
         )
-    given = lower_keys_or_refuse_unknown(
+    given = _lower_keys_or_refuse_unknown(
         value,
         (
             "name",
@@ -552,7 +552,7 @@ def read_manifest_fields(value: object) -> Manifest:
 def _read_commands(given: Mapping[str, object]) -> dict[str, object]:
     """Reads the commands map, keeping a JSON null entry as None.
 
-    A null command entry stays None, so validate_manifest refuses it
+    A null command entry stays None, so _validate_manifest refuses it
     under the command's name.
 
     Args:
@@ -570,13 +570,13 @@ def _read_commands(given: Mapping[str, object]) -> dict[str, object]:
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise build_type_error("", "commands", "object", value)
+        raise _build_type_error("", "commands", "object", value)
     commands: dict[str, object] = {}
     for name, entry in value.items():
         if entry is None:
             commands[str(name)] = None
         elif not isinstance(entry, Mapping):
-            raise build_type_error("commands", str(name), "object", entry)
+            raise _build_type_error("commands", str(name), "object", entry)
         else:
             commands[str(name)] = _read_command(f"commands.{name}", entry)
     return commands
@@ -595,7 +595,7 @@ def _read_command(path: str, value: Mapping[str, object]) -> Command:
     Returns:
         The command with its fields read.
     """
-    given = lower_keys_or_refuse_unknown(
+    given = _lower_keys_or_refuse_unknown(
         value,
         (
             "mutating",
@@ -624,7 +624,7 @@ def _read_args(path: str, given: Mapping[str, object]) -> dict[str, Arg]:
     """Reads the args map of the command at path.
 
     A null entry becomes an Arg with no type, which
-    validate_declared_args refuses.
+    _validate_declared_args refuses.
 
     Args:
         path: The dotted path of the command, used in error messages.
@@ -642,13 +642,13 @@ def _read_args(path: str, given: Mapping[str, object]) -> dict[str, Arg]:
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise build_type_error(path, "args", "object", value)
+        raise _build_type_error(path, "args", "object", value)
     args: dict[str, Arg] = {}
     for name, entry in value.items():
         if entry is None:
             args[str(name)] = Arg(type="")
         elif not isinstance(entry, Mapping):
-            raise build_type_error(f"{path}.args", str(name), "object", entry)
+            raise _build_type_error(f"{path}.args", str(name), "object", entry)
         else:
             args[str(name)] = _read_arg(f"{path}.args.{name}", entry)
     return args
@@ -667,7 +667,7 @@ def _read_arg(path: str, value: Mapping[str, object]) -> Arg:
     Returns:
         The declared argument with its fields read.
     """
-    given = lower_keys_or_refuse_unknown(
+    given = _lower_keys_or_refuse_unknown(
         value,
         (
             "type",
@@ -686,8 +686,8 @@ def _read_arg(path: str, value: Mapping[str, object]) -> Arg:
         optional=_want_bool(path, "optional", given),
         min_length=_want_int(path, "min_length", given),
         max_length=_want_int(path, "max_length", given),
-        min=read_optional_int(path, "min", given),
-        max=read_optional_int(path, "max", given),
+        min=_read_optional_int(path, "min", given),
+        max=_read_optional_int(path, "max", given),
         items=_read_items(path, given),
         max_items=_want_int(path, "max_items", given),
         fields=_read_arg_fields(path, given),
@@ -714,7 +714,7 @@ def _read_items(path: str, given: Mapping[str, object]) -> Optional[Arg]:
     if value is None:
         return None
     if not isinstance(value, Mapping):
-        raise build_type_error(path, "items", "object", value)
+        raise _build_type_error(path, "items", "object", value)
     return _read_arg(f"{path}.items", value)
 
 
@@ -741,13 +741,13 @@ def _read_arg_fields(path: str, given: Mapping[str, object]) -> dict[str, Arg]:
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise build_type_error(path, "fields", "object", value)
+        raise _build_type_error(path, "fields", "object", value)
     fields: dict[str, Arg] = {}
     for name, entry in value.items():
         if entry is None:
             fields[str(name)] = Arg(type="")
         elif not isinstance(entry, Mapping):
-            raise build_type_error(
+            raise _build_type_error(
                 f"{path}.fields", str(name), "object", entry
             )
         else:
@@ -755,14 +755,14 @@ def _read_arg_fields(path: str, given: Mapping[str, object]) -> dict[str, Arg]:
     return fields
 
 
-def validate_manifest(manifest: Manifest) -> None:
+def _validate_manifest(manifest: Manifest) -> None:
     """Raises ManifestError for the first missing field or bad command.
 
     Commands are checked in sorted order, so the first error is the same
     on every run.
 
     Args:
-        manifest: The manifest that read_manifest_fields built.
+        manifest: The manifest that _read_manifest_fields built.
 
     Raises:
         ManifestError: For the first missing field, a ready program whose
@@ -790,17 +790,17 @@ def validate_manifest(manifest: Manifest) -> None:
         )
     for name in sorted(manifest.commands):
         try:
-            validate_command(name, manifest.commands[name], manifest.spec)
+            _validate_command(name, manifest.commands[name], manifest.spec)
         except ManifestError as exc:
             raise ManifestError(
                 f"command {quote_like_go(name)}: {exc}"
             ) from None
 
 
-def validate_command(name: str, command: object, spec: int) -> None:
+def _validate_command(name: str, command: object, spec: int) -> None:
     """Raises ManifestError when one command breaks a rule.
 
-    validate_manifest calls it in sorted order and adds the command's
+    _validate_manifest calls it in sorted order and adds the command's
     name to each refusal.
 
     Args:
@@ -815,7 +815,7 @@ def validate_command(name: str, command: object, spec: int) -> None:
     if command is None:
         raise ManifestError("must be an object")
     assert isinstance(command, Command)
-    if not COMMAND_NAME.fullmatch(name):
+    if not _COMMAND_NAME.fullmatch(name):
         raise ManifestError(
             "name must be lowercase letters, digits and hyphens"
         )
@@ -836,7 +836,7 @@ def validate_command(name: str, command: object, spec: int) -> None:
             f"lock must be read or write, not {quote_like_go(command.lock)}"
         )
     for code in command.errors:
-        if not CODE_NAME.fullmatch(code) or is_shared_code(code, spec):
+        if not _CODE_NAME.fullmatch(code) or is_shared_code(code, spec):
             raise ManifestError(
                 f"cannot declare error code {quote_like_go(code)}"
             )
@@ -850,10 +850,10 @@ def validate_command(name: str, command: object, spec: int) -> None:
                 f"argument name {quote_like_go(reserved)} is reserved "
                 f"for neurokit run --help"
             )
-    validate_declared_args(command.args)
+    _validate_declared_args(command.args)
 
 
-def validate_declared_args(fields: Mapping[str, Arg]) -> None:
+def _validate_declared_args(fields: Mapping[str, Arg]) -> None:
     """Raises ManifestError for a bad argument name, type or bound.
 
     Object fields pass through here too, so a nested field meets the same
@@ -866,21 +866,21 @@ def validate_declared_args(fields: Mapping[str, Arg]) -> None:
         ManifestError: When an argument's name, type or bounds are bad.
     """
     for name in sorted(fields):
-        if not ARG_NAME.fullmatch(name):
+        if not _ARG_NAME.fullmatch(name):
             raise ManifestError(
                 f"argument {quote_like_go(name)}: name must be lowercase "
                 f"letters, digits and underscores"
             )
         try:
-            validate_arg_type_and_bounds(fields[name])
+            _validate_arg_type_and_bounds(fields[name])
         except ManifestError as exc:
             raise ManifestError(f"argument {name}: {exc}") from None
 
 
-def validate_arg_type_and_bounds(arg: Arg) -> None:
+def _validate_arg_type_and_bounds(arg: Arg) -> None:
     """Raises ManifestError when an argument's type lacks its bounds.
 
-    It runs once when the manifest loads, so validate_arg_value can use
+    It runs once when the manifest loads, so _validate_arg_value can use
     each bound without checking it.
 
     Args:
@@ -910,11 +910,11 @@ def validate_arg_type_and_bounds(arg: Arg) -> None:
                 raise ManifestError(
                     "list needs items and a positive max_items"
                 )
-            validate_arg_type_and_bounds(arg.items)
+            _validate_arg_type_and_bounds(arg.items)
         case "object":
             if not arg.fields:
                 raise ManifestError("object needs fields")
-            validate_declared_args(arg.fields)
+            _validate_declared_args(arg.fields)
         case _:
             raise ManifestError(f"unsupported type {quote_like_go(arg.type)}")
 
@@ -941,13 +941,13 @@ def validate_args_against_fields(
         arg = fields.get(name)
         if arg is None:
             raise ManifestError(f"unknown argument {quote_like_go(name)}")
-        validate_arg_value(name, arg, values[name])
+        _validate_arg_value(name, arg, values[name])
     for name in sorted(fields):
         if name not in values and not fields[name].optional:
             raise ManifestError(f"{name} is required")
 
 
-def validate_arg_value(name: str, arg: Arg, value: object) -> None:
+def _validate_arg_value(name: str, arg: Arg, value: object) -> None:
     """Raises ManifestError when one value breaks its argument's bounds.
 
     An integer argument takes a RawNumber that holds a whole number. It
@@ -964,10 +964,10 @@ def validate_arg_value(name: str, arg: Arg, value: object) -> None:
     """
     match arg.type:
         case "string":
-            if not is_text_within(value, arg.min_length, arg.max_length):
+            if not _is_text_within(value, arg.min_length, arg.max_length):
                 raise ManifestError(f"{name} must be {describe_text(arg)}")
         case "integer":
-            number = parse_int(value)
+            number = _parse_int(value)
             if number is None or not arg.min <= number <= arg.max:
                 raise ManifestError(
                     f"{name} must be a whole number from {arg.min} to {arg.max}"
@@ -984,7 +984,7 @@ def validate_arg_value(name: str, arg: Arg, value: object) -> None:
                     f"{name} must be a list of at most {arg.max_items} items"
                 )
             for item in value:
-                validate_arg_value(name, arg.items, item)
+                _validate_arg_value(name, arg.items, item)
         case "object":
             if not isinstance(value, Mapping):
                 raise ManifestError(f"{name} must be an object")
@@ -995,7 +995,7 @@ def validate_arg_value(name: str, arg: Arg, value: object) -> None:
             )
 
 
-def is_text_within(value: object, min_length: int, max_length: int) -> bool:
+def _is_text_within(value: object, min_length: int, max_length: int) -> bool:
     """Tells whether value is text of min_length to max_length characters.
 
     Only JSON text passes, so a number never counts as a string, even

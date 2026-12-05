@@ -35,12 +35,12 @@ USAGES = {
 
 # Broker health checks run every 5 s, so each one ends before the next
 # starts.
-HEALTH_TIMEOUT_SECONDS = 3.0
+_HEALTH_TIMEOUT_SECONDS = 3.0
 # /readyz replies only with ok or a short error, so 4 KiB is plenty.
-HEALTH_REPLY_BYTES = client.REPLY_ENVELOPE_BYTES
+_HEALTH_REPLY_BYTES = client.REPLY_ENVELOPE_BYTES
 # An unset URL variable means the check runs beside the broker, so it
 # asks serve's port.
-LOCAL_BROKER_URL = "http://127.0.0.1:8080"
+_LOCAL_BROKER_URL = "http://127.0.0.1:8080"
 
 
 def run_call(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
@@ -95,14 +95,14 @@ def run_health(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
         manifest, _ = read_and_validate(args[0])
     except ManifestError as refused:
         return printer.refuse_arguments(None, refused)
-    url = client.read_broker_url(manifest) or LOCAL_BROKER_URL
+    url = client.read_broker_url(manifest) or _LOCAL_BROKER_URL
     reply, _, failure = client.send_request(
         "GET",
         f"{url}{READYZ_ROUTE}",
         None,
         {},
-        HEALTH_TIMEOUT_SECONDS,
-        HEALTH_REPLY_BYTES,
+        _HEALTH_TIMEOUT_SECONDS,
+        _HEALTH_REPLY_BYTES,
     )
     if failure is not None:
         reply = client.describe_missing_reply(False, False, failure)
