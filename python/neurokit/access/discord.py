@@ -173,6 +173,9 @@ def _build_user_agent() -> str:
 
     Discord's form is ``DiscordBot (<url>, <version>)``. The package name
     stands in for the URL, so the code holds no repository address.
+
+    Returns:
+        The header value, such as ``DiscordBot (neurokit-broker, 1.5.0)``.
     """
     try:
         version = importlib.metadata.version("neurokit-broker")
