@@ -20,7 +20,7 @@ In `2.0.0` the `neurokit` command looks after NeuroKit apps, and drops the broke
 
 ## Python tools
 
-`python/neurokit` is a Python library for writing a tool as plain functions; it checks each call's arguments against the type hints and writes the answer, so the tool has no code of its own for either. uv installs the library with the `neurokit` command and pydantic. The distribution is `neurokit-broker`, and it needs Python 3.12 or later.
+`src` holds the `neurokit` package, a Python library for writing a tool as plain functions; it checks each call's arguments against the type hints and writes the answer, so the tool has no code of its own for either. uv installs the library with the `neurokit` command and pydantic. The distribution is `neurokit-broker`, and it needs Python 3.12 or later.
 
 [Write a Python tool](docs/how-to/write-a-python-tool.md) builds a small tool from start to finish: its commands and its tests.
 
@@ -95,19 +95,18 @@ Its caller is the NeuroKit plugin in the gateway: `neurokit gateway start` runs 
 
 The distribution is `neurokit-broker`, and its command is `neurokit`. Each part owns one concern:
 
-- `python/neurokit`: the library a tool file imports, and `python -m neurokit handle-file`, which `neurokit mcp` runs once per call.
-- `python/neurokit/cli`: the `neurokit` command and its command table, and `python -m neurokit.cli.reference`, which writes docs/reference/cli.md.
-- `python/neurokit/server`: what `neurokit mcp` keeps of the broker: the manifest and reply formats, handler slots and locks, one handler process, and the JSON log lines.
-- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit init` and `neurokit gateway start`.
-- `python/neurokit/app/auth_commands.py`: `neurokit auth place`, `grant` and `admin`, which register a bot's places, and add each person who posts a one-time code.
-- `python/neurokit/app/app_runtime.py`: what `start` does after the check: writes the Hermes profile and runs the gateway.
-- `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
-- `python/neurokit/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
-- `python/tests`: the tests. `python/tests/sample-app/` is the app the check, start and plugin tests run on.
+- `src`: the `neurokit` package, so `src/auth/grant.py` is the module `neurokit.auth.grant`. It holds the library a tool file imports, and `python -m neurokit handle-file`, which `neurokit mcp` runs once per call.
+- `src/cli`: the `neurokit` command and its command table, and `python -m neurokit.cli.reference`, which writes docs/reference/cli.md.
+- `src/server`: what `neurokit mcp` keeps of the broker: the manifest and reply formats, handler slots and locks, one handler process, and the JSON log lines.
+- `src/init.py` and `src/gateway/start.py`: app provider mode: `neurokit init` and `neurokit gateway start`, which checks the app, writes the Hermes profile and runs the gateway.
+- `src/auth`: `neurokit auth place`, `grant` and `admin`, which register a bot's places, and add each person who posts a one-time code.
+- `src/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
+- `src/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
+- `tests`: the tests. `tests/sample-app/` is the app the check, start and plugin tests run on.
 - `docker/gateway`: the Dockerfile of a gateway-only image, which runs one app with `gateway start`.
-- `.github/scripts/tag-version.sh`: tags a new version on `main`; `test/tag-version` tests it.
+- `.github/scripts/tag-version.sh`: tags a new version on `main`; `tests/tag-version` tests it.
 
-Modules import in one direction only. `python/tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.
+Modules import in one direction only. `tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.
 
 ## Agent skills
 
@@ -118,17 +117,19 @@ The [skills](skills/README.md) folder holds skills that help a coding agent buil
 Run lint, the format check and the tests, all with uv. CI's python job runs these commands too, but it runs the tests twice, once without the `mcp` extra:
 
 ```sh
-uvx ruff@0.14.14 check python
-uvx ruff@0.14.14 format --check python
+uvx ruff@0.14.14 check src tests
+uvx ruff@0.14.14 format --check src tests
 uv run --python 3.12 \
-  --with-editable "./python[mcp]" \
+  --with-editable ".[mcp]" \
   --with pytest==9.1.1 \
-  python -m pytest python/tests
+  python -m pytest tests
 ```
+
+The tests import the installed package, which `--with-editable` provides, since the repository root holds no folder named `neurokit`.
 
 The pytest and ruff pins follow the python job in `.github/workflows/ci.yml`, so a new release cannot change the checks. That job also pins fastmcp and pydantic; install its versions too when a test here disagrees with CI. CI runs the checks on every pull request and every push to `main`.
 
-After the checks pass on a push to `main`, the `tag` job tags `v<version>` from `python/pyproject.toml` when that tag does not exist yet. It never moves a tag. Its test needs Python 3.11 or later and runs with `sh test/tag-version/run.sh`.
+After the checks pass on a push to `main`, the `tag` job tags `v<version>` from `pyproject.toml` when that tag does not exist yet. It never moves a tag. Its test needs Python 3.11 or later and runs with `sh tests/tag-version/run.sh`.
 
 ## License
 

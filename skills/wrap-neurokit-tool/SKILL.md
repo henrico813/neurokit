@@ -46,13 +46,13 @@ Not for: keeping a secret away from the model, which
      tool may not use, so write the module with that in mind.
 3. Clone <https://github.com/henrico813/neurokit> once, and install
    both parts from that clone, so the command and the library match.
-   The clone's `python` folder holds the library:
+   The clone's root holds the library:
    - The `neurokit` command: follow the Install section of
      [Set up and check an app][check-an-app].
    - The library, for the tool's tests: in the folder that will hold
      the tool's module, run `uv init --bare --python 3.12 .` unless
      a `pyproject.toml` is there already, then
-     `uv add <clone>/python`, where `<clone>` is that clone's folder.
+     `uv add <clone>`, where `<clone>` is that clone's folder.
      This replaces the release URL in the Install section of
      [Write a Python tool][write-a-python-tool], so the library
      matches the command.

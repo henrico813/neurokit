@@ -15,7 +15,7 @@ Install neurokit from a clone of this repository with uv:
 ```sh
 git clone https://github.com/henrico813/neurokit
 cd neurokit
-uv tool install ./python
+uv tool install .
 ```
 
 uv puts the `neurokit` command in `~/.local/bin`. That folder must be on your `PATH`; uv warns when it is not.
@@ -23,7 +23,7 @@ uv puts the `neurokit` command in `~/.local/bin`. That folder must be on your `P
 After each `git pull`, run this line again from the clone:
 
 ```sh
-uv tool install --reinstall ./python
+uv tool install --reinstall .
 ```
 
 ## Run init once

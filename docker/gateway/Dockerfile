@@ -8,8 +8,8 @@ FROM ${HERMES_IMAGE}
 # with it.
 ARG FASTMCP_VERSION=4.1.1
 # Only the package's own files, so a local .venv or build folder stays out.
-COPY python/pyproject.toml /tmp/neurokit/
-COPY python/neurokit /tmp/neurokit/neurokit
+COPY pyproject.toml /tmp/neurokit/
+COPY src /tmp/neurokit/src
 # Without its dependencies, so Hermes keeps its own pydantic and mcp.
 RUN uv pip install --python /opt/hermes/.venv/bin/python --no-deps \
         /tmp/neurokit \

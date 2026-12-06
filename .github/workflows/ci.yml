@@ -26,30 +26,30 @@ jobs:
       # uv, pydantic, pytest, ruff and pydoclint are pinned, so a new
       # release cannot change the checks. pydantic is the oldest version a
       # tool image may keep.
-      - run: uvx ruff@0.14.14 check python
-      - run: uvx ruff@0.14.14 format --check python
+      - run: uvx ruff@0.14.14 check src tests
+      - run: uvx ruff@0.14.14 format --check src tests
       # ruff checks the docstring layout and pydoclint checks that the
       # Args, Returns and Raises sections match each function.
-      - run: uvx pydoclint@0.12.0 --config python/pyproject.toml python
+      - run: uvx pydoclint@0.12.0 --config pyproject.toml src
       # The app, mcp and gateway plugin tests need the mcp extra, which a
       # later step installs.
       - run: >-
-          uv run --isolated --python 3.12 --with-editable ./python
+          uv run --isolated --python 3.12 --with-editable .
           --with pydantic==2.11.9 --with pytest==9.1.1
-          python -m pytest python/tests
-          --ignore=python/tests/test_app_calls.py
-          --ignore=python/tests/test_mcp_command.py
-          --ignore=python/tests/test_gateway_plugin.py
+          python -m pytest tests
+          --ignore=tests/test_app_calls.py
+          --ignore=tests/test_mcp_command.py
+          --ignore=tests/test_gateway_plugin.py
       # fastmcp needs pydantic 2.12 or later.
       - run: >-
-          uv run --isolated --python 3.12 --with-editable "./python[mcp]"
+          uv run --isolated --python 3.12 --with-editable ".[mcp]"
           --with fastmcp==4.2.6 --with pydantic==2.14.4 --with pytest==9.1.1
-          python -m pytest python/tests
+          python -m pytest tests
       # Fails when docs/reference/cli.md differs from the command table.
       - run: >-
-          uv run --isolated --python 3.12 --with-editable ./python
+          uv run --isolated --python 3.12 --with-editable .
           python -m neurokit.cli.reference --check
-      - run: sh test/tag-version/run.sh
+      - run: sh tests/tag-version/run.sh
 
   # The Hermes image pins fastmcp 4.1.1 and mcp 2.0.0, below the mcp
   # extra's range, so this job installs those and runs the MCP server test.
@@ -65,11 +65,11 @@ jobs:
           version: "0.9.5"
       - run: >-
           uv run --isolated --no-project --python 3.12
-          --with ./python --with fastmcp==4.1.1 --with mcp==2.0.0
+          --with . --with fastmcp==4.1.1 --with mcp==2.0.0
           --with pydantic==2.14.4 --with pytest==9.1.1
-          pytest python/tests/test_mcp_command.py
+          pytest tests/test_mcp_command.py
 
-  # Tags v<version> from python/pyproject.toml when origin has no such tag.
+  # Tags v<version> from pyproject.toml when origin has no such tag.
   tag:
     if: github.event_name == 'push'
     needs: [python, fastmcp-4-1]

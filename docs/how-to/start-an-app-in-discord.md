@@ -49,7 +49,7 @@ Copy the sample app and its tools into the container. The two folders sit side b
 
 ```sh
 docker exec hermes mkdir -p /tmp/nk-sample
-cd python/tests
+cd tests
 docker cp sample-app hermes:/tmp/nk-sample/
 docker cp sample_tools hermes:/tmp/nk-sample/
 ```

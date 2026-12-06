@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neurokit-broker"
+version = "2.0.0"
+description = "Write a neurokit tool's commands as Python functions."
+license = "MIT"
+requires-python = ">=3.12"
+# A range, so the calling app and each tool image can keep the pydantic 2
+# they already have.
+dependencies = ["pydantic>=2.11.9,<3"]
+
+[project.optional-dependencies]
+# An app that runs commands in process, and a tool image that runs
+# neurokit mcp, install neurokit-broker[mcp].
+mcp = ["fastmcp>=4.2.6,<5"]
+
+# Operators and app images run this script. setuptools turns main's
+# return value into the exit code.
+[project.scripts]
+neurokit = "neurokit.cli.main:main"
+
+# src/ is the neurokit package itself, so src/auth/grant.py is the
+# module neurokit.auth.grant.
+[tool.setuptools]
+package-dir = {"neurokit" = "src"}
+packages = [
+    "neurokit",
+    "neurokit.access",
+    "neurokit.app",
+    "neurokit.auth",
+    "neurokit.gateway",
+    "neurokit.gateway.plugin_files",
+    "neurokit.server",
+    "neurokit.cli",
+]
+
+[tool.setuptools.package-data]
+neurokit = ["py.typed"]
+"neurokit.gateway.plugin_files" = ["plugin.yaml"]
+
+# The tests import the installed package. Never add src to pythonpath:
+# `import mcp` would then find src/mcp.py instead of the MCP SDK.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 79
+
+[tool.ruff.lint]
+extend-select = ["D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+# Docstrings name each argument, return value and raised error, without
+# types. Tests keep a summary and a why paragraph, so this skips them,
+# and it skips the copies a local build leaves in build/.
+[tool.pydoclint]
+style = "google"
+exclude = "\\.git|\\.venv|/build/|tests"
+arg-type-hints-in-docstring = false
+allow-init-docstring = true
+check-return-types = false
+check-yield-types = false
+check-class-attributes = false
+skip-checking-short-docstrings = false
+# Findings only a code change can fix, such as a missing type hint or
+# `raise failure` with a variable. The path is from the repo root, where
+# CI runs pydoclint.
+baseline = "pydoclint-baseline.txt"

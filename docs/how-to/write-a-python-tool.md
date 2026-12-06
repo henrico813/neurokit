@@ -14,7 +14,7 @@ You need Python 3.12 or later and [uv](https://docs.astral.sh/uv/) 0.5.29 or lat
 nk=github.com/henrico813/neurokit
 url=https://$nk/archive/v2.0.0.tar.gz
 uv init --bare --python 3.12 .
-uv add "$url#subdirectory=python"
+uv add "$url"
 ```
 
 Run your commands with `uv run`, so they find the library.

@@ -1,6 +1,6 @@
 # neurokit command reference
 
-`python -m neurokit.cli.reference` writes this page from the command table in python/neurokit/cli/main.py. Run it from the repository root after changing a command; do not edit the page by hand.
+`python -m neurokit.cli.reference` writes this page from the command table in src/cli/commands.py. Run it from the repository root after changing a command; do not edit the page by hand.
 
 Operator commands act on a saved app: the one `--app <name>` names, or the default app. Run `neurokit <command> --help` for the same text.
 
