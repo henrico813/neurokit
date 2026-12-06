@@ -2,7 +2,7 @@
 
 On the host, ``run_on_host`` prints the container's output, then runs
 this command in the image. There, ``run_in_image`` tails the log file
-Hermes writes.
+the gateway writes.
 """
 
 import os
