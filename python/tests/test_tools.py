@@ -18,7 +18,7 @@ def write_tool(folder, decorator, docstring="Adds a note."):
     path.write_text(
         "from neurokit import Broker\n"
         "\n"
-        'broker = Broker("t", broker_url_env="T_URL", max_handlers=1)\n'
+        'broker = Broker("t", max_handlers=1)\n'
         "\n"
         "\n"
         "@broker.command(\n"

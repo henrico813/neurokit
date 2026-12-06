@@ -1,4 +1,4 @@
-"""Tests for writing manifest.json from a tool's type hints."""
+"""Tests for building a manifest from a tool's type hints."""
 
 from typing import Annotated, NotRequired, TypedDict
 
@@ -18,12 +18,12 @@ class Slot(TypedDict):
 
 def build_args(function):
     """Returns the manifest args that function's type hints become."""
-    broker = Broker("t", broker_url_env="T_URL", max_handlers=1)
+    broker = Broker("t", max_handlers=1)
     broker.command(deadline_ms=1, max_body_bytes=1, max_response_bytes=1)(
         function
     )
     name = function.__name__.replace("_", "-")
-    return build_manifest(broker, "t")["commands"][name]["args"]
+    return build_manifest(broker)["commands"][name]["args"]
 
 
 class TestManifest:

@@ -53,9 +53,9 @@ Not for: keeping a secret away from the model, which
      the tool's module, run `uv init --bare --python 3.12 .` unless
      a `pyproject.toml` is there already, then
      `uv add <clone>/python`, where `<clone>` is that clone's folder.
-     This replaces the `v1.0.0` URL in the Install section of
-     [Write a Python tool][write-a-python-tool], which has no
-     `neurokit tools` command.
+     This replaces the release URL in the Install section of
+     [Write a Python tool][write-a-python-tool], so the library
+     matches the command.
 4. Write the module by following "Write the commands" in
    [Write a Python tool][write-a-python-tool]. The "Python tools"
    section of the clone's `README.md` lists every rule on type hints,
@@ -87,10 +87,8 @@ Not for: keeping a secret away from the model, which
    app.toml" in [Set up and check an app][check-an-app]. A tool
    behind an MCP server takes its entry from `keep-neurokit-secret`
    instead.
-7. Test the tool against a real broker, the server that runs its
-   commands, by following "Write the manifest", "Call it" and "Test
-   it" in [Write a Python tool][write-a-python-tool]. The tests import
-   the caller module that "Call it" writes. Run every command there
+7. Test the tool's commands by following "Test it" in
+   [Write a Python tool][write-a-python-tool]. Run every command there
    with `uv run`, as the page's Install section says.
 8. Write a skill for the chat model in the app's `skills` folder, as
    the `skills` bullet of "Edit app.toml" in
@@ -109,7 +107,7 @@ Not for: keeping a secret away from the model, which
 ## Final checks
 
 - `neurokit tools` ran after the last change to a command.
-- The tool's tests pass against a real broker.
+- The tool's tests pass.
 - The app's skills folder has a skill that names each command.
 - After the app starts, `neurokit logs` shows no problem line about
   the tools. Lines about the bot token, the people file or the admin

@@ -1,4 +1,4 @@
-"""Builds manifest.json from a Broker, reading limits through pydantic.
+"""Builds a manifest from a Broker, reading limits through pydantic.
 
 Each parameter's type hint, such as ``Annotated[str, Field(max_length=200)]``,
 becomes pydantic's JSON Schema, which maps onto a manifest argument. A limit
@@ -12,7 +12,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from neurokit.context import Call
 
-# The manifest format version; serve refuses any other.
+# The manifest format version; the manifest check refuses any other.
 _SPEC = 1
 # The JSON Schema keys each type maps; any other key is refused.
 _MAPPED_KEYS = {
@@ -50,8 +50,8 @@ class _ManifestCommand(BaseModel):
     errors: list[str] = []
 
 
-def build_manifest(broker, module_name):
-    """Returns the manifest as a dict, telling serve to import module_name.
+def build_manifest(broker):
+    """Returns the manifest as a dict, with each command's limits.
 
     A parameter with no manifest form makes the build raise ValueError,
     with a one-line message such as
@@ -60,20 +60,15 @@ def build_manifest(broker, module_name):
     Args:
         broker: The Broker whose name, settings and commands go into the
             manifest.
-        module_name: The module that serve imports to load the tool.
 
     Returns:
-        The manifest in manifest.json form, with each command's entry
-        keyed by its name.
+        The manifest as a dict, with each command's entry keyed by its
+        name.
     """
-    runner = ["python3", "-m", "neurokit"]
     return {
         "name": broker.name,
         "spec": _SPEC,
-        "broker_url_env": broker.broker_url_env,
         "max_handlers": broker.max_handlers,
-        "program": [*runner, "handle", module_name],
-        "check": [*runner, "check", module_name],
         "commands": {
             name: build_command_entry(command)
             for name, command in sorted(broker.commands.items())

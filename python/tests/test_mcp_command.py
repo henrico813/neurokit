@@ -50,7 +50,7 @@ from pydantic import Field
 
 from neurokit import VERIFIED, Broker, Done
 
-broker = Broker("tv", broker_url_env="TV_URL", max_handlers=2)
+broker = Broker("tv", max_handlers=2)
 
 
 @broker.command(
@@ -114,7 +114,7 @@ def change_slowly(pid_file: Annotated[str, Field(max_length=500)]) -> Done:
 APPROVAL_TOOL = '''
 from neurokit import Broker
 
-broker = Broker("lights", broker_url_env="LIGHTS_URL", max_handlers=1)
+broker = Broker("lights", max_handlers=1)
 
 
 @broker.command(

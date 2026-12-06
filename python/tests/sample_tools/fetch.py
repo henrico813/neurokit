@@ -12,7 +12,7 @@ from pydantic import Field
 
 from neurokit import Broker, Call, Files
 
-broker = Broker("fetch", broker_url_env="FETCH_URL", max_handlers=2)
+broker = Broker("fetch", max_handlers=2)
 
 
 @broker.command(

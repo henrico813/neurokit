@@ -1,15 +1,11 @@
-"""What crosses HTTP between a caller and a broker, and the answer pipe.
+"""What a handler writes on the answer pipe, and how it is read.
 
-Holds the route path constants, the spec header, the reply body, the
-shared codes and their HTTP statuses, and the write outcome. Start with
-the four calls the routes use: ``decode_one_json_value`` reads a caller's
-request body, ``decode_reply`` reads a handler's answer on the answer
-pipe, ``encode_reply`` writes the reply to the caller, and
+Holds the reply, the shared codes and the write outcome. Start with
+these three calls: ``decode_one_json_value`` reads a call's arguments,
+``decode_reply`` reads a handler's answer on the answer pipe, and
 ``mark_unclear_change_as_unknown`` settles an unclear write pair before
-it goes out. The rest are private scanners and escapers. Replies are
-encoded byte for byte as the Go broker wrote them. The module imports
-nothing from neurokit, so the server modules can import it without a
-cycle.
+it goes out. The rest are private scanners. The module imports nothing
+from neurokit, so the server modules can import it without a cycle.
 """
 
 import json
@@ -17,14 +13,6 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-
-SPEC_HEADER = "Neurokit-Spec"
-COMMAND_ROUTE_PREFIX = "/commands/"
-LIVEZ_ROUTE = "/livez"
-READYZ_ROUTE = "/readyz"
-MANIFEST_ROUTE = "/manifest"
-
-_DECLARED_CODE_STATUS = 422
 
 # Each shared code and its HTTP status. None means no broker sends it.
 _SHARED_CODE_STATUSES: Mapping[str, int | None] = {
@@ -61,8 +49,7 @@ class WriteState(StrEnum):
 class ErrorDetail:
     """The code and plain-words message of a failed call.
 
-    A reply holds one only when the call failed, so encode_reply writes
-    the error key only then.
+    A reply holds one only when the call failed.
     """
 
     code: str
@@ -132,26 +119,6 @@ def is_shared_code(code: str, spec: int) -> bool:
     if spec == 1:
         return code in _SHARED_CODE_STATUSES
     raise ValueError(f"spec {spec} is not supported")
-
-
-def get_http_status(code: str) -> int:
-    """Returns the code's HTTP status, or 422 for a code a tool declares.
-
-    The broker-unavailable code maps to 0, the value Go uses. No broker
-    sends that code.
-
-    Args:
-        code: The error code to look up.
-
-    Returns:
-        The HTTP status for the code.
-    """
-    status = _SHARED_CODE_STATUSES.get(code)
-    if status is not None:
-        return status
-    if code in _SHARED_CODE_STATUSES:
-        return 0  # broker-unavailable maps to Go's 0; no broker sends it
-    return _DECLARED_CODE_STATUS
 
 
 def _parse_write_state(text: str) -> WriteState:
@@ -402,155 +369,6 @@ def _scan_value_end(text: str, start: int) -> int:
             return index
 
 
-def encode_reply(reply: Reply) -> bytes:
-    """Returns the reply as Go's json.Encoder writes it.
-
-    Keys come in the order result, error, write; empty ones are left
-    out. The text is compact and HTML-escaped, and ends in a newline.
-
-    Args:
-        reply: The reply to write.
-
-    Returns:
-        The reply's JSON bytes, ending in a newline.
-    """
-    body: dict[str, object] = {}
-    if reply.result is not None and reply.result != b"":
-        # The handler sent these bytes; decoding already made them UTF-8.
-        body["result"] = _RawJSON(reply.result.decode("utf-8"))
-    if reply.error is not None:
-        detail: dict[str, object] = {
-            "code": reply.error.code,
-            "message": reply.error.message,
-        }
-        if reply.error.request_id:
-            detail["request_id"] = reply.error.request_id
-        body["error"] = detail
-    if reply.write is not None and reply.write != "":
-        body["write"] = str(reply.write)
-    return encode_json_like_go(body, sort_keys=False) + b"\n"
-
-
-class _RawJSON(str):
-    """JSON text to be written compact and HTML-escaped, not quoted.
-
-    _emit checks for this type, so a result the handler sent is written
-    as its own JSON and not as a quoted string.
-    """
-
-
-def encode_json_like_go(value: object, *, sort_keys: bool) -> bytes:
-    """Returns compact, HTML-escaped JSON, writing each RawNumber as is.
-
-    A lone surrogate becomes U+FFFD, as Go writes it, instead of raising.
-
-    Args:
-        value: The Python value to write, such as a dict, list, str or
-            RawNumber.
-        sort_keys: Whether dict keys are written in sorted order.
-
-    Returns:
-        The compact JSON as UTF-8 bytes.
-    """
-    parts: list[str] = []
-    _emit(value, parts, sort_keys)
-    return "".join(parts).encode("utf-8")
-
-
-def _emit(value: object, parts: list[str], sort_keys: bool) -> None:
-    """Appends one JSON value's Go-style text to parts.
-
-    Lists and mappings recurse, so each nested value follows the same rules.
-
-    Args:
-        value: The Python value to write.
-        parts: The list of text pieces that this function appends to.
-        sort_keys: Whether mapping keys are written in sorted order.
-
-    Raises:
-        TypeError: When value is a type that JSON cannot hold.
-    """
-    if value is None:
-        parts.append("null")
-    elif value is True:
-        parts.append("true")
-    elif value is False:
-        parts.append("false")
-    elif isinstance(value, RawNumber):
-        parts.append(str(value))
-    elif isinstance(value, _RawJSON):
-        parts.append(
-            rewrite_json_text_like_go(value.encode("utf-8")).decode("utf-8")
-        )
-    elif isinstance(value, str):
-        parts.append(_quote_json(value))
-    elif isinstance(value, int):
-        parts.append(str(value))
-    elif isinstance(value, float):
-        parts.append(json.dumps(value))
-    elif isinstance(value, (list, tuple)):
-        parts.append("[")
-        for index, item in enumerate(value):
-            if index:
-                parts.append(",")
-            _emit(item, parts, sort_keys)
-        parts.append("]")
-    elif isinstance(value, Mapping):
-        keys = list(value)
-        if sort_keys:
-            keys.sort()
-        parts.append("{")
-        for index, key in enumerate(keys):
-            if index:
-                parts.append(",")
-            parts.append(_quote_json(str(key)))
-            parts.append(":")
-            _emit(value[key], parts, sort_keys)
-        parts.append("}")
-    else:
-        raise TypeError(f"cannot write {type(value).__name__} as JSON")
-
-
-def rewrite_json_text_like_go(raw: bytes) -> bytes:
-    """Removes space outside strings and escapes <, >, &, U+2028, U+2029.
-
-    Keeps every other character as sent, as Go's encoder does for a
-    json.RawMessage, so number text, string escapes and duplicate keys
-    reach the caller unchanged.
-
-    Args:
-        raw: The JSON text, as bytes.
-
-    Returns:
-        The compact JSON text as bytes, with the HTML characters escaped.
-    """
-    text = raw.decode("utf-8")
-    parts: list[str] = []
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if char == '"':
-            token, index = _scan_string(text, index)
-            parts.append(token)
-        elif char in " \t\r\n":
-            index += 1
-        else:
-            parts.append(char)
-            index += 1
-    return "".join(parts).translate(_HTML_ESCAPES).encode("utf-8")
-
-
-_HTML_ESCAPES = str.maketrans(
-    {
-        "<": "\\u003c",
-        ">": "\\u003e",
-        "&": "\\u0026",
-        "\u2028": "\\u2028",
-        "\u2029": "\\u2029",
-    }
-)
-
-
 def _scan_string(text: str, start: int) -> tuple[str, int]:
     """Returns the string token at start (on its opening quote) and its end.
 
@@ -637,45 +455,6 @@ def _is_go_printable(char: str) -> bool:
     if char == " ":
         return True
     return unicodedata.category(char)[0] in ("L", "M", "N", "P", "S")
-
-
-def _quote_json(text: str) -> str:
-    r"""Quotes text as a JSON string the way Go's encoding/json does.
-
-    Escapes <, >, &, U+2028 and U+2029, writes control characters as
-    \u00XX unless they have a short escape, and turns a lone surrogate
-    into U+FFFD. Every other character, DEL included, stays as it is.
-
-    Args:
-        text: The text to quote.
-
-    Returns:
-        The text as a JSON string, with quotes.
-    """
-    parts: list[str] = ['"']
-    for char in text:
-        code = ord(char)
-        if char in _JSON_ESCAPES:
-            parts.append(_JSON_ESCAPES[char])
-        elif code < 0x20:
-            parts.append(f"\\u{code:04x}")
-        elif 0xD800 <= code <= 0xDFFF:
-            parts.append("\ufffd")
-        else:
-            parts.append(char)
-    parts.append('"')
-    return "".join(parts).translate(_HTML_ESCAPES)
-
-
-_JSON_ESCAPES = {
-    '"': '\\"',
-    "\\": "\\\\",
-    "\b": "\\b",
-    "\f": "\\f",
-    "\n": "\\n",
-    "\r": "\\r",
-    "\t": "\\t",
-}
 
 
 # The characters Go's bytes.TrimSpace removes, which Python's str.strip

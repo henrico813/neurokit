@@ -1,15 +1,14 @@
-"""Loads a tool's manifest.json strictly and checks each request's args.
+"""Reads a tool's manifest strictly and checks each call's arguments.
 
-Read ``read_and_validate`` and ``decode_and_validate_args`` first. A
-manifest that would let a command run without limits, or that uses a
-reserved name, stops serve at start with one line.
+Read ``parse_and_validate`` and ``validate_args_against_fields`` first.
+A manifest that would let a command run without limits is refused with
+one line.
 """
 
 import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Optional
 
 from neurokit.server.wire import (
@@ -22,7 +21,8 @@ from neurokit.server.wire import (
 
 SPEC_V1 = 1
 _MAX_MANIFEST_BYTES = 1 << 20
-_MAX_APPROVAL_LENGTH = 200
+
+
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 _INT_TEXT = re.compile(r"-?[0-9]+")
@@ -81,7 +81,7 @@ class Command:
 
 @dataclass(frozen=True)
 class Manifest:
-    """A whole manifest: its programs, limits and commands.
+    """A whole manifest: its limits and commands.
 
     ``_read_manifest_fields`` builds it, so a command entry can be None
     until ``_validate_manifest`` refuses that; a manifest leaves
@@ -90,48 +90,15 @@ class Manifest:
 
     name: str
     spec: int
-    broker_url_env: str
     max_handlers: int
-    program: tuple[str, ...]
-    check: tuple[str, ...]
-    ready: tuple[str, ...]
     commands: Mapping[str, Command]
 
 
 class ManifestError(ValueError):
     """One line on why a manifest, or a request's args, was refused.
 
-    The CLI and the client catch this one type to report its message.
+    ``neurokit mcp`` catches this one type to report its message.
     """
-
-
-def read_and_validate(path: Path) -> tuple[Manifest, bytes]:
-    """Returns the manifest and the bytes read, or raises ManifestError.
-
-    A missing or unreadable file raises the same error, and its message
-    names the path, as in ``manifest /opt/demo/manifest.yaml: cannot
-    read: ...``. GET /manifest serves the bytes unchanged.
-
-    Args:
-        path: The manifest file to read.
-
-    Returns:
-        The parsed manifest and the raw bytes it was parsed from.
-
-    Raises:
-        ManifestError: When the file cannot be read or the manifest fails
-            a check.
-    """
-    try:
-        with open(path, "rb") as handle:
-            data = handle.read(_MAX_MANIFEST_BYTES + 1)
-    except OSError as exc:
-        raise ManifestError(f"manifest {path}: cannot read: {exc}") from None
-    try:
-        manifest = parse_and_validate(data)
-    except ValueError as exc:
-        raise ManifestError(f"manifest {path}: {exc}") from None
-    return manifest, data
 
 
 def parse_and_validate(data: bytes) -> Manifest:
@@ -165,43 +132,6 @@ def parse_and_validate(data: bytes) -> Manifest:
     except RecursionError:
         raise ManifestError("JSON nests too deeply") from None
     return manifest
-
-
-def decode_and_validate_args(
-    command: Command, raw: bytes
-) -> tuple[dict[str, object], str]:
-    """Returns the declared args and the approval label for one body.
-
-    A body over max_body_bytes or not valid JSON raises JsonError from the
-    decoder. An ``approval`` label comes back on its own, never in args.
-
-    Args:
-        command: The command whose body limit and args the body must meet.
-        raw: The request body, as bytes.
-
-    Returns:
-        The args without the approval label, and the label. The label is
-        empty when the body has none.
-
-    Raises:
-        ManifestError: When the body is not a JSON object, the approval
-            label is too long, or an argument is unknown, out of bounds,
-            or required and missing.
-    """
-    decoded = decode_one_json_value(raw, command.max_body_bytes)
-    if not isinstance(decoded, dict):
-        raise ManifestError("the arguments must be one JSON object")
-    args = dict(decoded)
-    approval_label = ""
-    if "approval" in args and command.approval:
-        if not _is_text_within(args["approval"], 0, _MAX_APPROVAL_LENGTH):
-            raise ManifestError(
-                f"approval must be text of at most {_MAX_APPROVAL_LENGTH} characters"
-            )
-        approval_label = str(args["approval"])
-        del args["approval"]
-    validate_args_against_fields(command.args, args)
-    return args, approval_label
 
 
 def _parse_int(value: object) -> Optional[int]:
@@ -529,22 +459,14 @@ def _read_manifest_fields(value: object) -> Manifest:
         (
             "name",
             "spec",
-            "broker_url_env",
             "max_handlers",
-            "program",
-            "check",
-            "ready",
             "commands",
         ),
     )
     return Manifest(
         name=_want_str("", "name", given),
         spec=_want_int("", "spec", given),
-        broker_url_env=_want_str("", "broker_url_env", given),
         max_handlers=_want_int("", "max_handlers", given),
-        program=_want_str_list("", "program", given),
-        check=_want_str_list("", "check", given),
-        ready=_want_str_list("", "ready", given),
         commands=_read_commands(given),
     )
 
@@ -765,29 +687,15 @@ def _validate_manifest(manifest: Manifest) -> None:
         manifest: The manifest that _read_manifest_fields built.
 
     Raises:
-        ManifestError: For the first missing field, a ready program whose
-            name starts with python, or a command that breaks a rule.
+        ManifestError: For the first missing field or a command that
+            breaks a rule.
     """
     if manifest.name == "":
         raise ManifestError("name is required")
-    if manifest.broker_url_env == "":
-        raise ManifestError("broker_url_env is required")
     if manifest.max_handlers <= 0:
         raise ManifestError("max_handlers must be positive")
-    if not manifest.program:
-        raise ManifestError("program is required")
-    if not manifest.check:
-        raise ManifestError("check is required")
     if not manifest.commands:
         raise ManifestError("commands must not be empty")
-    # A ready program that starts an interpreter costs a busy tool a real
-    # share of a core, since each health check runs one. The name test
-    # catches the common mistake, not every slow program.
-    if manifest.ready and Path(manifest.ready[0]).name.startswith("python"):
-        raise ManifestError(
-            f"ready must be cheap, such as a file test, "
-            f"not {quote_like_go(manifest.ready[0])}"
-        )
     for name in sorted(manifest.commands):
         try:
             _validate_command(name, manifest.commands[name], manifest.spec)
@@ -819,10 +727,6 @@ def _validate_command(name: str, command: object, spec: int) -> None:
         raise ManifestError(
             "name must be lowercase letters, digits and hyphens"
         )
-    if name == "check":
-        # The manifest's check key names the startup program, and that run
-        # logs command "check", so no command may take the name.
-        raise ManifestError('name "check" is reserved for the startup check')
     if command.max_body_bytes <= 0:
         raise ManifestError("max_body_bytes must be positive")
     if command.max_response_bytes <= 0:

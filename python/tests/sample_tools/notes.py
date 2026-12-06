@@ -12,9 +12,7 @@ from pydantic import Field
 
 from neurokit import NOT_SENT, VERIFIED, Broker, Call, Done, Fail
 
-broker = Broker(
-    "notes", broker_url_env="NOTES_URL", max_handlers=1, state="chat"
-)
+broker = Broker("notes", max_handlers=1, state="chat")
 
 
 @broker.command(

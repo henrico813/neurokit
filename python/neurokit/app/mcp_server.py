@@ -80,7 +80,7 @@ class ToolSet:
         for broker in brokers:
             tools_file = build_tools_file(broker)
             manifest = parse_and_validate(
-                json.dumps(build_manifest(broker, broker.name)).encode()
+                json.dumps(build_manifest(broker)).encode()
             )
             for entry in tools_file["commands"]:
                 name = entry["name"]

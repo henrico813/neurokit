@@ -1,4 +1,4 @@
-"""The argparse parser that neurokit's commands and serve read flags with."""
+"""The argparse parser that neurokit's commands read flags with."""
 
 import argparse
 from typing import NoReturn

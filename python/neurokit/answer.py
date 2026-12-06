@@ -71,8 +71,9 @@ class Files:
 class Fail(Exception):  # noqa: N818
     """A known failure, which the caller gets as a code and a message.
 
-    On the caller's side, ``request_id`` finds the request in the broker's
-    log.
+    Example::
+
+        raise Fail("no-note", f"no note {name}")
     """
 
     def __init__(self, code: str, message: str, *, write: str | None = None):
@@ -91,10 +92,9 @@ class Fail(Exception):  # noqa: N818
         self.code = code
         self.message = message
         self.write = write
-        self.request_id: str | None = None
 
 
-def answer_request(broker, call=None):
+def answer_request(broker, call):
     """Runs the command named by NEUROKIT_COMMAND and writes its answer.
 
     The arguments arrive as JSON on stdin, and the answer goes to file 3,
@@ -105,8 +105,7 @@ def answer_request(broker, call=None):
 
     Args:
         broker: The Broker whose commands hold the named command.
-        call: The Call for a command that takes one, or None when the
-            caller gives none, as serve does.
+        call: The Call that a command with a ``Call`` parameter gets.
     """
     # Imported here, since manifest needs pydantic and health, which
     # imports this module, uses only the standard library.
@@ -117,7 +116,7 @@ def answer_request(broker, call=None):
     try:
         args = json.load(sys.stdin)
         call_parameter = find_call_parameter(function)
-        if call is not None and call_parameter is not None:
+        if call_parameter is not None:
             args[call_parameter] = call
         value = function(**args)
         if isinstance(value, Done):

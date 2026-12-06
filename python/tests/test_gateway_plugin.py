@@ -46,7 +46,7 @@ from pydantic import Field
 
 from neurokit import VERIFIED, Broker, Done
 
-tool = Broker("tv", broker_url_env="TV_URL", max_handlers=1)
+tool = Broker("tv", max_handlers=1)
 
 
 @tool.command(

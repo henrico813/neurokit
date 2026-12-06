@@ -1,46 +1,34 @@
 # neurokit
 
-neurokit is the Python package that guards the boundary between an AI assistant's command-line tools and the broker containers that hold their credentials. Each tool lists its commands in a `manifest.json`.
+neurokit is a Python package for writing an AI assistant's tools as plain functions and running them for a NeuroKit app. Each tool names its commands and their limits, and neurokit checks every call against them before the tool's code runs.
 
-In a broker container, `python -m neurokit.cli.serve` checks every request against that manifest and runs the tool's handler program for it, in its own process group and under a hard deadline. On the assistant's side, `neurokit.call` is the client: see [Calling a broker](#calling-a-broker).
+A tool that holds a credential runs behind `neurokit mcp` in its own container, so the credential stays out of the container where the model works. NeuroKit 2.0.0 has no broker: a tool that a broker serves stays on NeuroKit 1.x.
 
-`1.0.0` is neurokit's first all-Python version. [Moving from v0.1.0](#moving-from-v010) says what changed, and [Layout](#layout) lists what each part holds.
+[Layout](#layout) lists what each part holds.
 
 In `2.0.0` the `neurokit` command looks after NeuroKit apps, and drops the broker commands. The [release notes](docs/release-notes/2.0.0.md) list each removed command, and the [CLI reference](docs/reference/cli.md) lists each command.
 
-[How a request travels](docs/explanation/request-lifecycle.md) follows one request through the broker and its handler, including what happens when the client hangs up, the deadline passes or the broker stops.
-
 ## Terms
 
-- **Broker:** the HTTP server in a tool's container. It holds the tool's credentials; the assistant's container, where the CLI runs, holds none.
-- **Handler:** the tool's own program. The broker runs it once per request. It reads its arguments as one JSON object on stdin and writes its answer on file descriptor 3, the answer pipe.
-- **Manifest:** a tool's `manifest.json`. It lists the tool's commands, their arguments and their limits: `max_handlers`, the most handlers that run at once, for the whole tool, and `deadline_ms`, `max_body_bytes` and `max_response_bytes` for each command.
+- **Handler:** the process that `neurokit mcp` starts for one call of a command. It reads its arguments as one JSON object on stdin and writes its answer on file descriptor 3, the answer pipe.
+- **Manifest:** a tool's commands, their arguments and their limits, which neurokit builds from the tool file: `max_handlers`, the most handlers that run at once, for the whole tool, and `deadline_ms`, `max_body_bytes` and `max_response_bytes` for each command.
 - **Slot:** each handler uses memory, about 67 MiB for a real one, so a tool runs at most `max_handlers` handlers at once, one per slot. A command takes one slot while its handler runs and waits when none is free; a `lock: write` command takes every slot, so it runs alone.
-- **Spec version:** one number, `spec` in the manifest, that versions both the manifest format and the HTTP wire between client and broker. The client sends it in the `Neurokit-Spec` header on every command request. A broker on another version replies `spec-mismatch` and runs nothing; the fix is to rebuild the older image.
-- **`mutating` and `lock: write`** are separate settings: `mutating: true` means the command changes something outside the broker, so its replies carry a `write` field. `lock: write` means the command runs alone, with no other handler running. A mutating command without `lock: write` runs beside reads.
+- **`mutating` and `lock: write`** are separate settings: `mutating: true` means the command changes something outside the tool, so its replies carry a `write` field. `lock: write` means the command runs alone, with no other handler running. A mutating command without `lock: write` runs beside reads.
 - **`write`** says whether a mutating command's change reached the provider, the outside service the tool talks to: `verified` (the provider is confirmed to match the request), `sent` (the request reached the provider, but its state is not confirmed), `not-sent` (nothing reached the provider) or `unknown`.
 - **`change-unknown`** is the error code that comes with `write: unknown`: the change may or may not have happened, so read the provider's state before doing anything else.
-- **Approval label:** an optional `approval` field of up to 200 characters, such as `policy:fantasy-autofix`, that a command with `approval: true` accepts. It is only a record: the broker writes it to the audit log entry and removes it before the handler runs, so no tool can treat it as permission.
-- **Audit log entry:** the `audit` entry the broker logs for every mutating command that reached its handler, whether it succeeded or failed: the request ID, command, approval label, code and `write`.
-- **`not-sent` must never be a guess.** Callers treat it as safe to retry, so the broker sends it only when it refused a request before any handler ran, or when the handler itself reported it. The client sends it only when it never sent the request.
-
-## Calling a broker
-
-`neurokit.call(manifest, command, **arguments)` sends one command to the broker at the URL in the variable that the manifest's `broker_url_env` names. A Python CLI calls it instead of making its own HTTP calls; [Python tools](#python-tools) shows how.
-
-A mutation that gets no usable reply after connecting is `change-unknown`, because the broker may already have run it. It is `broker-unavailable` with `write: not-sent` only when the client never connected. A mutation reply whose `write` does not show whether the change happened is printed as `change-unknown` too.
+- **`not-sent` must never be a guess.** Callers treat it as safe to retry, so neurokit sends it only when it refused a call before any handler ran, or when the handler itself reported it.
 
 ## Python tools
 
-`python/neurokit` is a Python library for writing a tool as plain functions; it writes the tool's manifest and answers the broker's requests, so the tool has no code of its own for either. uv installs the library with the `neurokit` command and pydantic. The distribution is `neurokit-broker`, and it needs Python 3.12 or later.
+`python/neurokit` is a Python library for writing a tool as plain functions; it checks each call's arguments against the type hints and writes the answer, so the tool has no code of its own for either. uv installs the library with the `neurokit` command and pydantic. The distribution is `neurokit-broker`, and it needs Python 3.12 or later.
 
-[Write a Python tool](docs/how-to/write-a-python-tool.md) builds a small tool from start to finish: its commands, its manifest, a caller and tests against a real broker.
+[Write a Python tool](docs/how-to/write-a-python-tool.md) builds a small tool from start to finish: its commands and its tests.
 
 A tool module defines one `Broker`. Each command is a function. The command's name is the function's name with `_` changed to `-`, so `save_greeting` becomes `save-greeting`.
 
-Every argument needs a type hint. A `str` needs `Field(max_length=...)`, an `int` needs `Field(ge=..., le=...)`, and a list needs `Field(max_length=...)`, because the broker checks these limits before your code runs. An object argument is a `TypedDict`, and the function gets a dict.
+Every argument needs a type hint. A `str` needs `Field(max_length=...)`, an `int` needs `Field(ge=..., le=...)`, and a list needs `Field(max_length=...)`, because neurokit checks these limits before your code runs. An object argument is a `TypedDict`, and the function gets a dict.
 
-`Field(min_length=1)` on a `str` makes the broker refuse empty text. Text of only spaces still passes, so a function that needs non-blank text checks for that itself.
+`Field(min_length=1)` on a `str` makes neurokit refuse empty text. Text of only spaces still passes, so a function that needs non-blank text checks for that itself.
 
 A default value on the parameter makes the argument optional; `Field(default=...)` is refused. A parameter typed `X | None = None` is an optional `X`, so the function gets a value or `None`; any other union is refused.
 
@@ -52,7 +40,6 @@ from pydantic import Field
 
 broker = Broker(
     "greeter",
-    broker_url_env="GREETER_URL",
     max_handlers=1,
 )
 
@@ -70,7 +57,7 @@ def greet(
 
 Import `Done`, `Fail` and the `write` values from `neurokit`.
 
-A function returns its result, or raises `Fail(code, message)` for a failure the caller should understand. Any other exception is a crash: the caller gets `unexpected` (`change-unknown` for a mutating command), and the traceback goes only to the broker's log.
+A function returns its result, or raises `Fail(code, message)` for a failure the caller should understand. Any other exception is a crash: the caller gets `unexpected` (`change-unknown` for a mutating command), and the traceback goes only to the log of the process that ran the command.
 
 `code` must be a shared code, one of `invalid-request`, `forbidden`, `not-found`, `unexpected`, `provider-unavailable`, `provider-rejected`, `change-unknown` and `verification-failed`, or one listed in the command's `errors=[...]`. Any other code reaches the caller as `unexpected`.
 
@@ -78,40 +65,9 @@ A mutating command (`mutating=True`) returns `Done(result, write=VERIFIED)` once
 
 Any other pairing reaches the caller as `change-unknown`: a plain return value, a `Done` with `SENT` or no `write`, a `Fail` with `VERIFIED` or no `write`, or `verification-failed` without `SENT`.
 
-`python -m neurokit manifest greeter manifest.json` imports the module `greeter` and writes its manifest. Commit the file next to the code. If a type hint has no place in the manifest, such as `Field(pattern=...)`, the command prints one line naming the parameter and writes no file.
+A limit that neurokit cannot check, such as `Field(pattern=...)`, is refused with one line naming the parameter when the tool is loaded.
 
 `neurokit tools greeter.py` writes `greeter.tools.json`, the tools file an app reads, from the same module. It also needs a `title` on each command, such as `@broker.command(title="Greet someone", ...)`, and refuses a command without one.
-
-In the broker container, `python -m neurokit.cli.serve manifest.json` runs `python3 -m neurokit handle greeter` for each request. So `python3` must have this library installed and must be able to import `greeter`, for example from the folder `serve` starts in or through `PYTHONPATH`.
-
-`serve` listens on `0.0.0.0:8080` by default. `--listen 127.0.0.1:9000` before the manifest listens on another address. Port 0 takes a free port, which the `serve_start` log entry shows as `addr`.
-
-`@broker.check` marks a function that `serve` runs once at start, such as reading a secret. If it raises, `serve` stops with the exception's last line as the reason.
-
-On the caller's side, `neurokit.call(...)` sends the request from inside the caller's process; no command on `PATH` is involved. The variable that `broker_url_env` names, here `GREETER_URL`, must hold the broker's URL, as "Calling a broker" above describes.
-
-It returns what the function returned (a `Done` for a mutating command). On an error, from the function, the broker or the client's own argument checks, it raises `Fail`. An argument passed `None` is left out, as if not given.
-
-A `Fail` whose `code` is not in `neurokit.SHARED_CODES` came from the command's `errors=[...]`. If no usable reply arrives, `call` raises `Fail` with `broker-unavailable`. A mutating command that loses its reply after connecting gets `change-unknown` instead, with `write` set to `unknown`, as [Calling a broker](#calling-a-broker) explains.
-
-```python
-import neurokit
-
-result = neurokit.call(
-    "/opt/greeter/manifest.json",
-    "greet",
-    name="Ann",
-)
-```
-
-A tool's own tests can run its real broker with `neurokit.testing.serve_broker`. It starts the broker as a Python child process on a free local port and yields the URL, which the test puts in the `broker_url_env` variable:
-
-```python
-from neurokit.testing import serve_broker
-
-with serve_broker("manifest.json") as url:
-    monkeypatch.setenv("GREETER_URL", url)
-```
 
 ## App provider mode
 
@@ -139,32 +95,19 @@ Its caller is the NeuroKit plugin in the gateway: `neurokit gateway start` runs 
 
 The distribution is `neurokit-broker`, and its command is `neurokit`. Each part owns one concern:
 
-- `python/neurokit`: the library: writes a tool's manifest, answers broker requests for a tool module through `python -m neurokit handle`, and calls a broker in process with `neurokit.call`.
-- `python/neurokit/cli`: the `neurokit` command and its command table, `python -m neurokit.cli.serve`, and `python -m neurokit.cli.reference`, which writes docs/reference/cli.md.
-- `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
-- `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
+- `python/neurokit`: the library a tool file imports, and `python -m neurokit handle-file`, which `neurokit mcp` runs once per call.
+- `python/neurokit/cli`: the `neurokit` command and its command table, and `python -m neurokit.cli.reference`, which writes docs/reference/cli.md.
+- `python/neurokit/server`: what `neurokit mcp` keeps of the broker: the manifest and reply formats, handler slots and locks, one handler process, and the JSON log lines.
 - `python/neurokit/app/app_provider.py`: app provider mode: `neurokit init` and `neurokit gateway start`.
 - `python/neurokit/app/auth_commands.py`: `neurokit auth place`, `grant` and `admin`, which register a bot's places, and add each person who posts a one-time code.
 - `python/neurokit/app/app_runtime.py`: what `start` does after the check: writes the Hermes profile and runs the gateway.
 - `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
 - `python/neurokit/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
-- `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check, start and plugin tests run on.
+- `python/tests`: the tests. `python/tests/sample-app/` is the app the check, start and plugin tests run on.
 - `docker/gateway`: the Dockerfile of a gateway-only image, which runs one app with `gateway start`.
 - `.github/scripts/tag-version.sh`: tags a new version on `main`; `test/tag-version` tests it.
 
 Modules import in one direction only. `python/tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.
-
-## Moving from v0.1.0
-
-`v1.0.0` replaces the Go binary with the Python package. Install it with uv, as the Install section of `docs/how-to/write-a-python-tool.md` shows, and the `neurokit` command arrives with the library. Never install by the bare name `neurokit`, which an unrelated PyPI project uses.
-
-A caller that only runs the `neurokit` command may use `uv tool install`, which keeps the library in an environment of its own. A broker container must instead install the library inside the `python3` that runs its handlers, because a handler built with the library runs as `python3 -m neurokit handle`.
-
-In the image, run `uv init --bare` and `uv add` the library, then put the environment's `bin` folder first on `PATH`.
-
-Manifests and handler programs do not change. Scripts that call `run` or `serve` need two dashes on each flag, so `-listen` becomes `--listen`. A flag value that starts with `-` goes after an equals sign, as in `--name=-x`.
-
-To go back, run the Install commands of `docs/how-to/write-a-python-tool.md` at tag `v0.1.0`; nothing else moves back.
 
 ## Agent skills
 

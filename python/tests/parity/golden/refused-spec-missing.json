@@ -1,4 +1,0 @@
-{
- "exit_code": 1,
- "stderr": "neurokit serve: manifest manifests-refused/spec-missing.json: spec 0 is not supported; this binary knows spec 1\n"
-}

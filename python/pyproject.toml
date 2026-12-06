@@ -14,8 +14,7 @@ dependencies = ["pydantic>=2.11.9,<3"]
 
 [project.optional-dependencies]
 # An app that runs commands in process, and a tool image that runs
-# neurokit mcp, install neurokit-broker[mcp]. A tool image that runs
-# only python -m neurokit.cli.serve leaves it out.
+# neurokit mcp, install neurokit-broker[mcp].
 mcp = ["fastmcp>=4.2.6,<5"]
 
 # Operators and app images run this script. setuptools turns main's

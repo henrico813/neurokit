@@ -74,8 +74,7 @@ class Process:
     one extra byte that says the program wrote more; the default 0
     leaves room for one byte, which fits the check and ready programs
     that answer nothing. ``deadline`` None means the program runs until
-    it exits or stop is set, which is how serve_broker runs the check
-    program.
+    it exits or stop is set.
     """
 
     argv: Sequence[str]

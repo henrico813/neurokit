@@ -1,9 +1,8 @@
 """The broker's JSON log lines on stderr, in the Go binary's key order.
 
 Each line is one object: time, level, msg, then the bound attributes,
-then the entry's own. Entries: serve_start, serve_stop,
-serve_stop_cut_short, request, audit, runner_panic, handler_output,
-handler_pipe_held, handler_output_dropped, handler_start_failed.
+then the entry's own. Entries: handler_output, handler_pipe_held,
+handler_output_dropped and handler_start_failed.
 
 Start with JsonLog, which writes every line.
 """
@@ -30,7 +29,7 @@ class Level(StrEnum):
 class JsonLog:
     """Writes one JSON object per line to a stream.
 
-    cli/serve.py creates one on stderr, and the request handlers write
+    ``neurokit mcp`` creates one on stderr, and each handler run writes
     entries through it.
     """
 
@@ -109,73 +108,3 @@ def _format_now_text() -> str:
     if fraction == ".":
         fraction = ""
     return f"{now.strftime('%Y-%m-%dT%H:%M:%S')}{fraction}{offset}"
-
-
-def log_request(
-    log: JsonLog,
-    *,
-    request_id: str,
-    command: str,
-    path: str,
-    code: str,
-    write: str,
-    duration_ms: int,
-    error: str,
-) -> None:
-    """Writes the request entry, writing an empty value as "".
-
-    routes.py calls it after each command request, with the reply's fields.
-
-    Args:
-        log: The log to write to.
-        request_id: The ID of the request.
-        command: The name of the command that ran.
-        path: The path of the request.
-        code: The reply's code, or "" when there is none.
-        write: The reply's write value as text, or "" when there is none.
-        duration_ms: How long the request took, in whole milliseconds.
-        error: The reply's detail text.
-    """
-    log.write_entry(
-        Level.INFO,
-        "request",
-        request_id=request_id,
-        command=command,
-        path=path,
-        code=code,
-        write=write,
-        duration_ms=duration_ms,
-        error=error,
-    )
-
-
-def log_audit(
-    log: JsonLog,
-    *,
-    request_id: str,
-    command: str,
-    approval: str,
-    code: str,
-    write: str,
-) -> None:
-    """Writes the audit entry for one mutating command.
-
-    routes.py calls it after a command runs, with the command's reply.
-
-    Args:
-        log: The log to write to.
-        request_id: The ID of the request.
-        command: The name of the command that ran.
-        approval: The body's approval label, or empty.
-        code: The reply's code, or "" when there is none.
-        write: The reply's write value as text, or "" when there is none.
-    """
-    log.write_entry(
-        Level.INFO,
-        "audit",
-        request_id=request_id,
-        command=command,
-        approval=approval,
-        code=code,
-        write=write,
-    )

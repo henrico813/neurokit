@@ -28,10 +28,7 @@ ALLOWED = {
         "server.limits",
         "server.audit",
     ),
-    "client": ("server.wire", "server.manifest_checks", "answer"),
-    "cli": ("server", "client", "cli"),
-    # serve runs inside tool images, so it loads no app code.
-    "cli.serve": ("server", "cli.flags"),
+    "cli": ("server", "cli"),
     "cli.apps_file": ("cli", "app.config"),
     "cli.main": ("cli", "app.config"),
     "cli.in_image": ("cli", "access", "app"),
@@ -62,7 +59,6 @@ def find_covered_modules():
         for path in sorted(folder.glob("*.py")):
             name = f"{sub}.{path.stem}" if path.stem != "__init__" else sub
             modules.append((name, path))
-    modules.append(("client", NEUROKIT_DIR / "client.py"))
     return modules
 
 

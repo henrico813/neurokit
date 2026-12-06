@@ -139,9 +139,7 @@ class Kit:
 
 def build_memo_tool(scope):
     """Returns a tool named memo-<scope> that keeps one memo in that scope."""
-    broker = Broker(
-        f"memo-{scope}", broker_url_env="MEMO_URL", max_handlers=1, state=scope
-    )
+    broker = Broker(f"memo-{scope}", max_handlers=1, state=scope)
 
     @broker.command(
         title="Save a memo", mutating=True, max_state_bytes=100, **LIMITS
@@ -161,7 +159,7 @@ def build_memo_tool(scope):
     return broker
 
 
-crash = Broker("crash", broker_url_env="CRASH_URL", max_handlers=1)
+crash = Broker("crash", max_handlers=1)
 
 
 @crash.command(title="Read a broken thing", **LIMITS)
@@ -176,7 +174,7 @@ def change_broken() -> Done:
     raise RuntimeError("bug in the tool")
 
 
-slow = Broker("slow", broker_url_env="SLOW_URL", max_handlers=1)
+slow = Broker("slow", max_handlers=1)
 
 
 @slow.command(
@@ -418,7 +416,7 @@ class TestToolSet:
         Otherwise the command can make its change, then crash when its
         state is saved.
         """
-        broker = Broker("memo", broker_url_env="MEMO_URL", max_handlers=1)
+        broker = Broker("memo", max_handlers=1)
 
         @broker.command(
             title="Save a memo", mutating=True, max_state_bytes=100, **LIMITS

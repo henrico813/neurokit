@@ -4,9 +4,7 @@ This page builds `notes`, a small tool that saves and reads short notes, from st
 
 Each command's docstring is the description the model reads in the tools file.
 
-The broker is an HTTP server, `python -m neurokit.cli.serve`, in the tool's container.
-
-A tool has two halves. The broker side runs in the broker container, holds the tool's secrets and talks to the outside service. The caller side runs next to the assistant and holds no secrets.
+A tool is one Python file. An app runs its commands for the model, inside the app or behind `neurokit mcp` in the tool's own container. [Add it to an app](#add-it-to-an-app) says which to pick.
 
 ## Install
 
@@ -14,16 +12,16 @@ You need Python 3.12 or later and [uv](https://docs.astral.sh/uv/) 0.5.29 or lat
 
 ```sh
 nk=github.com/henrico813/neurokit
-url=https://$nk/archive/v1.0.0.tar.gz
+url=https://$nk/archive/v2.0.0.tar.gz
 uv init --bare --python 3.12 .
 uv add "$url#subdirectory=python"
 ```
 
-`neurokit.call` sends from inside your own process, so it needs nothing on `PATH`. `serve_broker` runs each handler with the `python3` on `PATH`, which must have the library installed, so run your commands with `uv run`.
+Run your commands with `uv run`, so they find the library.
 
 ## Write the commands
 
-Put the broker side in one module. `NOTES_DIR` is a variable set in the broker container, and this module keeps its notes there. Each function marked `@broker.command` is a command, and its type hints set the limits the broker checks before your code runs:
+Put the tool in one module. `NOTES_DIR` is a variable set where the tool runs, and this module keeps its notes there. Each function marked `@broker.command` is a command, and its type hints set the limits neurokit checks before your code runs:
 
 ```python
 # notes.py
@@ -48,11 +46,7 @@ Name = Annotated[
 ]
 Text = Annotated[str, Field(max_length=200)]
 
-broker = Broker(
-    "notes",
-    broker_url_env="NOTES_URL",
-    max_handlers=2,
-)
+broker = Broker("notes", max_handlers=2)
 LIMITS = dict(
     deadline_ms=5_000,
     max_body_bytes=1_000,
@@ -104,118 +98,68 @@ def save_note(name: Name, text: Text) -> Done:
 
 The command's name is the function's name with `_` changed to `-`, so `save_note` is `save-note`. `Fail` takes a [shared code](../../README.md#python-tools), such as `verification-failed`, or one listed in the command's `errors`. Any other exception is a crash, which the caller gets as `unexpected`, or `change-unknown` for a mutating command.
 
-A command with `mutating=True` changes something outside the broker, so it must say how far its change got. Return `Done(..., write=VERIFIED)` only after you read the change back, and `write=NOT_SENT` only when nothing was sent. When a change may have happened, never say `NOT_SENT`, because callers treat it as safe to retry.
+A command with `mutating=True` changes something outside the tool, so it must say how far its change got. Return `Done(..., write=VERIFIED)` only after you read the change back, and `write=NOT_SENT` only when nothing was sent. When a change may have happened, never say `NOT_SENT`, because callers treat it as safe to retry.
 
 `lock="write"` runs `save-note` alone, so two saves cannot overwrite each other's notes.
 
-## Write the manifest
-
-The broker and the caller both read the tool's `manifest.json`. Generate it from the module, and commit it next to the code:
-
-```sh
-uv run python -m neurokit manifest \
-  notes manifest.json
-```
-
-Run this again after you change a command, its arguments or a limit. In the broker container, run `python -m neurokit.cli.serve manifest.json` from the folder that holds `notes.py`. The `python3` that serve runs needs neurokit installed, and `NOTES_DIR` must be set.
-
-## Call it
-
-Put the caller side in its own module. In `notes.py`, `broker_url_env` names the variable that holds the broker's URL on the caller's side, here `NOTES_URL`. `neurokit.call` sends the command to that URL from inside the caller's own process:
-
-```python
-# notes_cli.py
-"""Reads and saves notes through the broker."""
-
-from pathlib import Path
-
-import neurokit
-
-MANIFEST = Path(__file__).with_name(
-    "manifest.json"
-)
-
-
-def read(name):
-    """Returns the note's text, or None."""
-    try:
-        reply = neurokit.call(
-            MANIFEST,
-            "read-note",
-            name=name,
-        )
-    except neurokit.Fail as error:
-        if error.code == "no-note":
-            return None
-        raise
-    return reply["text"]
-
-
-def save(name, text):
-    """Saves the note and returns the result.
-
-    The result is save-note's, such as
-    {"saved": "todo"}.
-    """
-    done = neurokit.call(
-        MANIFEST,
-        "save-note",
-        name=name,
-        text=text,
-    )
-    return done.result
-```
-
-A failure raises `neurokit.Fail`. Retry a change only when `error.write` is `neurokit.NOT_SENT`.
-
 ## Test it
 
-Test the tool against a real broker, not a mock, so the broker's own checks run. `serve_broker` starts `python -m neurokit.cli.serve` on a free port and yields its URL:
+Each command is a plain function, so a test calls it directly. Set `NOTES_DIR` to a folder the test owns:
 
 ```python
 # test_notes.py
-"""Runs the notes tool behind a real broker."""
+"""Runs the notes tool's commands."""
 
 import pytest
-from neurokit.testing import serve_broker
+from neurokit import Fail
 
-import notes_cli
+import notes
 
 
-@pytest.fixture
-def broker(tmp_path, monkeypatch):
-    """Serves notes, keeping them in tmp_path."""
+@pytest.fixture(autouse=True)
+def notes_dir(tmp_path, monkeypatch):
+    """Keeps the notes in tmp_path."""
     monkeypatch.setenv("NOTES_DIR", str(tmp_path))
-    manifest = notes_cli.MANIFEST
-    with serve_broker(manifest) as url:
-        monkeypatch.setenv("NOTES_URL", url)
-        yield
 
 
-def test_saved_note_reads_back(broker):
+def test_saved_note_reads_back():
     """A confirmed save is what reads see.
 
     Callers trust a verified save, so a read
     right after it must return the note.
     """
-    saved = notes_cli.save("todo", "milk")
+    done = notes.save_note("todo", "milk")
 
-    assert saved == {"saved": "todo"}
-    assert notes_cli.read("todo") == "milk"
+    assert done.result == {"saved": "todo"}
+    assert notes.read_note("todo") == {
+        "text": "milk"
+    }
 
 
-def test_missing_note_reads_as_none(broker):
-    """read maps the no-note code to None.
+def test_missing_note_fails_with_no_note():
+    """A missing note fails with no-note.
 
-    Callers check for None, so a missing note
-    must not raise.
+    Callers tell a missing note from a crash
+    by this code.
     """
-    assert notes_cli.read("todo") is None
+    with pytest.raises(Fail) as raised:
+        notes.read_note("todo")
+
+    assert raised.value.code == "no-note"
 ```
 
-Add pytest as a dev dependency, then run the tests from the folder that holds `notes.py`, because the broker's handlers import it from there:
+A direct call skips the argument limits, which neurokit checks before it runs a command for a caller.
+
+Add pytest as a dev dependency, then run the tests from the folder that holds `notes.py`:
 
 ```sh
 uv add --dev pytest
 uv run python -m pytest test_notes.py
 ```
+
+## Add it to an app
+
+An app's model calls the tool once the app lists it. First give each command a `title`, such as `@broker.command(title="Save a note", ...)`, which the tools file needs.
+
+- A tool that holds no secret runs inside the app. Write its tools file with `uv run neurokit tools notes.py`, then add a `[[tools]]` entry to `app.toml`, as [Set up and check an app](check-an-app.md) shows.
+- A tool that holds a secret runs behind `neurokit mcp` in its own container, so the model never reads the secret. [Serve a tool over MCP](serve-a-tool-over-mcp.md) builds and starts that server.

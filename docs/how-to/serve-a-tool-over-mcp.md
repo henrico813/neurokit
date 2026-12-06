@@ -36,11 +36,7 @@ from pydantic import Field
 
 Level = Annotated[int, Field(ge=0, le=100)]
 
-broker = Broker(
-    "tv",
-    broker_url_env="TV_URL",
-    max_handlers=2,
-)
+broker = Broker("tv", max_handlers=2)
 LIMITS = dict(
     deadline_ms=5_000,
     max_body_bytes=1_000,
@@ -90,7 +86,6 @@ def set_volume(level: Level) -> Done:
 ```
 
 - `TV_KEY` holds the secret, and `TV_API` holds the TV's address, such as `http://192.0.2.10:8080`.
-- `Broker` needs `broker_url_env`, but `neurokit mcp` does not read it.
 - `set_volume` reads the volume back before it says `write=VERIFIED`, as [Write a Python tool](write-a-python-tool.md) explains. A failed request is a crash, which the caller gets as `change-unknown`.
 
 The server refuses to start on a tool that sets `state` or has a command with `approval=True`. It keeps no state and cannot ask a person for a yes.
@@ -112,11 +107,7 @@ from pydantic import Field
 
 Topic = Annotated[str, Field(max_length=40)]
 
-broker = Broker(
-    "fetch",
-    broker_url_env="FETCH_URL",
-    max_handlers=2,
-)
+broker = Broker("fetch", max_handlers=2)
 
 
 @broker.command(

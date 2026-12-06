@@ -1,4 +1,4 @@
-"""Broker and its decorators, which say what goes into manifest.json.
+"""Broker and its decorator, which say what goes into the manifest.
 
 ``neurokit tools`` also reads the state scope, titles and state size
 limits from them.
@@ -26,36 +26,31 @@ class Command:
 class Broker:
     """One tool, such as notes, and its commands.
 
-    Each tool file defines exactly one Broker, and its decorators add the
-    commands.
+    Each tool file defines exactly one Broker, and its ``command``
+    decorator adds the commands.
     """
 
     def __init__(
         self,
         name: str,
         *,
-        broker_url_env: str,
         max_handlers: int,
         state: StateScope | None = None,
     ):
-        """Creates a broker with no commands and no start-up check.
+        """Creates a broker with no commands.
 
-        The decorators below add the commands and the check.
+        The ``command`` decorator below adds them.
 
         Args:
             name: The tool's name, which goes into the manifest.
-            broker_url_env: The environment variable that holds the broker
-                URL.
             max_handlers: The most handlers that may run at the same time.
             state: The state scope, chat, user or install. None when the
                 tool sets none.
         """
         self.name = name
-        self.broker_url_env = broker_url_env
         self.max_handlers = max_handlers
         self.state = state
         self.commands: dict[str, Command] = {}
-        self.check_function: Callable | None = None
 
     def command[F: Callable](
         self,
@@ -131,18 +126,3 @@ class Broker:
             return function
 
         return register
-
-    def check[F: Callable](self, function: F) -> F:
-        """Makes the function the start-up check, such as reading a secret.
-
-        serve runs it once before it listens. If it raises, serve stops with
-        the exception's last line as its reason.
-
-        Args:
-            function: The function that serve runs as the start-up check.
-
-        Returns:
-            The same function, so it stays callable.
-        """
-        self.check_function = function
-        return function
