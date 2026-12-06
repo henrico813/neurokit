@@ -298,7 +298,7 @@ def _run_old_app_provider(words: list[str]) -> int:
 
 
 def _read_version() -> str:
-    """Returns the installed neurokit-broker version, or "unknown".
+    """Returns the installed neurokit version, or "unknown".
 
     Returns:
         The version string, or "unknown" when the package is not installed.
@@ -306,6 +306,6 @@ def _read_version() -> str:
     import importlib.metadata
 
     try:
-        return importlib.metadata.version("neurokit-broker")
+        return importlib.metadata.version("neurokit")
     except importlib.metadata.PackageNotFoundError:
         return "unknown"

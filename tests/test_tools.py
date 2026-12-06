@@ -16,12 +16,12 @@ def write_tool(folder, decorator, docstring="Adds a note."):
     """
     path = folder / "tool.py"
     path.write_text(
-        "from neurokit import Broker\n"
+        "from neurokit import Tool\n"
         "\n"
-        'broker = Broker("t", max_handlers=1)\n'
+        'tool = Tool("t", max_handlers=1)\n'
         "\n"
         "\n"
-        "@broker.command(\n"
+        "@tool.command(\n"
         f"    {decorator}\n"
         "    deadline_ms=1, max_body_bytes=1, max_response_bytes=1\n"
         ")\n"

@@ -25,7 +25,7 @@ start_clone() {
 
 # Commits pyproject.toml with version $1 and pushes it to origin.
 commit_version() {
-  printf '[project]\nname = "neurokit-broker"\nversion = "%s"\n' "$1" \
+  printf '[project]\nname = "neurokit"\nversion = "%s"\n' "$1" \
     >pyproject.toml
   git add pyproject.toml
   git commit -q --allow-empty -m "version $1"

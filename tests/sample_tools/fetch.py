@@ -10,12 +10,12 @@ from typing import Annotated
 
 from pydantic import Field
 
-from neurokit import Broker, Call, Files
+from neurokit import Call, Files, Tool
 
-broker = Broker("fetch", max_handlers=2)
+tool = Tool("fetch", max_handlers=2)
 
 
-@broker.command(
+@tool.command(
     title="Fetch a page",
     returns_files=True,
     deadline_ms=5_000,

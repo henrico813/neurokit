@@ -18,12 +18,12 @@ from fastmcp import Client
 from mcp.types import ElicitResult
 from pydantic import Field
 
-from neurokit import VERIFIED, Broker, Call, Done, Fail
+from neurokit import VERIFIED, Call, Done, Fail, Tool
 from neurokit.app.approvals import ApprovalUnavailable, AskStore, Outcome
 from neurokit.app.calls import REQUEST_META_KEY, Request, call_command
 from neurokit.app.mcp_server import ToolSet, build_server
 from neurokit.app.state import StateStore
-from neurokit.tools import load_tool_broker
+from neurokit.tools import load_tool
 
 SAMPLE_TOOLS = Path(__file__).parent / "sample_tools"
 DECLINED = (
@@ -88,14 +88,14 @@ class SilentAsker:
 class Kit:
     """A FastMCP server for some tools, with kit.db stores and a fake clock."""
 
-    def __init__(self, db_path, brokers):
-        """Opens the stores on db_path and serves the brokers' commands."""
+    def __init__(self, db_path, tools):
+        """Opens the stores on db_path and serves the tools' commands."""
         self.db_path = db_path
         self.clock = FakeClock()
         self.state = StateStore(db_path)
         self.asks = AskStore(db_path)
         self.server = build_server(
-            ToolSet(brokers),
+            ToolSet(tools),
             state=self.state,
             asks=self.asks,
             clock=self.clock,
@@ -139,9 +139,9 @@ class Kit:
 
 def build_memo_tool(scope):
     """Returns a tool named memo-<scope> that keeps one memo in that scope."""
-    broker = Broker(f"memo-{scope}", max_handlers=1, state=scope)
+    tool = Tool(f"memo-{scope}", max_handlers=1, state=scope)
 
-    @broker.command(
+    @tool.command(
         title="Save a memo", mutating=True, max_state_bytes=100, **LIMITS
     )
     def save_memo(
@@ -151,15 +151,15 @@ def build_memo_tool(scope):
         call.state.set(text)
         return Done(None, write=VERIFIED)
 
-    @broker.command(title="Read the memo", max_state_bytes=100, **LIMITS)
+    @tool.command(title="Read the memo", max_state_bytes=100, **LIMITS)
     def read_memo(call: Call) -> str | None:
         """Returns the memo, or None."""
         return call.state.get()
 
-    return broker
+    return tool
 
 
-crash = Broker("crash", max_handlers=1)
+crash = Tool("crash", max_handlers=1)
 
 
 @crash.command(title="Read a broken thing", **LIMITS)
@@ -174,7 +174,7 @@ def change_broken() -> Done:
     raise RuntimeError("bug in the tool")
 
 
-slow = Broker("slow", max_handlers=1)
+slow = Tool("slow", max_handlers=1)
 
 
 @slow.command(
@@ -194,9 +194,9 @@ def make_kit(tmp_path):
     """Returns a function that builds a Kit over a new kit.db."""
     kits = []
 
-    def build(brokers):
-        """Builds a Kit for the brokers and closes it after the test."""
-        kits.append(Kit(tmp_path / "kit.db", brokers))
+    def build(tools):
+        """Builds a Kit for the tools and closes it after the test."""
+        kits.append(Kit(tmp_path / "kit.db", tools))
         return kits[-1]
 
     yield build
@@ -207,7 +207,7 @@ def make_kit(tmp_path):
 @pytest.fixture
 def notes_kit(make_kit):
     """A Kit with only the notes sample, whose chat state starts empty."""
-    return make_kit([load_tool_broker(SAMPLE_TOOLS / "notes.py")])
+    return make_kit([load_tool(SAMPLE_TOOLS / "notes.py")])
 
 
 class TestApprovalGate:
@@ -411,14 +411,14 @@ class TestToolSet:
     """A ToolSet refuses unsafe tool setups before any command runs."""
 
     def test_rejects_saved_state_without_scope(self):
-        """A command that saves state needs a scope set on its Broker.
+        """A command that saves state needs a scope set on its Tool.
 
         Otherwise the command can make its change, then crash when its
         state is saved.
         """
-        broker = Broker("memo", max_handlers=1)
+        tool = Tool("memo", max_handlers=1)
 
-        @broker.command(
+        @tool.command(
             title="Save a memo", mutating=True, max_state_bytes=100, **LIMITS
         )
         def save_memo(call: Call) -> Done:
@@ -427,7 +427,7 @@ class TestToolSet:
             return Done(None, write=VERIFIED)
 
         with pytest.raises(ValueError, match="save_memo.*must set state"):
-            ToolSet([broker])
+            ToolSet([tool])
 
     def test_rejects_duplicate_command_names(self):
         """Two tools in one app cannot have commands with the same name.
@@ -435,12 +435,12 @@ class TestToolSet:
         Otherwise the second silently replaces the first, so the model can
         run the wrong command.
         """
-        brokers = [build_memo_tool("user"), build_memo_tool("install")]
+        tools = [build_memo_tool("user"), build_memo_tool("install")]
 
         with pytest.raises(
             ValueError, match="read_memo is in both memo-user and memo-install"
         ):
-            ToolSet(brokers)
+            ToolSet(tools)
 
 
 class TestCallCommand:

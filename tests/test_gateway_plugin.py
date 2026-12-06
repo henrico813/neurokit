@@ -34,7 +34,7 @@ from neurokit.gateway.files import deliver_files, sweep_returned_files
 from neurokit.gateway.hooks import TurnStore
 from neurokit.gateway.plugin import register_app
 from neurokit.gateway.profile import CHAT_APPS, PLUGIN_NAME
-from neurokit.tools import build_tools_file, load_tool_broker
+from neurokit.tools import build_tools_file, load_tool
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
 _SERVER_TOKEN = "test-token-not-a-secret"
@@ -43,9 +43,9 @@ from typing import Annotated
 
 from pydantic import Field
 
-from neurokit import VERIFIED, Broker, Done
+from neurokit import VERIFIED, Done, Tool
 
-tool = Broker("tv", max_handlers=1)
+tool = Tool("tv", max_handlers=1)
 
 
 @tool.command(
@@ -129,7 +129,7 @@ def tv_app(tmp_path, monkeypatch) -> Path:
     app_dir = tmp_path / "tv-app"
     app_dir.mkdir()
     (app_dir / "tv.py").write_text(_TV_TOOL)
-    tools_file = build_tools_file(load_tool_broker(app_dir / "tv.py"))
+    tools_file = build_tools_file(load_tool(app_dir / "tv.py"))
     (app_dir / "tv.tools.json").write_text(json.dumps(tools_file))
     (app_dir / "app.toml").write_text(
         'format = 1\nname = "tv-app"\ninstructions = "TV."\n\n[[tools]]\n'
@@ -153,7 +153,7 @@ def fetch_app(tmp_path, monkeypatch) -> Path:
     app_dir = tmp_path / "fetch-app"
     app_dir.mkdir()
     (tmp_path / "out").mkdir()
-    tools_file = build_tools_file(load_tool_broker(_FETCH_TOOL))
+    tools_file = build_tools_file(load_tool(_FETCH_TOOL))
     (app_dir / "fetch.tools.json").write_text(json.dumps(tools_file))
     (app_dir / "app.toml").write_text(
         'format = 1\nname = "fetch-app"\ninstructions = "Pages."\n\n'

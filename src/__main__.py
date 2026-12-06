@@ -12,7 +12,7 @@ from pathlib import Path
 from neurokit.answer import answer_request
 from neurokit.app.state import ScopedState
 from neurokit.context import Call
-from neurokit.tools import load_tool_broker
+from neurokit.tools import load_tool
 
 _USAGE = "usage: python -m neurokit handle-file PATH"
 
@@ -33,7 +33,7 @@ def _main(argv):
             # inherit the answer pipe. If it leaves the handler's process
             # group and keeps it open, the reply waits up to 200 ms for it.
             os.set_inheritable(3, False)
-            answer_request(load_tool_broker(Path(path)), _read_call_from_env())
+            answer_request(load_tool(Path(path)), _read_call_from_env())
         case _:
             sys.exit(_USAGE)
 

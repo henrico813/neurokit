@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "neurokit-broker"
+name = "neurokit"
 version = "2.0.0"
 description = "Write a neurokit tool's commands as Python functions."
 license = "MIT"
@@ -14,7 +14,7 @@ dependencies = ["pydantic>=2.11.9,<3"]
 
 [project.optional-dependencies]
 # An app that runs commands in process, and a tool image that runs
-# neurokit mcp, install neurokit-broker[mcp].
+# neurokit mcp, install neurokit[mcp].
 mcp = ["fastmcp>=4.2.6,<5"]
 
 # Operators and app images run this script. setuptools turns main's

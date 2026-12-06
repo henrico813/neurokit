@@ -249,13 +249,13 @@ def _build_user_agent() -> str:
     stands in for the URL, so the code holds no repository address.
 
     Returns:
-        The header value, such as ``DiscordBot (neurokit-broker, 1.5.0)``.
+        The header value, such as ``DiscordBot (neurokit, 1.5.0)``.
     """
     try:
-        version = importlib.metadata.version("neurokit-broker")
+        version = importlib.metadata.version("neurokit")
     except importlib.metadata.PackageNotFoundError:
         version = "unknown"
-    return f"DiscordBot (neurokit-broker, {version})"
+    return f"DiscordBot (neurokit, {version})"
 
 
 @contextmanager

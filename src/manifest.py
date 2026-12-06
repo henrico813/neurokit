@@ -1,4 +1,4 @@
-"""Builds a manifest from a Broker, reading limits through pydantic.
+"""Builds a manifest from a Tool, reading limits through pydantic.
 
 Each parameter's type hint, such as ``Annotated[str, Field(max_length=200)]``,
 becomes pydantic's JSON Schema, which maps onto a manifest argument. A limit
@@ -50,7 +50,7 @@ class _ManifestCommand(BaseModel):
     errors: list[str] = []
 
 
-def build_manifest(broker):
+def build_manifest(tool):
     """Returns the manifest as a dict, with each command's limits.
 
     A parameter with no manifest form makes the build raise ValueError,
@@ -58,7 +58,7 @@ def build_manifest(broker):
     ``f(name): the manifest cannot hold ['pattern']``.
 
     Args:
-        broker: The Broker whose name, settings and commands go into the
+        tool: The Tool whose name, settings and commands go into the
             manifest.
 
     Returns:
@@ -66,12 +66,12 @@ def build_manifest(broker):
         name.
     """
     return {
-        "name": broker.name,
+        "name": tool.name,
         "spec": _SPEC,
-        "max_handlers": broker.max_handlers,
+        "max_handlers": tool.max_handlers,
         "commands": {
             name: build_command_entry(command)
-            for name, command in sorted(broker.commands.items())
+            for name, command in sorted(tool.commands.items())
         },
     }
 

@@ -1,5 +1,7 @@
 """Tests for how ``neurokit`` picks the app an operator command acts on."""
 
+import re
+
 import pytest
 
 from neurokit.cli import commands, main
@@ -77,3 +79,16 @@ def test_main_prints_help_for_unknown_command(args, capsys) -> None:
 
     assert code == 2
     assert capsys.readouterr().err == commands.render_help() + "\n"
+
+
+def test_main_prints_installed_version(capsys) -> None:
+    """``neurokit --version`` prints a version number, never "unknown".
+
+    The command finds the version by the distribution's name. With a
+    wrong name it prints "unknown", and an operator who reports a
+    problem cannot say which release they run.
+    """
+    code = main.main(["--version"])
+
+    assert code == 0
+    assert re.fullmatch(r"neurokit \d+\.\d+\.\d+\n", capsys.readouterr().out)

@@ -25,14 +25,14 @@ from typing import TextIO
 from fastmcp import FastMCP
 from fastmcp.server.auth.providers.debug import DebugTokenVerifier
 from fastmcp.server.dependencies import get_context
-from fastmcp.tools import Tool, ToolResult
+from fastmcp.tools import Tool as McpTool
+from fastmcp.tools import ToolResult
 from mcp.types import TextContent, ToolAnnotations
 from pydantic import PrivateAttr
 
 from neurokit.answer import Fail
 from neurokit.app.mcp_server import ToolSet, _read_request
 from neurokit.app.server_calls import DEADLINE_META_KEY
-from neurokit.broker import Broker
 from neurokit.cli.commands import MCP_USAGE
 from neurokit.cli.flags import FlagError, FlagParser
 from neurokit.server.audit import JsonLog, Level
@@ -47,7 +47,8 @@ from neurokit.server.routes import (
     refuse_before_run,
 )
 from neurokit.server.runner import Process, run_handler
-from neurokit.tools import _RefusalError, load_tool_broker
+from neurokit.tool import Tool
+from neurokit.tools import _RefusalError, load_tool
 
 _PROG = "neurokit mcp"
 _PR_SET_DUMPABLE = 4
@@ -102,8 +103,7 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
         output_dir = output_dir.resolve()
     try:
         tool_files = [
-            (path.resolve(), load_tool_broker(path))
-            for path in flags.tool_files
+            (path.resolve(), load_tool(path)) for path in flags.tool_files
         ]
         server = _build_http_server(
             tool_files,
@@ -135,7 +135,7 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
 
 
 def _build_http_server(
-    tool_files: Sequence[tuple[Path, Broker]],
+    tool_files: Sequence[tuple[Path, Tool]],
     *,
     token: str,
     log: JsonLog,
@@ -143,12 +143,12 @@ def _build_http_server(
 ) -> FastMCP:
     """Returns a server of one MCP tool per command, only for calls with token.
 
-    Each tool file gets its own handler slots, sized by its broker's
+    Each tool file gets its own handler slots, sized by its tool's
     max_handlers. A tool it cannot serve raises ValueError, so the server
     never starts with that tool.
 
     Args:
-        tool_files: The resolved path and loaded broker of each tool file.
+        tool_files: The resolved path and loaded tool of each tool file.
         token: The bearer token that every call must send.
         log: Where each call's log entry is written.
         output_dir: The resolved folder that holds each files command's
@@ -163,32 +163,32 @@ def _build_http_server(
 
     Example::
 
-        server = _build_http_server([(path, broker)], token=token, log=log)
+        server = _build_http_server([(path, tool)], token=token, log=log)
         asyncio.run(server.run_http_async(transport="http", port=8000))
     """
-    for _, broker in tool_files:
-        if broker.state is not None:
+    for _, tool in tool_files:
+        if tool.state is not None:
             raise ValueError(
-                f"{broker.name} sets state, which {_PROG} does not keep"
+                f"{tool.name} sets state, which {_PROG} does not keep"
             )
-    tools = ToolSet(broker for _, broker in tool_files)
-    names = sorted(tools._commands)
+    tool_set = ToolSet(tool for _, tool in tool_files)
+    names = sorted(tool_set._commands)
     for name in names:
-        if tools._requires_approval(name):
+        if tool_set._requires_approval(name):
             raise ValueError(
                 f"{name} needs approval, which {_PROG} cannot ask for"
             )
-        returns_files = tools._find_definition(name)["result"] == "files"
+        returns_files = tool_set._find_definition(name)["result"] == "files"
         if returns_files and output_dir is None:
             raise ValueError(
                 f"{name} returns files, so {_PROG} needs --output-dir"
             )
     by_route = {}
-    for path, broker in tool_files:
+    for path, tool in tool_files:
         served = _ServedFile(
-            path, HandlerSlots(broker.max_handlers), broker.max_handlers
+            path, HandlerSlots(tool.max_handlers), tool.max_handlers
         )
-        for route in broker.commands:
+        for route in tool.commands:
             by_route[route] = served
     verifier = DebugTokenVerifier(
         validate=lambda sent: hmac.compare_digest(
@@ -199,21 +199,21 @@ def _build_http_server(
     # server's log only.
     server = FastMCP("neurokit", auth=verifier, mask_error_details=True)
     for name in names:
-        definition = tools._find_definition(name)
-        tool = _ServedTool(
+        definition = tool_set._find_definition(name)
+        mcp_tool = _ServedTool(
             name=name,
             title=definition["title"],
             description=definition["description"],
             parameters=definition["inputSchema"],
             annotations=ToolAnnotations(**definition["annotations"]),
         )
-        tool._tools = tools
-        # The broker routes add_note as add-note.
-        tool._file = by_route[name.replace("_", "-")]
-        tool._log = log
+        mcp_tool._tools = tool_set
+        # The tool names add_note add-note.
+        mcp_tool._file = by_route[name.replace("_", "-")]
+        mcp_tool._log = log
         if definition["result"] == "files":
-            tool._output_dir = output_dir
-        server.add_tool(tool)
+            mcp_tool._output_dir = output_dir
+        server.add_tool(mcp_tool)
     return server
 
 
@@ -246,7 +246,7 @@ class _ServedFile:
     max_handlers: int
 
 
-class _ServedTool(Tool):
+class _ServedTool(McpTool):
     """One command as an MCP tool: checks the call and runs its handler.
 
     A refusal reaches the client as an error result whose structured

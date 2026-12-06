@@ -10,12 +10,12 @@ from typing import Annotated
 
 from pydantic import Field
 
-from neurokit import NOT_SENT, VERIFIED, Broker, Call, Done, Fail
+from neurokit import NOT_SENT, VERIFIED, Call, Done, Fail, Tool
 
-broker = Broker("notes", max_handlers=1, state="chat")
+tool = Tool("notes", max_handlers=1, state="chat")
 
 
-@broker.command(
+@tool.command(
     title="Add a note",
     mutating=True,
     deadline_ms=1_000,
@@ -33,7 +33,7 @@ def add_note(
     return Done({"number": len(notes)}, write=VERIFIED)
 
 
-@broker.command(
+@tool.command(
     title="List the notes",
     deadline_ms=1_000,
     max_body_bytes=1_000,
@@ -48,7 +48,7 @@ def list_notes(call: Call) -> list[dict]:
     ]
 
 
-@broker.command(
+@tool.command(
     title="Close a note",
     mutating=True,
     errors=["no-such-note"],
@@ -68,7 +68,7 @@ def close_note(number: Annotated[int, Field(ge=1, le=99)], call: Call) -> Done:
     return Done({"closed": number}, write=VERIFIED)
 
 
-@broker.command(
+@tool.command(
     title="Clear all notes",
     mutating=True,
     approval=True,

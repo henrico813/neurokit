@@ -1,4 +1,4 @@
-"""Broker and its decorator, which say what goes into the manifest.
+"""Tool and its decorator, which say what goes into the manifest.
 
 ``neurokit tools`` also reads the state scope, titles and state size
 limits from them.
@@ -15,7 +15,7 @@ StateScope = Literal["chat", "user", "install"]
 class Command:
     """One command's function and its manifest and tools file settings.
 
-    Broker.command makes one for each decorated function.
+    Tool.command makes one for each decorated function.
     build_command_entry reads its function and settings.
     """
 
@@ -23,10 +23,10 @@ class Command:
     settings: dict
 
 
-class Broker:
+class Tool:
     """One tool, such as notes, and its commands.
 
-    Each tool file defines exactly one Broker, and its ``command``
+    Each tool file defines exactly one Tool, and its ``command``
     decorator adds the commands.
     """
 
@@ -37,7 +37,7 @@ class Broker:
         max_handlers: int,
         state: StateScope | None = None,
     ):
-        """Creates a broker with no commands.
+        """Creates a tool with no commands.
 
         The ``command`` decorator below adds them.
 

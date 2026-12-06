@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 from neurokit.answer import Fail
-from neurokit.broker import StateScope
+from neurokit.tool import StateScope
 
 # A scope is one chat, one person or the whole install. scope_key is the
 # chat's ID, the person's ID, or "install" for the whole install.

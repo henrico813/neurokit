@@ -15,7 +15,8 @@ from dataclasses import dataclass
 
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_context
-from fastmcp.tools import Tool, ToolResult
+from fastmcp.tools import Tool as McpTool
+from fastmcp.tools import ToolResult
 from fastmcp.tools.base import InputRequiredToolResult
 from mcp.types import TextContent, ToolAnnotations
 from pydantic import PrivateAttr
@@ -24,7 +25,6 @@ from neurokit.answer import UNKNOWN, Done, Fail
 from neurokit.app.approvals import AskStore, ask_for_approval, read_approval
 from neurokit.app.calls import REQUEST_META_KEY, Request
 from neurokit.app.state import ScopedState, StateStore
-from neurokit.broker import Broker, StateScope
 from neurokit.context import Call
 from neurokit.manifest import build_manifest, find_call_parameter
 from neurokit.server.manifest_checks import (
@@ -33,6 +33,7 @@ from neurokit.server.manifest_checks import (
     validate_args_against_fields,
 )
 from neurokit.server.wire import decode_one_json_value
+from neurokit.tool import StateScope, Tool
 from neurokit.tools import build_tools_file
 
 _logger = logging.getLogger(__name__)
@@ -60,44 +61,44 @@ class ToolSet:
 
     Example::
 
-        tools = ToolSet([load_tool_broker(Path("tools/notes.py"))])
+        tools = ToolSet([load_tool(Path("tools/notes.py"))])
     """
 
-    def __init__(self, brokers: Iterable[Broker]) -> None:
-        """Builds each broker's tools file entries and checked manifest.
+    def __init__(self, tools: Iterable[Tool]) -> None:
+        """Builds each tool's tools file entries and checked manifest.
 
         Errors from the tools file builder and the manifest check pass
         through unchanged.
 
         Args:
-            brokers: The brokers whose commands this set offers.
+            tools: The tools whose commands this set offers.
 
         Raises:
             ValueError: When two commands share a name, or when a command
-                sets max_state_bytes and its broker sets no state.
+                sets max_state_bytes and its tool sets no state.
         """
         self._commands: dict[str, _ToolCommand] = {}
-        for broker in brokers:
-            tools_file = build_tools_file(broker)
+        for tool in tools:
+            tools_file = build_tools_file(tool)
             manifest = parse_and_validate(
-                json.dumps(build_manifest(broker)).encode()
+                json.dumps(build_manifest(tool)).encode()
             )
             for entry in tools_file["commands"]:
                 name = entry["name"]
                 if name in self._commands:
                     other = self._commands[name].definition["tool"]
                     raise ValueError(
-                        f"{name} is in both {other} and {broker.name};"
+                        f"{name} is in both {other} and {tool.name};"
                         " rename one"
                     )
-                if entry.get("max_state_bytes") and broker.state is None:
+                if entry.get("max_state_bytes") and tool.state is None:
                     raise ValueError(
-                        f"{name} sets max_state_bytes, so {broker.name}"
+                        f"{name} sets max_state_bytes, so {tool.name}"
                         " must set state to chat, user or install"
                     )
-                # The broker routes add_note as add-note.
+                # The tool names add_note add-note.
                 route = entry["name"].replace("_", "-")
-                function = broker.commands[route].function
+                function = tool.commands[route].function
                 self._commands[entry["name"]] = _ToolCommand(
                     definition={
                         **entry,
@@ -240,15 +241,15 @@ def build_server(
     kit = _Kit(tools=tools, state=state, asks=asks, clock=clock)
     for name in sorted(tools._commands):
         definition = tools._find_definition(name)
-        tool = _CommandTool(
+        mcp_tool = _CommandTool(
             name=name,
             title=definition["title"],
             description=definition["description"],
             parameters=definition["inputSchema"],
             annotations=ToolAnnotations(**definition["annotations"]),
         )
-        tool._kit = kit
-        server.add_tool(tool)
+        mcp_tool._kit = kit
+        server.add_tool(mcp_tool)
     return server
 
 
@@ -266,7 +267,7 @@ class _Kit:
     clock: Callable[[], float]
 
 
-class _CommandTool(Tool):
+class _CommandTool(McpTool):
     """One command as an MCP tool: checks, asks, runs and audits one call.
 
     A Fail reaches the client as an error result whose structured content

@@ -28,7 +28,7 @@ from neurokit.app.server_calls import call_server_command, load_server_tool
 from neurokit.app.state import StateStore
 from neurokit.mcp import run_mcp_command
 from neurokit.server.runner import GRACE_SECONDS
-from neurokit.tools import build_tools_file, load_tool_broker
+from neurokit.tools import build_tools_file, load_tool
 
 SAMPLE_TOOLS = Path(__file__).parent / "sample_tools"
 TOKEN = "test-token-not-a-secret"
@@ -47,12 +47,12 @@ from typing import Annotated
 
 from pydantic import Field
 
-from neurokit import VERIFIED, Broker, Done
+from neurokit import VERIFIED, Done, Tool
 
-broker = Broker("tv", max_handlers=2)
+tool = Tool("tv", max_handlers=2)
 
 
-@broker.command(
+@tool.command(
     title="Read the environment",
     deadline_ms=5_000,
     max_body_bytes=1_000,
@@ -71,7 +71,7 @@ def read_env() -> dict:
     }
 
 
-@broker.command(
+@tool.command(
     title="Set the volume",
     mutating=True,
     deadline_ms=5_000,
@@ -83,7 +83,7 @@ def set_volume(level: Annotated[int, Field(ge=0, le=100)]) -> Done:
     return Done({"level": level}, write=VERIFIED)
 
 
-@broker.command(
+@tool.command(
     title="Hang",
     lock="write",
     deadline_ms=10_000,
@@ -97,7 +97,7 @@ def hang(pid_file: Annotated[str, Field(max_length=500)]) -> str:
     return "woke"
 
 
-@broker.command(
+@tool.command(
     title="Change slowly",
     mutating=True,
     deadline_ms=10_000,
@@ -111,12 +111,12 @@ def change_slowly(pid_file: Annotated[str, Field(max_length=500)]) -> Done:
     return Done("woke", write=VERIFIED)
 '''
 APPROVAL_TOOL = '''
-from neurokit import Broker
+from neurokit import Tool
 
-broker = Broker("lights", max_handlers=1)
+tool = Tool("lights", max_handlers=1)
 
 
-@broker.command(
+@tool.command(
     title="Dim the lights",
     mutating=True,
     approval=True,
@@ -186,7 +186,7 @@ def tv_process(tmp_path):
 def tv_server(tv_process, tmp_path):
     """The server of tv_process, loaded as from an app.toml server entry."""
     _, port = tv_process
-    tools_file = build_tools_file(load_tool_broker(tmp_path / "tv.py"))
+    tools_file = build_tools_file(load_tool(tmp_path / "tv.py"))
     (tmp_path / "tv.tools.json").write_text(json.dumps(tools_file))
     ref = ToolRef(
         path=None,
@@ -208,7 +208,7 @@ def fetch_server(tmp_path):
     The server's output folder is tmp_path / "out".
     """
     tool_file = SAMPLE_TOOLS / "fetch.py"
-    tools_file = build_tools_file(load_tool_broker(tool_file))
+    tools_file = build_tools_file(load_tool(tool_file))
     (tmp_path / "fetch.tools.json").write_text(json.dumps(tools_file))
     (tmp_path / "out").mkdir()
     port = _find_free_port()

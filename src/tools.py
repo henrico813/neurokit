@@ -18,9 +18,9 @@ from typing import TextIO
 
 from pydantic import BaseModel, Field, ValidationError
 
-from neurokit.broker import Broker, Command
 from neurokit.cli.commands import TOOLS_USAGE
 from neurokit.manifest import build_command_entry
+from neurokit.tool import Command, Tool
 
 _TOOLS_VERSION = 1
 # Set a description limit to reduce token usage by models calling tools.
@@ -81,7 +81,7 @@ def run_tools_command(
     out = path.with_name(f"{path.stem}.tools.json")
     try:
         _refuse_to_replace_other_file(out)
-        tools = build_tools_file(load_tool_broker(path))
+        tools = build_tools_file(load_tool(path))
     except _RefusalError as error:
         print(f"neurokit tools: {error}", file=stderr)
         return 1
@@ -96,8 +96,8 @@ def run_tools_command(
     return 0
 
 
-def load_tool_broker(path: Path) -> Broker:
-    """Imports the module file and returns its one Broker.
+def load_tool(path: Path) -> Tool:
+    """Imports the module file and returns its one Tool.
 
     The module's code runs during the import, so pass only a file you
     trust.
@@ -106,11 +106,11 @@ def load_tool_broker(path: Path) -> Broker:
         path: The module file to import.
 
     Returns:
-        The one Broker the module defines.
+        The one Tool the module defines.
 
     Raises:
         _RefusalError: The file is missing or is not a Python module, or it
-            defines no Broker or more than one.
+            defines no Tool or more than one.
     """
     if not path.is_file():
         raise _RefusalError(f"{path}: no such file")
@@ -123,33 +123,31 @@ def load_tool_broker(path: Path) -> Broker:
     # The private name keeps a file such as json.py from replacing json.
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    brokers = [
-        value for value in vars(module).values() if isinstance(value, Broker)
+    found = [
+        value for value in vars(module).values() if isinstance(value, Tool)
     ]
-    if len(brokers) != 1:
-        raise _RefusalError(
-            f"{path} must define one Broker, not {len(brokers)}"
-        )
-    return brokers[0]
+    if len(found) != 1:
+        raise _RefusalError(f"{path} must define one Tool, not {len(found)}")
+    return found[0]
 
 
-def build_tools_file(broker: Broker) -> dict:
+def build_tools_file(tool: Tool) -> dict:
     """Returns the tools file as a dict, with its commands sorted by name.
 
     A command the tools file cannot hold stops the build with
     _RefusalError.
 
     Args:
-        broker: The broker whose name, state and commands go into the file.
+        tool: The tool whose name, state and commands go into the file.
 
     Returns:
         The tools file's fields, ready for ``json.dumps``.
     """
-    commands = [command for _, command in sorted(broker.commands.items())]
+    commands = [command for _, command in sorted(tool.commands.items())]
     return {
         "tools_version": _TOOLS_VERSION,
-        "tool": broker.name,
-        "state": broker.state,
+        "tool": tool.name,
+        "state": tool.state,
         "commands": [_build_tools_entry(command) for command in commands],
     }
 
@@ -185,7 +183,7 @@ def _build_tools_entry(command: Command) -> dict:
     is checked against the same fields the tools file uses.
 
     Args:
-        command: The broker's entry for one command.
+        command: The tool's entry for one command.
 
     Returns:
         The entry as a dict, keyed by the tools file's field names.
@@ -199,7 +197,7 @@ def _build_tools_entry(command: Command) -> dict:
     docstring = inspect.getdoc(command.function) or ""
     entry = {
         # The tools file uses the MCP name with underscores, add_note, while
-        # the broker routes the same command as add-note.
+        # the tool names the same command add-note.
         "name": name,
         "description": " ".join(docstring.split()),
         "inputSchema": _build_input_schema(command),

@@ -24,7 +24,7 @@ from neurokit.gateway.profile import (
     ChatApp,
     ChatAppBlock,
 )
-from neurokit.tools import build_tools_file, load_tool_broker
+from neurokit.tools import build_tools_file, load_tool
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
 _NOTES_TOOLS = _SAMPLE_APP.parent / "sample_tools" / "notes.tools.json"
@@ -657,7 +657,7 @@ class TestStart:
         monkeypatch.setenv("TV_SERVER_TOKEN", "tv-token")
         fetch = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
         tools_file = tmp_path / "fetch.tools.json"
-        tools = build_tools_file(load_tool_broker(fetch))
+        tools = build_tools_file(load_tool(fetch))
         tools_file.write_text(json.dumps(tools))
         app_dir = _write_server_app(tmp_path, tools_file=tools_file)
 

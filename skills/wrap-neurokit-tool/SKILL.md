@@ -8,7 +8,7 @@ metadata:
 # Wrap a NeuroKit tool
 
 A NeuroKit app is a chat bot whose model can call the app's tools. A
-tool is a Python module with one `Broker` object, and each function
+tool is a Python module with one `Tool` object, and each function
 it marks as a command is one thing the model can call. This skill
 turns a script into such a module and adds it to an app.
 

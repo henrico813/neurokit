@@ -20,11 +20,13 @@ In `2.0.0` the `neurokit` command looks after NeuroKit apps, and drops the broke
 
 ## Python tools
 
-`src` holds the `neurokit` package, a Python library for writing a tool as plain functions; it checks each call's arguments against the type hints and writes the answer, so the tool has no code of its own for either. uv installs the library with the `neurokit` command and pydantic. The distribution is `neurokit-broker`, and it needs Python 3.12 or later.
+`src` holds the `neurokit` package, a Python library for writing a tool as plain functions; it checks each call's arguments against the type hints and writes the answer, so the tool has no code of its own for either. uv installs the library with the `neurokit` command and pydantic. The distribution is `neurokit` too, and needs Python 3.12 or later.
+
+Install it from this repository, by a path or a URL. The name `neurokit` on PyPI belongs to another project, so a requirement that gives only the name installs the wrong package.
 
 [Write a Python tool](docs/how-to/write-a-python-tool.md) builds a small tool from start to finish: its commands and its tests.
 
-A tool module defines one `Broker`. Each command is a function. The command's name is the function's name with `_` changed to `-`, so `save_greeting` becomes `save-greeting`.
+A tool module defines one `Tool`. Each command is a function. The command's name is the function's name with `_` changed to `-`, so `save_greeting` becomes `save-greeting`.
 
 Every argument needs a type hint. A `str` needs `Field(max_length=...)`, an `int` needs `Field(ge=..., le=...)`, and a list needs `Field(max_length=...)`, because neurokit checks these limits before your code runs. An object argument is a `TypedDict`, and the function gets a dict.
 
@@ -35,16 +37,16 @@ A default value on the parameter makes the argument optional; `Field(default=...
 ```python
 from typing import Annotated
 
-from neurokit import Broker
+from neurokit import Tool
 from pydantic import Field
 
-broker = Broker(
+tool = Tool(
     "greeter",
     max_handlers=1,
 )
 
 
-@broker.command(
+@tool.command(
     deadline_ms=5_000,
     max_body_bytes=1_000,
     max_response_bytes=1_000,
@@ -67,7 +69,7 @@ Any other pairing reaches the caller as `change-unknown`: a plain return value, 
 
 A limit that neurokit cannot check, such as `Field(pattern=...)`, is refused with one line naming the parameter when the tool is loaded.
 
-`neurokit tools greeter.py` writes `greeter.tools.json`, the tools file an app reads, from the same module. It also needs a `title` on each command, such as `@broker.command(title="Greet someone", ...)`, and refuses a command without one.
+`neurokit tools greeter.py` writes `greeter.tools.json`, the tools file an app reads, from the same module. It also needs a `title` on each command, such as `@tool.command(title="Greet someone", ...)`, and refuses a command without one.
 
 ## App provider mode
 
@@ -93,7 +95,7 @@ Its caller is the NeuroKit plugin in the gateway: `neurokit gateway start` runs 
 
 ## Layout
 
-The distribution is `neurokit-broker`, and its command is `neurokit`. Each part owns one concern:
+The distribution, its package and its command are all named `neurokit`. Each part owns one concern:
 
 - `src`: the `neurokit` package, so `src/auth/grant.py` is the module `neurokit.auth.grant`. It holds the library a tool file imports, and `python -m neurokit handle-file`, which `neurokit mcp` runs once per call.
 - `src/cli`: the `neurokit` command and its command table, and `python -m neurokit.cli.reference`, which writes docs/reference/cli.md.

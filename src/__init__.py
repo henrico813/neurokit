@@ -1,6 +1,6 @@
 """Write a neurokit tool's commands as Python functions.
 
-A tool file imports Broker, Call, Done, Files and Fail.
+A tool file imports Tool, Call, Done, Files and Fail.
 """
 
 from neurokit.answer import (
@@ -13,8 +13,8 @@ from neurokit.answer import (
     Fail,
     Files,
 )
-from neurokit.broker import Broker
 from neurokit.context import Call
+from neurokit.tool import Tool
 
 __all__ = [
     "NOT_SENT",
@@ -22,9 +22,9 @@ __all__ = [
     "SHARED_CODES",
     "UNKNOWN",
     "VERIFIED",
-    "Broker",
     "Call",
     "Done",
     "Fail",
     "Files",
+    "Tool",
 ]

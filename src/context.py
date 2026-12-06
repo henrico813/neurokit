@@ -25,7 +25,7 @@ class Call:
 
     Example::
 
-        @broker.command(title="Add a note", ..., max_state_bytes=4096)
+        @tool.command(title="Add a note", ..., max_state_bytes=4096)
         def add_note(text: Annotated[str, ...], call: Call) -> Done:
             call.state.set([*(call.state.get() or []), text])
             ...

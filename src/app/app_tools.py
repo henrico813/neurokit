@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from neurokit.app.config import AppConfig, ConfigError, ToolRef
-from neurokit.broker import Broker, Command
-from neurokit.tools import _RefusalError, load_tool_broker
+from neurokit.tool import Command, Tool
+from neurokit.tools import _RefusalError, load_tool
 
 if TYPE_CHECKING:
     from neurokit.app.server_calls import ServerTool
@@ -26,7 +26,7 @@ class AppTools:
     the server tool that runs it.
     """
 
-    local_tools: list[Broker]
+    local_tools: list[Tool]
     server_commands: Mapping[str, "ServerTool"]
 
 
@@ -54,7 +54,7 @@ def load_app_tools(
             in-process command.
     """
     app_toml = app_dir / "app.toml"
-    brokers = []
+    local_tools = []
     server_commands: dict[str, ServerTool] = {}
     for index, tool in enumerate(app.tools):
         if tool.path is None:
@@ -68,12 +68,12 @@ def load_app_tools(
                 server_commands[name] = server_tool
             continue
         try:
-            brokers.append(load_tool_broker(app_dir / tool.path))
+            local_tools.append(load_tool(app_dir / tool.path))
         except _RefusalError as error:
             raise ConfigError(str(error)) from error
     unknown = set(app.approve)
-    for broker in brokers:
-        for name, command in broker.commands.items():
+    for local_tool in local_tools:
+        for name, command in local_tool.commands.items():
             if command.function.__name__ in server_commands:
                 raise ConfigError(
                     f"{app_toml}: {command.function.__name__} is in process "
@@ -86,7 +86,7 @@ def load_app_tools(
                 )
             if command.function.__name__ in app.approve:
                 settings = {**command.settings, "approval": True}
-                broker.commands[name] = Command(command.function, settings)
+                local_tool.commands[name] = Command(command.function, settings)
                 unknown.discard(command.function.__name__)
     on_server = sorted(unknown & server_commands.keys())
     if on_server:
@@ -99,7 +99,7 @@ def load_app_tools(
             f"{app_toml}: approve: no command is named "
             f"{', '.join(sorted(unknown))}"
         )
-    return AppTools(local_tools=brokers, server_commands=server_commands)
+    return AppTools(local_tools=local_tools, server_commands=server_commands)
 
 
 def _load_server_tool(

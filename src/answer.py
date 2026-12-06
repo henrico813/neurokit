@@ -94,7 +94,7 @@ class Fail(Exception):  # noqa: N818
         self.write = write
 
 
-def answer_request(broker, call):
+def answer_request(tool, call):
     """Runs the command named by NEUROKIT_COMMAND and writes its answer.
 
     The arguments arrive as JSON on stdin, and the answer goes to file 3,
@@ -104,14 +104,14 @@ def answer_request(broker, call):
     ``files`` key that lists its paths.
 
     Args:
-        broker: The Broker whose commands hold the named command.
+        tool: The Tool whose commands hold the named command.
         call: The Call that a command with a ``Call`` parameter gets.
     """
     # Imported here, since manifest needs pydantic and health, which
     # imports this module, uses only the standard library.
     from neurokit.manifest import find_call_parameter
 
-    function = broker.commands[os.environ["NEUROKIT_COMMAND"]].function
+    function = tool.commands[os.environ["NEUROKIT_COMMAND"]].function
     status = 0
     try:
         args = json.load(sys.stdin)

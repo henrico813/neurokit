@@ -13,7 +13,7 @@ import pytest
 
 from neurokit.app.config import load_install_config
 from neurokit.cli import commands, main
-from neurokit.tools import build_tools_file, load_tool_broker
+from neurokit.tools import build_tools_file, load_tool
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
 _PEOPLE = """format = 1
@@ -223,7 +223,7 @@ class TestAppCheck:
         fetch = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
         app_dir = tmp_path / "app"
         app_dir.mkdir()
-        tools_file = build_tools_file(load_tool_broker(fetch))
+        tools_file = build_tools_file(load_tool(fetch))
         (app_dir / "fetch.tools.json").write_text(json.dumps(tools_file))
         (app_dir / "app.toml").write_text(
             'format = 1\nname = "fetch-app"\ninstructions = "Pages."\n\n'

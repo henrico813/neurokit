@@ -21,7 +21,7 @@ Run your commands with `uv run`, so they find the library.
 
 ## Write the commands
 
-Put the tool in one module. `NOTES_DIR` is a variable set where the tool runs, and this module keeps its notes there. Each function marked `@broker.command` is a command, and its type hints set the limits neurokit checks before your code runs:
+Put the tool in one module. `NOTES_DIR` is a variable set where the tool runs, and this module keeps its notes there. Each function marked `@tool.command` is a command, and its type hints set the limits neurokit checks before your code runs:
 
 ```python
 # notes.py
@@ -35,9 +35,9 @@ from typing import Annotated
 from neurokit import (
     SENT,
     VERIFIED,
-    Broker,
     Done,
     Fail,
+    Tool,
 )
 from pydantic import Field
 
@@ -46,7 +46,7 @@ Name = Annotated[
 ]
 Text = Annotated[str, Field(max_length=200)]
 
-broker = Broker("notes", max_handlers=2)
+tool = Tool("notes", max_handlers=2)
 LIMITS = dict(
     deadline_ms=5_000,
     max_body_bytes=1_000,
@@ -68,7 +68,7 @@ def load_notes():
     return json.loads(store.read_text())
 
 
-@broker.command(errors=["no-note"], **LIMITS)
+@tool.command(errors=["no-note"], **LIMITS)
 def read_note(name: Name) -> dict:
     """Returns the note called name."""
     notes = load_notes()
@@ -77,7 +77,7 @@ def read_note(name: Name) -> dict:
     return {"text": notes[name]}
 
 
-@broker.command(
+@tool.command(
     mutating=True,
     lock="write",
     **LIMITS,
@@ -159,7 +159,7 @@ uv run python -m pytest test_notes.py
 
 ## Add it to an app
 
-An app's model calls the tool once the app lists it. First give each command a `title`, such as `@broker.command(title="Save a note", ...)`, which the tools file needs.
+An app's model calls the tool once the app lists it. First give each command a `title`, such as `@tool.command(title="Save a note", ...)`, which the tools file needs.
 
 - A tool that holds no secret runs inside the app. Write its tools file with `uv run neurokit tools notes.py`, then add a `[[tools]]` entry to `app.toml`, as [Set up and check an app](check-an-app.md) shows.
 - A tool that holds a secret runs behind `neurokit mcp` in its own container, so the model never reads the secret. [Serve a tool over MCP](serve-a-tool-over-mcp.md) builds and starts that server.
