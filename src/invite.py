@@ -13,13 +13,17 @@ from neurokit.access.people_file import load_people_file
 from neurokit.app.config import InstallConfig, load_image_install
 from neurokit.auth.command import make_discord_adapter
 from neurokit.cli.commands import USAGES
-from neurokit.cli.transport import AppEntry, ComposeTransport
+from neurokit.cli.transport import (
+    AppEntry,
+    ComposeTransport,
+    build_image_command,
+)
 
 # No permissions, so Discord makes no bot role in the server.
 _INVITE_URL = (
     "https://discord.com/oauth2/authorize?client_id={}&scope=bot&permissions=0"
 )
-# The rights each picked channel's overwrite must allow the bot.
+# The rights the bot must hold in each picked channel.
 _NEEDED_RIGHTS = {
     "View Channel": 1 << 10,
     "Send Messages": 1 << 11,
@@ -52,10 +56,7 @@ def run_on_host(
     if words not in ([], ["check"]):
         print(USAGES["invite"], file=stderr)
         return 2
-    return transport.run(
-        ["run", "--rm", "--no-deps", "-T", app.service]
-        + ["neurokit", "invite", *words]
-    )
+    return transport.run(build_image_command(app.service, ["invite", *words]))
 
 
 def run_in_image(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
@@ -84,9 +85,9 @@ def run_in_image(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
 def _check_invite(install: InstallConfig, stdout: TextIO) -> int:
     """Prints ``ok`` or what is missing for each registered place.
 
-    The place's server must have the bot and no bot role, and the
-    place's overwrite for the bot member must allow every right in
-    _NEEDED_RIGHTS.
+    The place's server must have the bot and no bot role, and the bot
+    must hold every right in _NEEDED_RIGHTS in the place, whether from
+    the server's roles or the place's overwrites.
 
     Args:
         install: The image's install.toml, which names the people file.
@@ -117,7 +118,7 @@ def _check_invite(install: InstallConfig, stdout: TextIO) -> int:
                 if not allowed & bit
             ]
             if missing:
-                problems.append(f"the overwrite lacks {', '.join(missing)}")
+                problems.append(f"the bot lacks {', '.join(missing)}")
         print(f"#{place.name}: {'; '.join(problems) or 'ok'}", file=stdout)
         passed = passed and not problems
     return 0 if passed else 1

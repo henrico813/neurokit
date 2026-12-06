@@ -21,6 +21,11 @@ RATE_LIMITED = {
     "retry_after": 1.5,
     "global": False,
 }
+VIEW_CHANNEL = 1 << 10
+SEND_MESSAGES = 1 << 11
+# View Channel, Send Messages, Embed Links, Attach Files and Read
+# Message History, the rights invite check asks for.
+NEEDED_RIGHTS = 117760
 
 
 class FakeDiscord(BaseHTTPRequestHandler):
@@ -83,6 +88,16 @@ def make_message(message_id, author, content, mentions=("999",), **extra):
         "mentions": [{"id": user_id} for user_id in mentions],
         "edited_timestamp": None,
         **extra,
+    }
+
+
+def make_overwrite(target_id, kind, allow=0, deny=0):
+    """Returns a channel overwrite; kind 0 is a role, 1 a member."""
+    return {
+        "id": target_id,
+        "type": kind,
+        "allow": str(allow),
+        "deny": str(deny),
     }
 
 
@@ -194,3 +209,55 @@ class TestDiscordAdapter:
             adapter.get_bot()
 
         assert "secret" not in str(caught.value)
+
+    @pytest.mark.parametrize(
+        ("overwrites", "held"),
+        [
+            pytest.param(
+                [make_overwrite("999", 1, allow=VIEW_CHANNEL)],
+                NEEDED_RIGHTS,
+                id="rights-from-everyone-role",
+            ),
+            pytest.param(
+                [make_overwrite("555", 0, deny=SEND_MESSAGES)],
+                NEEDED_RIGHTS - SEND_MESSAGES,
+                id="channel-denies-everyone",
+            ),
+            pytest.param(
+                [
+                    make_overwrite("555", 0, deny=SEND_MESSAGES),
+                    make_overwrite("999", 1, allow=SEND_MESSAGES),
+                ],
+                NEEDED_RIGHTS,
+                id="bot-overwrite-beats-everyone-deny",
+            ),
+        ],
+    )
+    def test_read_bot_channel_rights_counts_roles(
+        self, overwrites, held, discord
+    ):
+        """The bot's rights add the server's roles to the channel overwrites.
+
+        invite check reads these rights. Counting only the bot's own
+        overwrite fails a channel where @everyone lets the bot post, and
+        skipping the overwrites passes a channel that denies it.
+        """
+        everyone = {"id": "555", "permissions": str(NEEDED_RIGHTS)}
+        discord.answers.update(
+            {
+                "/channels/444": (
+                    200,
+                    {
+                        "id": "444",
+                        "guild_id": "555",
+                        "permission_overwrites": overwrites,
+                    },
+                ),
+                "/guilds/555/roles": (200, [everyone]),
+                "/guilds/555/members/999": (200, {"roles": []}),
+            }
+        )
+
+        rights = connect(discord).read_bot_channel_rights("444")
+
+        assert rights & NEEDED_RIGHTS == held

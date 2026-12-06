@@ -20,7 +20,11 @@ from neurokit.access.rules import Refusal
 from neurokit.app.config import ConfigError, InstallConfig, load_image_install
 from neurokit.cli.commands import USAGES
 from neurokit.cli.flags import FlagError, FlagParser
-from neurokit.cli.transport import AppEntry, ComposeTransport
+from neurokit.cli.transport import (
+    AppEntry,
+    ComposeTransport,
+    build_image_command,
+)
 from neurokit.restart import restart_gateway
 
 _EXIT_SUCCESS = 0
@@ -59,7 +63,7 @@ def run_on_host(
     """
     words = list(args)
     code = transport.run(
-        ["run", "--rm", "--no-deps", app.service, "neurokit", "auth", *words],
+        build_image_command(app.service, ["auth", *words], tty=True),
         tty=True,
     )
     if code != 0 or not words or "-h" in words or "--help" in words:

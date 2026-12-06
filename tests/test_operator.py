@@ -16,6 +16,22 @@ from neurokit.cli.transport import AppEntry, TransportError, compose_argv
 
 _APP = AppEntry(ssh="myserver", compose_project="ai", service="gateway")
 _CONFIG = json.dumps({"services": {"gateway": {"depends_on": {"mcp": {}}}}})
+# A gateway that waits for a one-shot job, such as one that makes its
+# model key, to finish.
+_CONFIG_WITH_KEY_JOB = json.dumps(
+    {
+        "services": {
+            "gateway": {
+                "depends_on": {
+                    "mcp": {"condition": "service_started"},
+                    "key-init": {
+                        "condition": "service_completed_successfully"
+                    },
+                }
+            }
+        }
+    }
+)
 _CONNECTED = json.dumps({"connected_as": "notes#1", "servers": ["Home"]})
 _UNCONNECTED = json.dumps({"connected_as": None, "servers": []})
 _OLDER_COMPOSE_PS = json.dumps(
@@ -26,9 +42,11 @@ _OLDER_COMPOSE_PS = json.dumps(
 )
 
 
-def _make_ps_line(service: str, state: str) -> str:
+def _make_ps_line(service: str, state: str, exit_code: int = 0) -> str:
     """One line of ``compose ps --format json`` for service."""
-    return json.dumps({"Service": service, "State": state})
+    return json.dumps(
+        {"Service": service, "State": state, "ExitCode": exit_code}
+    )
 
 
 class _FakeCompose:
@@ -112,7 +130,7 @@ def test_auth_forwards_then_restarts_running_gateway(
     """
     compose = _FakeCompose(
         codes={"run": forward_code},
-        lines={"ps": running, "exec": [_CONNECTED]},
+        lines={"ps": running, "run": [_CONNECTED]},
     )
 
     code = _run("auth", ["grant", "alice"], compose)
@@ -153,10 +171,34 @@ def test_restart_fails_when_compose_restart_fails(command, args) -> None:
     """
     compose = _FakeCompose(
         codes={"restart": 1},
-        lines={"ps": ["abc"], "exec": [_CONNECTED]},
+        lines={"ps": ["abc"], "run": [_CONNECTED]},
     )
 
     assert _run(command, args, compose) == 1
+
+
+def test_host_commands_reach_image_through_run() -> None:
+    """Status, logs and restart run the image's neurokit in a new container.
+
+    compose exec skips the image's entrypoint. An image that reads the
+    bot token from a secret file there gives an exec'd command no token,
+    so status and restart never see the bot connected.
+    """
+    compose = _FakeCompose(
+        lines={
+            "config": [_CONFIG],
+            "ps": [_OLDER_COMPOSE_PS],
+            "run": [_CONNECTED],
+        }
+    )
+    out = io.StringIO()
+
+    run_host_command("status", [], _APP, compose, out, io.StringIO())
+    run_host_command("logs", ["-n", "5"], _APP, compose, out, io.StringIO())
+    _run("restart", [], compose)
+
+    image_calls = [call[:2] for call in compose.calls if "neurokit" in call]
+    assert image_calls == [["run", "--rm"]] * 3
 
 
 def test_restart_gives_up_after_time_limit() -> None:
@@ -165,7 +207,7 @@ def test_restart_gives_up_after_time_limit() -> None:
     A restart that waits forever hangs the operator's terminal and
     every auth command after it.
     """
-    compose = _FakeCompose(lines={"exec": [_UNCONNECTED]})
+    compose = _FakeCompose(lines={"run": [_UNCONNECTED]})
     clock = _Clock()
 
     code = _run("restart", [], compose, clock)
@@ -184,7 +226,7 @@ def test_restart_gives_up_after_time_limit() -> None:
                     _make_ps_line("gateway", "running"),
                     _make_ps_line("mcp", "running"),
                 ],
-                "exec": [_CONNECTED],
+                "run": [_CONNECTED],
             },
             0,
             id="all-up",
@@ -193,7 +235,7 @@ def test_restart_gives_up_after_time_limit() -> None:
             {
                 "config": [_CONFIG],
                 "ps": [_OLDER_COMPOSE_PS],
-                "exec": [_CONNECTED],
+                "run": [_CONNECTED],
             },
             0,
             id="older-compose-array",
@@ -205,10 +247,23 @@ def test_restart_gives_up_after_time_limit() -> None:
                     _make_ps_line("gateway", "running"),
                     _make_ps_line("mcp", "exited"),
                 ],
-                "exec": [_CONNECTED],
+                "run": [_CONNECTED],
             },
             1,
             id="tool-server-down",
+        ),
+        pytest.param(
+            {
+                "config": [_CONFIG_WITH_KEY_JOB],
+                "ps": [
+                    _make_ps_line("gateway", "running"),
+                    _make_ps_line("mcp", "running"),
+                    _make_ps_line("key-init", "exited", 0),
+                ],
+                "run": [_CONNECTED],
+            },
+            0,
+            id="key-job-completed",
         ),
         pytest.param(
             {
@@ -217,7 +272,7 @@ def test_restart_gives_up_after_time_limit() -> None:
                     _make_ps_line("gateway", "running"),
                     _make_ps_line("mcp", "running"),
                 ],
-                "exec": [_UNCONNECTED],
+                "run": [_UNCONNECTED],
             },
             1,
             id="not-connected",
@@ -236,7 +291,8 @@ def test_status_exits_zero_only_when_healthy(lines, expected_code) -> None:
     tool server, no sign-in or no host would report a bot that cannot
     answer as healthy, and a 1 for a healthy app hides real outages.
     Older compose prints ``ps`` as one JSON array, which must read the
-    same as the newer one object per line.
+    same as the newer one object per line. A one-shot job the gateway
+    waits on stops once it is done, so its clean exit counts as up.
     """
     compose = _FakeCompose(lines=lines)
 
