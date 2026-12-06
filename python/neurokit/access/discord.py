@@ -15,14 +15,14 @@ from datetime import UTC, datetime
 from http.client import HTTPException
 from typing import Any
 
-from neurokit.access.facts import (
+from neurokit.access.adapter import (
     Account,
     AccountKind,
     Bot,
     ChatAppNoAnswer,
+    Claim,
     Mark,
     Place,
-    Proof,
 )
 
 _API_URL = "https://discord.com/api/v10"
@@ -106,7 +106,7 @@ class DiscordAdapter:
             after = newest[0]["id"] if newest else place_id
         return Mark(place_id=place_id, after=after)
 
-    def read_proofs(self, mark: Mark) -> list[Proof]:
+    def read_claims(self, mark: Mark) -> list[Claim]:
         """Returns the messages after the mark that mention the bot.
 
         One read returns at most the 100 messages after the mark.
@@ -126,7 +126,7 @@ class DiscordAdapter:
         )
         with _expect_shape():
             return [
-                _to_proof(message, mark.place_id, mention)
+                _to_claim(message, mark.place_id, mention)
                 for message in sorted(messages, key=lambda m: int(m["id"]))
                 if any(user["id"] == bot_id for user in message["mentions"])
             ]
@@ -231,10 +231,10 @@ def _read_error(error: urllib.error.HTTPError) -> tuple[str, float | None]:
     return message, float(wait)
 
 
-def _to_proof(
+def _to_claim(
     message: dict[str, Any], place_id: str, mention: re.Pattern[str]
-) -> Proof:
-    """Returns one Discord message as a proof.
+) -> Claim:
+    """Returns one Discord message as a claim.
 
     A webhook's message has a webhook_id and a bot account has bot set,
     so both count as bots.
@@ -245,7 +245,7 @@ def _to_proof(
         mention: Matches the bot's mention in the message text.
 
     Returns:
-        The proof.
+        The claim.
     """
     author = message["author"]
     milliseconds = (int(author["id"]) >> 22) + _DISCORD_EPOCH_MS
@@ -256,7 +256,7 @@ def _to_proof(
         kind=AccountKind.BOT if is_bot else AccountKind.PERSON,
         created=datetime.fromtimestamp(milliseconds / 1000, UTC),
     )
-    return Proof(
+    return Claim(
         account=account,
         place_id=place_id,
         text=mention.sub("", message["content"]).strip(),

@@ -11,14 +11,14 @@ from datetime import UTC, datetime
 import pytest
 
 from neurokit.access import register
-from neurokit.access.facts import (
+from neurokit.access.adapter import (
     Account,
     AccountKind,
     Bot,
     ChatAppNoAnswer,
+    Claim,
     Mark,
     Place,
-    Proof,
 )
 from neurokit.access.people_file import load_people_file, write_people_file
 from neurokit.access.register import register_person, set_places, set_role
@@ -73,7 +73,7 @@ place = "444"
 
 def post(account, text, place=BOTS, ordinary=True):
     """Returns a message that account posts in place."""
-    return Proof(
+    return Claim(
         account=account,
         place_id=place.id,
         text=text,
@@ -82,18 +82,18 @@ def post(account, text, place=BOTS, ordinary=True):
 
 
 GOOD = post(KIM, CODE)
-# Each good proof, as the messages posted after the code.
-GOOD_PROOFS = {
+# Each good claim, as the messages posted after the code.
+GOOD_CLAIMS = {
     "same-author-twice": [GOOD, GOOD],
     "loose-code": [post(KIM, "k7qf2mxd")],
 }
 # Each attack, as messages posted before and after the code, and its rule.
 ATTACKS = {
-    "webhook": ([], [post(WEBHOOK, CODE)], "proof-from-person"),
-    "second-author": ([], [post(SAM, CODE), GOOD], "proof-one-author"),
-    "edited": ([], [post(KIM, CODE, ordinary=False)], "proof-ordinary"),
-    "extra-words": ([], [post(KIM, f"{CODE} hi")], "proof-code-alone"),
-    "old-message": ([GOOD], [], "proof-in-time"),
+    "webhook": ([], [post(WEBHOOK, CODE)], "claim-from-person"),
+    "second-author": ([], [post(SAM, CODE), GOOD], "claim-one-author"),
+    "edited": ([], [post(KIM, CODE, ordinary=False)], "claim-ordinary"),
+    "extra-words": ([], [post(KIM, f"{CODE} hi")], "claim-code-alone"),
+    "old-message": ([GOOD], [], "claim-in-time"),
 }
 
 
@@ -126,7 +126,7 @@ class FakeChatApp:
         """Marks the end of the message list."""
         return Mark(place_id=place_id, after=str(len(self.messages)))
 
-    def read_proofs(self, mark):
+    def read_claims(self, mark):
         """Returns every message after the mark, from any place.
 
         The register step, not the fake, must leave out other places.
@@ -179,13 +179,13 @@ def run_role(path, chat_app, told):
 
 
 class TestRegisterPerson:
-    """auth grant's proof, confirmation and write."""
+    """auth grant's claim, confirmation and write."""
 
     @pytest.mark.parametrize(
-        "later", GOOD_PROOFS.values(), ids=GOOD_PROOFS.keys()
+        "later", GOOD_CLAIMS.values(), ids=GOOD_CLAIMS.keys()
     )
     def test_register_person_adds_proven_account(self, later, tmp_path):
-        """A good proof adds the account as a user after the others.
+        """A good claim adds the account as a user after the others.
 
         A grant must keep the people already listed, or the bot would
         lose its admin. The new person needs the account's ID and place.
@@ -212,7 +212,7 @@ class TestRegisterPerson:
     ):
         """Each attack ends in its rule and writes nothing.
 
-        A proof that passes when it should not lets another account,
+        A claim that passes when it should not lets another account,
         a bot or an old message become the bot's user. Each line ends
         with the next step, since the run has already ended.
         """
@@ -235,7 +235,7 @@ class TestRegisterPerson:
 
         result = run_grant(path, chat_app, [])
 
-        assert result.rule == "proof-in-time"
+        assert result.rule == "claim-in-time"
         assert "in #bots in home within" in result.line
         assert path.read_text() == WITH_SAM
 

@@ -63,7 +63,7 @@ class PlaceEntry(_PeopleModel):
 
 
 class PersonEntry(_PeopleModel):
-    """A person allowed on the bot, and where their proof was posted.
+    """A person allowed on the bot, and where their claim was posted.
 
     ``place`` may name a place that a later ``auth place`` removed.
     """

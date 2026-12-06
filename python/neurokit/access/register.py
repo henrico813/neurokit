@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from neurokit.access.facts import Adapter, Bot, ChatAppNoAnswer, Place
+from neurokit.access.adapter import Adapter, Bot, ChatAppNoAnswer, Place
 from neurokit.access.people_file import (
     BotEntry,
     PeopleFile,
@@ -26,12 +26,12 @@ from neurokit.access.people_file import (
     load_people_file,
     write_people_file,
 )
-from neurokit.access.rules import Refusal, is_shown_name_typed, judge_proofs
+from neurokit.access.rules import Refusal, is_shown_name_typed, judge_claims
 
 # Crockford's base 32 leaves out I, L, O and U, so a code reads aloud
 # without mix-ups. Eight of its characters hold 40 random bits.
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-_PROOF_SECONDS = 600
+_CLAIM_SECONDS = 600
 _SECONDS_BETWEEN_READS = 5
 # Person names, such as sam, as neurokit.app.config allows them. Copied,
 # since this package imports nothing from neurokit.app.
@@ -150,31 +150,36 @@ def register_person(
         where = " or ".join(_describe_place(place) for place in places)
         tell(f"Have the person post this in {where} within 10 minutes:")
         tell(f"@{bot.name} {code}")
-        tell("Waiting for the proof...")
-        deadline = timer() + _PROOF_SECONDS
+        tell("Waiting for the person to post the code...")
+        deadline = timer() + _CLAIM_SECONDS
         while True:
-            # Checked before the read, so a proof posted late never counts.
+            # Checked before the read, so a claim posted late never counts.
             if timer() >= deadline:
                 return Refusal(
-                    "proof-in-time",
-                    f"no proof came in {where} within 10 minutes; the "
+                    "claim-in-time",
+                    f"no message with the code came in {where} within 10 "
+                    "minutes; the "
                     f"person must post only @{bot.name} and the code "
                     f"there, and {bot.name} needs Read Message History "
                     "there; then run neurokit auth grant again",
                 )
-            read = [p for mark in marks for p in adapter.read_proofs(mark)]
-            if proof := judge_proofs(read, code, bot, places):
+            read = [
+                message
+                for mark in marks
+                for message in adapter.read_claims(mark)
+            ]
+            if claim := judge_claims(read, code, bot, places):
                 break
             sleep(_SECONDS_BETWEEN_READS)
     except ChatAppNoAnswer as error:
         return _refuse_no_answer(error)
-    if isinstance(proof, Refusal):
-        return proof
-    account = proof.account
+    if isinstance(claim, Refusal):
+        return claim
+    account = claim.account
     name = name or re.sub(r"[^a-z0-9]", "-", account.shown_name.lower())
     if refusal := _check_person_free(loaded, name, account.id):
         return refusal
-    place = next(place for place in places if place.id == proof.place_id)
+    place = next(place for place in places if place.id == claim.place_id)
     age = "unknown"
     if account.created is not None:
         age = f"{(_read_clock() - account.created).days} days"
@@ -346,7 +351,7 @@ def _check_person_free(
     Args:
         people_file: The loaded people file.
         name: The person's name.
-        account_id: The proven account's ID, or None before the proof.
+        account_id: The claimed account's ID, or None before a claim is accepted.
 
     Returns:
         A person-unique refusal, or None when both are free.

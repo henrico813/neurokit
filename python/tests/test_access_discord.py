@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from neurokit.access.discord import DiscordAdapter
-from neurokit.access.facts import AccountKind, ChatAppNoAnswer
+from neurokit.access.adapter import AccountKind, ChatAppNoAnswer
 
 TOKEN = "fake-token"
 MISSING_ACCESS = {"message": "Missing Access", "code": 50001}
@@ -89,11 +89,11 @@ def make_message(message_id, author, content, mentions=("999",), **extra):
 class TestDiscordAdapter:
     """The facts the core reads from Discord's answers."""
 
-    def test_read_proofs_maps_messages_after_mark(self, discord):
-        """Messages after the mark become proofs, oldest first.
+    def test_read_claims_maps_messages_after_mark(self, discord):
+        """Messages after the mark become claims, oldest first.
 
         A bot, a webhook or an edited message read as a person's post
-        would let a forged proof add an account. Kim's ID is Discord's
+        would let a forged claim add an account. Kim's ID is Discord's
         documented example, made on 2016-04-30.
         """
         kim = {"id": "175928847299117063", "username": "kimname"}
@@ -123,25 +123,25 @@ class TestDiscordAdapter:
         }
         adapter = connect(discord)
 
-        proofs = adapter.read_proofs(adapter.mark_newest_message("444"))
+        claims = adapter.read_claims(adapter.mark_newest_message("444"))
 
         kim_id = "175928847299117063"
         assert [
             (
-                proof.account.id,
-                proof.account.shown_name,
-                proof.account.kind,
-                proof.text,
-                proof.ordinary,
+                claim.account.id,
+                claim.account.shown_name,
+                claim.account.kind,
+                claim.text,
+                claim.ordinary,
             )
-            for proof in proofs
+            for claim in claims
         ] == [
             (kim_id, "kimname", AccountKind.PERSON, "K7QF-2MXD", False),
             (kim_id, "kimname", AccountKind.BOT, "K7QF-2MXD", True),
             (kim_id, "kimname", AccountKind.PERSON, "K7QF-2MXD", True),
             ("222", "otherbot", AccountKind.BOT, "K7QF-2MXD", True),
         ]
-        assert proofs[0].account.created == datetime(
+        assert claims[0].account.created == datetime(
             2016, 4, 30, 11, 18, 25, 796000, tzinfo=UTC
         )
 

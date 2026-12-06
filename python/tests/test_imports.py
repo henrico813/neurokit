@@ -33,11 +33,15 @@ ALLOWED = {
     # The access package imports nothing from neurokit.app, so the core
     # loads no app code.
     "access": (),
-    "access.facts": (),
-    "access.rules": ("access.facts",),
+    "access.adapter": (),
+    "access.rules": ("access.adapter",),
     "access.people_file": (),
-    "access.register": ("access.facts", "access.people_file", "access.rules"),
-    "access.discord": ("access.facts",),
+    "access.register": (
+        "access.adapter",
+        "access.people_file",
+        "access.rules",
+    ),
+    "access.discord": ("access.adapter",),
 }
 
 # cli.main imports these only inside its main function, so serve never

@@ -1,4 +1,4 @@
-"""Facts that a chat app adapter reports to the access core.
+"""The Adapter interface a chat app implements, and the facts it reports.
 
 An adapter, such as ``discord.py``, only reports what the chat app says.
 ``register.py`` and ``rules.py`` make every access decision.
@@ -56,7 +56,7 @@ class Mark:
 
 
 @dataclass(frozen=True)
-class Proof:
+class Claim:
     """A message that mentions the bot, as the chat app reports it.
 
     ``text`` leaves out the bot's mention. ``ordinary`` is False for an
@@ -120,7 +120,7 @@ class Adapter(Protocol):
         """
         ...
 
-    def read_proofs(self, mark: Mark) -> list[Proof]:
+    def read_claims(self, mark: Mark) -> list[Claim]:
         """Returns the messages after the mark that mention the bot.
 
         Args:
