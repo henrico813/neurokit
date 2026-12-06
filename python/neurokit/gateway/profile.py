@@ -54,7 +54,7 @@ class ChatAppBlock:
     ``token_env`` is the variable Hermes reads the token from, such as
     DISCORD_BOT_TOKEN, not install.toml's token_env. ``id_pattern`` is
     the regular expression each ID on it must match, whether from
-    people.toml, write-people's list or install.toml's channels_env.
+    people.toml or install.toml's channels_env.
     ``extra_keys`` maps config.yaml key paths to values for settings
     only this chat app's adapter reads.
     """

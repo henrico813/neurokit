@@ -1,5 +1,0 @@
-{
- "exit_code": 2,
- "stdout": "{\"error\":{\"code\":\"invalid-request\",\"message\":\"argument --count: invalid value \\\"1\\\\\\\"\\\": must be a number, true or false\"}}\n",
- "stderr": "neurokit run: invalid-request: argument --count: invalid value \"1\\\"\": must be a number, true or false\nusage: neurokit run <manifest> <command> [--flags]\n"
-}

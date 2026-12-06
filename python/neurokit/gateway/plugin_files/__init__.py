@@ -1,6 +1,6 @@
 """The NeuroKit plugin that Hermes loads from its plugins folder.
 
-``neurokit app-provider start`` copies this file into the profile,
+``neurokit gateway start`` copies this file into the profile,
 beside the settings.json that names the app.
 """
 

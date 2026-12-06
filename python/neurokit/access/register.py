@@ -361,7 +361,7 @@ def _check_person_free(
         return Refusal(
             "person-unique",
             f"{name!r} is taken or not a valid name; "
-            "pass --name with a free name such as sam",
+            "run neurokit auth grant with a free name such as sam",
         )
     for person in people_file.people:
         if person.id == account_id:

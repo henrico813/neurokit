@@ -24,7 +24,7 @@ Not for: keeping a secret away from the model, which
 - The script, or the functions, to wrap.
 - What the people in the chat should be able to ask for.
 - The app folder. When there is none yet, make it with
-  `neurokit app-provider init`, as `host-neurokit-app` says,
+  `neurokit init`, as `host-neurokit-app` says,
   before you add the tool to `app.toml`.
 
 ## Steps
@@ -111,9 +111,9 @@ Not for: keeping a secret away from the model, which
 - `neurokit tools` ran after the last change to a command.
 - The tool's tests pass against a real broker.
 - The app's skills folder has a skill that names each command.
-- `neurokit app-provider check <app folder>` prints
-  `no problems found in <app folder>`, or only the unset bot token
-  line, which `host-neurokit-app` fixes.
+- After the app starts, `neurokit logs` shows no problem line about
+  the tools. Lines about the bot token, the people file or the admin
+  are for `host-neurokit-app` to fix.
 
 ## References
 

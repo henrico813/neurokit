@@ -1,4 +1,4 @@
-"""Writes the Hermes profile that ``neurokit app-provider start`` runs.
+"""Writes the Hermes profile that ``neurokit gateway start`` runs.
 
 The profile is the gateway's HERMES_HOME: config.yaml, .env with the
 secrets, and the NeuroKit plugin.

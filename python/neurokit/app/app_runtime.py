@@ -1,4 +1,4 @@
-"""Runs an app for people in a chat app: ``neurokit app-provider start``.
+"""Runs an app for people in a chat app: ``neurokit gateway start``.
 
 start runs inside the Hermes container and runs Hermes's gateway as its
 child. Read ``start_app`` first, then ``_run_gateway``.
@@ -30,9 +30,12 @@ from neurokit.tools import _RefusalError, load_tool_broker
 if TYPE_CHECKING:
     from neurokit.app.server_calls import ServerTool
 
-_PROG = "neurokit app-provider start"
+_PROG = "neurokit gateway start"
 _EXIT_REFUSAL = 1
 _FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+# Hermes writes its log here, under install.toml's data_dir, rather than
+# to the container's output.
+GATEWAY_LOG = Path("hermes", "logs", "gateway.log")
 
 
 def start_app(app_dir: Path, install_path: Path | None, stderr: TextIO) -> int:
@@ -59,6 +62,9 @@ def start_app(app_dir: Path, install_path: Path | None, stderr: TextIO) -> int:
             )
         install_path = Path(install_path).expanduser()
         install = load_install_config(install_path)
+        # First, so neurokit restart's poll 3 s after the restart rarely reads
+        # the last start's Connected as line.
+        _move_gateway_log(install.data_dir / GATEWAY_LOG)
         people = load_people(install.people)
         load_app_tools(app_dir, app, os.environ)
         _check_model(install_path, install)
@@ -261,6 +267,25 @@ def _load_server_tool(
         ) from error
     except (OSError, ValueError) as error:
         raise ConfigError(f"{where}: {error}") from error
+
+
+def _move_gateway_log(log: Path) -> None:
+    """Renames the last start's gateway.log to gateway.log.1.
+
+    neurokit status then reads only this start's "Connected as" line.
+
+    Args:
+        log: The gateway.log path.
+
+    Raises:
+        ConfigError: When the file exists but cannot be renamed.
+    """
+    try:
+        log.replace(log.with_name("gateway.log.1"))
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        raise ConfigError(f"cannot move {log}: {error.strerror}") from error
 
 
 def _check_model(install_path: Path, install: InstallConfig) -> None:

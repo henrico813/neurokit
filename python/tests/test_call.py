@@ -1,10 +1,13 @@
 """Tests for call and serve_broker, mostly against the greeter test tool."""
 
 import http.server
+import json
 import os
+import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -13,6 +16,23 @@ import neurokit
 from neurokit.testing import serve_broker
 
 TESTS_DIR = Path(__file__).resolve().parent
+# swap's 100 ms deadline keeps the client's wait short. call checks
+# only the arguments, so no program or check runs.
+_DEMO_MANIFEST = """{
+  "name": "demo", "spec": 1, "broker_url_env": "DEMO_BROKER_URL",
+  "max_handlers": 1, "program": ["demo"], "check": ["true"],
+  "commands": {
+    "lookup": {"deadline_ms": 100, "max_body_bytes": 200,
+      "max_response_bytes": 100,
+      "args": {"query": {"type": "string", "max_length": 20}}},
+    "swap": {"mutating": true, "approval": true, "deadline_ms": 100,
+      "max_body_bytes": 200, "max_response_bytes": 4096,
+      "args": {"position": {"type": "integer", "min": 1, "max": 9}}}}
+}"""
+_DEMO_ARGS = {
+    "lookup": {"query": "kim"},
+    "swap": {"position": 3, "approval": "policy:test"},
+}
 
 
 @pytest.fixture(scope="module")
@@ -53,6 +73,96 @@ class _LostReplyHandler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         """Writes nothing, so only the caller under test speaks."""
+
+
+class _FakeBrokerHandler(http.server.BaseHTTPRequestHandler):
+    """Answers each POST with the answer function a test sets."""
+
+    def do_POST(self):
+        """Runs the test's answer on this request."""
+        self.answer(self)
+
+    def log_message(self, *args):
+        """Writes nothing, so only the caller under test speaks."""
+
+
+def _serve_fake_broker(tmp_path, monkeypatch, request, answer):
+    """Starts a broker that runs answer on each request.
+
+    With answer None, DEMO_BROKER_URL names a port nothing listens on.
+
+    Returns:
+        The path of a manifest for that broker, with lookup and swap.
+    """
+    path = tmp_path / "manifest.json"
+    path.write_text(_DEMO_MANIFEST, encoding="utf-8")
+    if answer is None:
+        # Nothing listens on a port that was just closed.
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        host, port = probe.getsockname()
+        probe.close()
+    else:
+        handler = type(
+            "Handler", (_FakeBrokerHandler,), {"answer": staticmethod(answer)}
+        )
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        request.addfinalizer(server.shutdown)
+        host, port = server.server_address
+    monkeypatch.setenv("DEMO_BROKER_URL", f"http://{host}:{port}")
+    return path
+
+
+def _send_json(handler, status, body):
+    """Sends status and body as a JSON reply."""
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json")
+    handler.end_headers()
+    handler.wfile.write(body.encode("utf-8"))
+
+
+def _answer_html_like_proxy(handler):
+    """Answers 502 with an HTML body, as a proxy in the way does."""
+    _send_json(handler, 502, "<html>Bad Gateway</html>")
+
+
+def _redirect_elsewhere(handler):
+    """Answers with a redirect, which the client must never follow."""
+    handler.send_response(307)
+    handler.send_header("Location", "/elsewhere")
+    handler.end_headers()
+
+
+def _answer_result_without_write(handler):
+    """Answers the mutation with a result but no write, as an old broker."""
+    _send_json(handler, 200, '{"result":"swapped"}')
+
+
+def _answer_error_without_write(handler):
+    """Answers the mutation with an error but no write, as an old broker."""
+    _send_json(
+        handler,
+        502,
+        '{"error":{"code":"provider-rejected","message":"no",'
+        '"request_id":"req-2"}}',
+    )
+
+
+def _answer_escaped_near_cap(handler):
+    r"""Answers the mutation with 4,000 ``&`` sent as six-byte escapes.
+
+    The answer fits swap's 4096-byte cap, and the broker's JSON writer
+    sends each ``&`` as ``\u0026``, so the reply holds 24,000 bytes.
+    """
+    escaped = "\\u0026" * 4000
+    _send_json(handler, 200, f'{{"result":"{escaped}","write":"verified"}}')
+
+
+def _hold_without_answer(handler):
+    """Takes the request and holds the connection past the client's wait."""
+    handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
+    time.sleep(8)
 
 
 class TestServeBroker:
@@ -168,7 +278,7 @@ class TestCall:
         A lost mutation may already have made its change, so it must
         never read as broker-unavailable, which callers retry. Only a
         connection that never opened proves nothing was sent, which
-        ``test_lost_reply_outcome_follows_connection_state`` covers for
+        ``test_call_outcome_follows_reply_and_connection`` covers for
         each way a connection ends.
         """
         server = http.server.ThreadingHTTPServer(
@@ -246,3 +356,199 @@ class TestCall:
             neurokit.call(greeter_manifest, "greet", name=float("nan"))
 
         assert raised.value.code == "invalid-request"
+
+    def test_call_waits_deadline_plus_five_seconds(
+        self, tmp_path, monkeypatch, request
+    ):
+        """``call`` gives the broker its deadline plus 5 s before giving up.
+
+        A client that gives up at the deadline invents its own
+        change-unknown before the broker's reply; one that never gives
+        up hangs its caller. swap's deadline is 100 ms, so call waits
+        5.1 s after sending.
+        """
+        path = _serve_fake_broker(
+            tmp_path, monkeypatch, request, _hold_without_answer
+        )
+
+        start = time.monotonic()
+        with pytest.raises(neurokit.Fail) as raised:
+            neurokit.call(path, "swap", **_DEMO_ARGS["swap"])
+        waited = time.monotonic() - start
+
+        assert raised.value.code == "change-unknown"
+        assert raised.value.write == "unknown"
+        assert 5.05 < waited < 6.0, f"gave up after {waited:.2f} s"
+
+    @pytest.mark.parametrize(
+        ("command", "answer", "code", "write", "reason"),
+        [
+            pytest.param(
+                "lookup",
+                None,
+                "broker-unavailable",
+                None,
+                "",
+                id="read-refused-connection",
+            ),
+            pytest.param(
+                "swap",
+                None,
+                "broker-unavailable",
+                "not-sent",
+                "",
+                id="refused-connection",
+            ),
+            pytest.param(
+                "swap",
+                _answer_html_like_proxy,
+                "change-unknown",
+                "unknown",
+                "HTTP 502 with a body that is not a reply",
+                id="html-from-proxy",
+            ),
+            pytest.param(
+                "swap",
+                _redirect_elsewhere,
+                "change-unknown",
+                "unknown",
+                "replied with a redirect",
+                id="redirect",
+            ),
+            pytest.param(
+                "swap",
+                _answer_result_without_write,
+                "change-unknown",
+                "unknown",
+                "",
+                id="result-without-write",
+            ),
+            pytest.param(
+                "swap",
+                _answer_error_without_write,
+                "change-unknown",
+                "unknown",
+                "",
+                id="error-without-write",
+            ),
+        ],
+    )
+    def test_call_outcome_follows_reply_and_connection(
+        self,
+        tmp_path,
+        monkeypatch,
+        request,
+        command,
+        answer,
+        code,
+        write,
+        reason,
+    ):
+        """A mutation reads as not sent only when the connection was refused.
+
+        A refused connection gives broker-unavailable, with write
+        not-sent for a mutation, since only it proves nothing was sent.
+        Any other unclear reply, such as a proxy's HTML page, a redirect,
+        or an old broker's reply with no write, must give change-unknown,
+        or a caller could repeat a change that was made. Where a case
+        gives a reason, the message must hold it, which shows call read
+        that reply.
+        """
+        path = _serve_fake_broker(tmp_path, monkeypatch, request, answer)
+
+        with pytest.raises(neurokit.Fail) as raised:
+            neurokit.call(path, command, **_DEMO_ARGS[command])
+
+        assert raised.value.code == code
+        assert raised.value.write == write
+        assert reason in raised.value.message
+
+    def test_call_sends_arguments_with_spec_header(
+        self, tmp_path, monkeypatch, request
+    ):
+        """``call`` posts the arguments to their route with Neurokit-Spec.
+
+        Without the spec header the broker refuses every call, and a body
+        that lost the approval label would leave the audit without it.
+        """
+        got = {}
+
+        def answer(handler):
+            """Keeps what the broker received and answers verified."""
+            got["path"] = handler.path
+            got["spec"] = handler.headers.get("Neurokit-Spec")
+            length = int(handler.headers.get("Content-Length", 0))
+            got["body"] = json.loads(handler.rfile.read(length))
+            _send_json(handler, 200, '{"result":"swapped","write":"verified"}')
+
+        path = _serve_fake_broker(tmp_path, monkeypatch, request, answer)
+
+        result = neurokit.call(path, "swap", **_DEMO_ARGS["swap"])
+
+        assert result == neurokit.Done("swapped", write=neurokit.VERIFIED)
+        assert got == {
+            "path": "/commands/swap",
+            "spec": "1",
+            "body": _DEMO_ARGS["swap"],
+        }
+
+    @pytest.mark.parametrize(
+        ("command", "args", "write", "message"),
+        [
+            pytest.param(
+                "swap2",
+                {"position": 3},
+                None,
+                'demo has no command "swap2"',
+                id="unknown-command",
+            ),
+            pytest.param(
+                "swap",
+                {"position": 3, "colour": "red"},
+                "not-sent",
+                "colour",
+                id="unknown-argument",
+            ),
+        ],
+    )
+    def test_call_refuses_bad_request_without_sending(
+        self, tmp_path, monkeypatch, request, command, args, write, message
+    ):
+        """A bad command or argument gives invalid-request, and nothing leaves.
+
+        invalid-request must mean nothing ran, so the caller fixes the
+        call instead of checking whether a change happened.
+        """
+        asked = []
+
+        def answer(handler):
+            """Notes the request and answers as if the broker ran it."""
+            asked.append(handler.path)
+            _send_json(handler, 200, '{"result":"the broker ran"}')
+
+        path = _serve_fake_broker(tmp_path, monkeypatch, request, answer)
+
+        with pytest.raises(neurokit.Fail) as raised:
+            neurokit.call(path, command, **args)
+
+        assert not asked, f"the broker got {asked}"
+        assert raised.value.code == "invalid-request"
+        assert raised.value.write == write
+        assert message in raised.value.message
+
+    def test_call_accepts_escaped_reply_near_cap(
+        self, tmp_path, monkeypatch, request
+    ):
+        """A reply whose escapes make it six times the answer cap still reads.
+
+        The broker writes each ``<``, ``>`` and ``&`` as six bytes, so a
+        client that capped the reply at the answer's own size would turn
+        a verified change into change-unknown.
+        """
+        path = _serve_fake_broker(
+            tmp_path, monkeypatch, request, _answer_escaped_near_cap
+        )
+
+        result = neurokit.call(path, "swap", **_DEMO_ARGS["swap"])
+
+        assert result == neurokit.Done("&" * 4000, write=neurokit.VERIFIED)

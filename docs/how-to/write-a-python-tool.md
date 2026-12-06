@@ -4,7 +4,7 @@ This page builds `notes`, a small tool that saves and reads short notes, from st
 
 Each command's docstring is the description the model reads in the tools file.
 
-The broker is an HTTP server, `neurokit serve`, in the tool's container.
+The broker is an HTTP server, `python -m neurokit.cli.serve`, in the tool's container.
 
 A tool has two halves. The broker side runs in the broker container, holds the tool's secrets and talks to the outside service. The caller side runs next to the assistant and holds no secrets.
 
@@ -117,7 +117,7 @@ uv run python -m neurokit manifest \
   notes manifest.json
 ```
 
-Run this again after you change a command, its arguments or a limit. In the broker container, run `neurokit serve manifest.json` from the folder that holds `notes.py`. The `python3` that serve runs needs neurokit installed, and `NOTES_DIR` must be set.
+Run this again after you change a command, its arguments or a limit. In the broker container, run `python -m neurokit.cli.serve manifest.json` from the folder that holds `notes.py`. The `python3` that serve runs needs neurokit installed, and `NOTES_DIR` must be set.
 
 ## Call it
 
@@ -170,7 +170,7 @@ A failure raises `neurokit.Fail`. Retry a change only when `error.write` is `neu
 
 ## Test it
 
-Test the tool against a real broker, not a mock, so the broker's own checks run. `serve_broker` starts `neurokit serve` on a free port and yields its URL:
+Test the tool against a real broker, not a mock, so the broker's own checks run. `serve_broker` starts `python -m neurokit.cli.serve` on a free port and yields its URL:
 
 ```python
 # test_notes.py

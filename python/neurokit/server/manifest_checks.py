@@ -847,8 +847,8 @@ def _validate_command(name: str, command: object, spec: int) -> None:
     for reserved in ("help", "h"):
         if reserved in command.args:
             raise ManifestError(
-                f"argument name {quote_like_go(reserved)} is reserved "
-                f"for neurokit run --help"
+                f"argument name {quote_like_go(reserved)} is reserved, "
+                "since neurokit 1.x's run command used it for --help"
             )
     _validate_declared_args(command.args)
 

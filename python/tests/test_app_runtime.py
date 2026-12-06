@@ -1,4 +1,4 @@
-"""Tests for ``neurokit app-provider start`` on the sample app.
+"""Tests for ``neurokit gateway start`` on the sample app.
 
 A fake ``hermes`` program, first on PATH, stands in for Hermes's
 gateway. It writes its arguments and environment to child.json in its
@@ -185,9 +185,9 @@ def _write_server_app(
 
 
 def _run_start(app_dir: Path, install: Path, capsys) -> tuple[int, str]:
-    """Runs neurokit app-provider start in process; returns code and stderr."""
+    """Runs neurokit gateway start in process; returns code and stderr."""
     code = main.main(
-        ["app-provider", "start", str(app_dir), "--install", str(install)]
+        ["gateway", "start", str(app_dir), "--install", str(install)]
     )
     return code, capsys.readouterr().err
 
@@ -578,7 +578,7 @@ class TestStart:
         install = _write_install(tmp_path)
         ready = tmp_path / "data" / "hermes" / "ready"
         env = {**os.environ, "PYTHONPATH": str(_PYTHON_DIR)}
-        args = ["app-provider", "start", str(_SAMPLE_APP), "--install"]
+        args = ["gateway", "start", str(_SAMPLE_APP), "--install"]
         start = subprocess.Popen(
             [sys.executable, "-m", "neurokit.cli", *args, str(install)],
             env=env,
@@ -616,7 +616,7 @@ class TestStart:
         code, err = _run_start(app_dir, install, capsys)
 
         assert code == 1
-        assert err.startswith("neurokit app-provider start: ")
+        assert err.startswith("neurokit gateway start: ")
         assert err.count("\n") == 1
         assert "approve: no command is named clear-notes" in err
         assert not (tmp_path / "data" / "hermes" / "child.json").exists()
@@ -760,3 +760,67 @@ class TestStart:
         assert code == 1
         assert "is not a profile neurokit wrote" in err
         assert (profile / "config.yaml").read_text() == "keep: me\n"
+
+    def test_start_moves_last_gateway_log_aside(self, tmp_path, capsys):
+        """``start`` renames the last start's gateway.log to gateway.log.1.
+
+        neurokit restart waits for a "Connected as" line in gateway.log;
+        a line left from the last start would end that wait before the
+        bot signed in again.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        _run_start(_SAMPLE_APP, install, capsys)
+        log = tmp_path / "data" / "hermes" / "logs" / "gateway.log"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("Connected as tvbot#1\n")
+
+        code, _ = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 0
+        assert not log.exists()
+        moved = log.with_name("gateway.log.1")
+        assert moved.read_text() == "Connected as tvbot#1\n"
+
+    def test_start_reads_default_install_file(self, tmp_path, capsys):
+        """Without --install, start reads the app's file under ~/.config.
+
+        init writes install.toml there and the how-to starts the app
+        without --install, so another path would refuse an admin who
+        followed it.
+        """
+        _write_fake_hermes(tmp_path)
+        folder = tmp_path / ".config" / "neurokit-apps" / "sample-app"
+        folder.mkdir(parents=True)
+        _write_install(folder)
+
+        code = main.main(["gateway", "start", str(_SAMPLE_APP)])
+
+        assert (code, capsys.readouterr().err) == (0, "")
+        assert (folder / "data" / "hermes" / "child.json").is_file()
+
+    def test_start_warns_on_large_instructions(self, tmp_path, capsys):
+        """Instructions over 8 KB get one warning naming both sizes.
+
+        The model reads them on every turn, so the admin should know the
+        cost, but a warning alone must not stop the app.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        app_dir = tmp_path / "sample-app"
+        app_dir.mkdir()
+        sample = (_SAMPLE_APP / "app.toml").read_text()
+        tools = f'"{_SAMPLE_APP.parent}/sample_tools/'
+        (app_dir / "app.toml").write_text(
+            sample.replace('"../sample_tools/', tools).replace(
+                "Keeps a short list of notes for each chat.", "a" * 9 * 1024
+            )
+        )
+
+        code, err = _run_start(app_dir, install, capsys)
+
+        assert code == 0
+        assert err.count("\n") == 1
+        assert ": warning: " in err
+        assert "9216 bytes" in err
+        assert "8192-byte limit" in err

@@ -8,13 +8,11 @@ the Go server answered at v0.1.0; the few whose error texts named Go
 types or Go flag messages record this broker's own words. A missing
 golden fails instead of skipping, so the guard never goes quiet. The
 goldens keep their request IDs, times, durations, version and addr
-set aside. The CLI cases compare one subcommand's stdout, stderr and
-exit code with goldens under ``golden/cli/``.
+set aside.
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
@@ -22,13 +20,10 @@ import signal
 import socket
 import subprocess
 import sys
-import sysconfig
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
 from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 
 import pytest
@@ -37,7 +32,6 @@ PARITY_DIR = Path(__file__).resolve().parent
 MANIFESTS = PARITY_DIR / "manifests"
 REFUSED = PARITY_DIR / "manifests-refused"
 GOLDEN_DIR = PARITY_DIR / "golden"
-CLI_GOLDEN_DIR = GOLDEN_DIR / "cli"
 TESTS_DIR = PARITY_DIR.parent
 PY_DIR = TESTS_DIR.parent
 
@@ -884,7 +878,7 @@ def python_servers() -> dict[str, Server]:
     for name in PARITY_MANIFESTS:
         running[name] = Server(
             f"python-{name}",
-            [sys.executable, "-m", "neurokit.cli", "serve"],
+            [sys.executable, "-m", "neurokit.cli.serve"],
             MANIFESTS / name,
         )
     try:
@@ -1007,7 +1001,7 @@ class TestServeStartFailures:
         folder = MANIFESTS if name in SERVE_IS_REFUSED else REFUSED
         rel = str((folder / name).relative_to(PARITY_DIR))
         python = subprocess.run(
-            [sys.executable, "-m", "neurokit.cli", "serve", rel],
+            [sys.executable, "-m", "neurokit.cli.serve", rel],
             cwd=PARITY_DIR,
             env=build_server_env(),
             capture_output=True,
@@ -1024,267 +1018,3 @@ class TestServeStartFailures:
 def mask_times(stderr: bytes) -> bytes:
     """Returns serve's stderr with each log line's time replaced."""
     return re.sub(rb'"time":"[^"]*"', b'"time":"<t>"', stderr)
-
-
-class CliBroker(Enum):
-    """Where a CLI case points the manifest's URL variable."""
-
-    LIVE = "the case's server"
-    REFUSED = "a port that was just closed"
-    DROPS_REPLY = "a listener that reads the request and hangs up"
-
-
-@dataclass(frozen=True)
-class CliCase:
-    """One CLI case: one subcommand, one manifest, and what to set aside."""
-
-    # An empty subcommand runs ``neurokit`` with no arguments.
-    subcommand: str
-    # Manifest under manifests/, or None when the case runs without one,
-    # as ``neurokit help`` may.
-    manifest: str | None
-    args: tuple[str, ...] = ()
-    broker: CliBroker = CliBroker.LIVE
-    # True replaces each error message span, because Go and Python
-    # phrase a transport failure in their own words.
-    mask_message: bool = False
-    # True sets aside the first line, which holds the version, since the
-    # saved Go answer and the installed script differ there.
-    mask_version: bool = False
-
-
-CLI_CASES: list[tuple[str, CliCase]] = [
-    (
-        "no-subcommand",
-        CliCase("", None),
-    ),
-    (
-        "run-greets",
-        CliCase("run", "greeter.json", ("greet", "--name", "Ada")),
-    ),
-    (
-        "run-refuses-an-unknown-flag",
-        CliCase("run", "greeter.json", ("greet", "--named", "Ada")),
-    ),
-    (
-        "run-refuses-a-bad-boolean",
-        CliCase("run", "basic.json", ("echo", "--text=hi", "--flag=maybe")),
-    ),
-    (
-        "run-quotes-a-bad-value",
-        CliCase("run", "basic.json", ("echo", "--text=hi", '--count=1"')),
-    ),
-    (
-        "call-unknown-command",
-        CliCase("call", "greeter.json", ("greet2", "{}")),
-    ),
-    (
-        "read-refused-connection",
-        CliCase(
-            "call",
-            "basic.json",
-            ("echo", '{"text":"hi"}'),
-            broker=CliBroker.REFUSED,
-            mask_message=True,
-        ),
-    ),
-    (
-        "mutation-refused-connection",
-        CliCase(
-            "call",
-            "greeter.json",
-            ("save-greeting", '{"text":"hi","approval":"policy:test"}'),
-            broker=CliBroker.REFUSED,
-            mask_message=True,
-        ),
-    ),
-    (
-        "mutation-reply-lost",
-        CliCase(
-            "call",
-            "greeter.json",
-            ("save-greeting", '{"text":"hi","approval":"policy:test"}'),
-            broker=CliBroker.DROPS_REPLY,
-            mask_message=True,
-        ),
-    ),
-    (
-        "help-lists-commands",
-        CliCase("help", "greeter.json", (), mask_version=True),
-    ),
-    (
-        "help-with-no-manifest",
-        CliCase("help", None, (), mask_version=True),
-    ),
-    (
-        "health-asks-readyz",
-        CliCase("health", "greeter.json", ()),
-    ),
-]
-
-
-def run_cli_case(
-    case: CliCase,
-    binary: list[str],
-    servers: dict[str, Server],
-) -> tuple[int, bytes, bytes]:
-    """Runs one CLI case and returns its exit code, stdout and stderr.
-
-    The manifest's URL variable points where ``case.broker`` says. A
-    refused port was just closed. Nothing listens on it unless another
-    program takes it in the same instant, which no test machine has
-    done, and Go's own CLI test uses the same trick.
-    """
-    manifest = MANIFESTS / case.manifest if case.manifest else None
-    env = build_server_env()
-    argv = [*binary, case.subcommand] if case.subcommand else [*binary]
-    with contextlib.ExitStack() as stack:
-        if manifest is not None:
-            argv.append(str(manifest))
-            url_env = json.loads(manifest.read_text())["broker_url_env"]
-            if case.broker is CliBroker.REFUSED:
-                probe = socket.socket()
-                probe.bind(("127.0.0.1", 0))
-                _, dead_port = probe.getsockname()
-                probe.close()
-                env[url_env] = f"http://127.0.0.1:{dead_port}"
-            elif case.broker is CliBroker.DROPS_REPLY:
-                addr = stack.enter_context(serve_without_replies())
-                env[url_env] = "http://" + addr
-            else:
-                env[url_env] = "http://" + servers[case.manifest].addr
-        finished = subprocess.run(
-            [*argv, *case.args],
-            cwd=PARITY_DIR,
-            env=env,
-            capture_output=True,
-            timeout=30,
-        )
-    return finished.returncode, finished.stdout, finished.stderr
-
-
-@contextlib.contextmanager
-def serve_without_replies() -> Iterator[str]:
-    """Yields the address of a listener that reads each request, then hangs up.
-
-    The request reaches it whole, so the client is connected when the
-    reply goes missing, which is the lost reply the outcome rules call
-    change-unknown for a mutation.
-    """
-    listener = socket.create_server(("127.0.0.1", 0))
-
-    def drop_each_reply() -> None:
-        """Reads one request per connection and closes it unanswered."""
-        while True:
-            try:
-                connection, _ = listener.accept()
-            except OSError:  # the listener was shut down
-                return
-            with connection:
-                read_one_request(connection)
-
-    thread = threading.Thread(target=drop_each_reply, daemon=True)
-    thread.start()
-    try:
-        yield "127.0.0.1:%d" % listener.getsockname()[1]
-    finally:
-        # On Linux, shutdown wakes the accept that close alone leaves
-        # blocked.
-        listener.shutdown(socket.SHUT_RDWR)
-        listener.close()
-        thread.join(timeout=5)
-
-
-def read_one_request(connection: socket.socket) -> None:
-    """Reads one HTTP request's head and its Content-Length body."""
-    data = b""
-    while b"\r\n\r\n" not in data:
-        chunk = connection.recv(65536)
-        if not chunk:
-            return
-        data += chunk
-    head, _, body = data.partition(b"\r\n\r\n")
-    found = re.search(rb"(?im)^content-length:\s*(\d+)", head)
-    length = int(found.group(1)) if found else 0
-    while len(body) < length:
-        chunk = connection.recv(65536)
-        if not chunk:
-            return
-        body += chunk
-
-
-def find_neurokit_script() -> list[str]:
-    """Returns the installed ``neurokit`` console script, by full path.
-
-    The parity cases run the script, so a wrong ``[project.scripts]``
-    entry fails here.
-    """
-    script = Path(sysconfig.get_path("scripts")) / "neurokit"
-    if not script.exists():
-        pytest.fail(
-            f"{script} is missing; run with uv run --with-editable ./python"
-        )
-    return [str(script)]
-
-
-def mask_cli(
-    case: CliCase, stdout: bytes, stderr: bytes
-) -> tuple[bytes, bytes]:
-    """Returns CLI output with the parts the versions word apart set aside."""
-    if case.mask_message:
-        stdout = _DECODER_MESSAGE.sub(
-            b'"message":"<lost>"', mask_ids_in_body(stdout)
-        )
-        stderr = re.sub(
-            rb"^(neurokit \S+: \S+: ).*$",
-            rb"\1<lost>",
-            stderr,
-            flags=re.MULTILINE,
-        )
-    if case.mask_version:
-        stdout = re.sub(
-            rb"^neurokit [^,\n]+, spec \d+",
-            b"neurokit <version>, spec 1",
-            stdout,
-            count=1,
-        )
-    return stdout, stderr
-
-
-class TestCliParity:
-    """The installed neurokit script must print, refuse and exit as saved."""
-
-    @pytest.mark.parametrize(
-        ("case_id", "case"), CLI_CASES, ids=[name for name, _ in CLI_CASES]
-    )
-    def test_golden_files_match_python_cli(
-        self,
-        python_servers: dict[str, Server],
-        case_id: str,
-        case: CliCase,
-    ) -> None:
-        """Compares the CLI's output with the saved golden.
-
-        Most goldens record how the Go binary at v0.1.0 answered, so they
-        keep guarding the CLI. A missing golden fails instead of skipping
-        so the guard never goes quiet.
-        """
-        golden_path = CLI_GOLDEN_DIR / f"{case_id}.json"
-        if not golden_path.exists():
-            pytest.fail(
-                f"{golden_path} is missing; the golden files are "
-                "committed, restore it from git"
-            )
-        golden = json.loads(golden_path.read_text(encoding="utf-8"))
-        code, stdout, stderr = run_cli_case(
-            case, find_neurokit_script(), python_servers
-        )
-        stdout, stderr = mask_cli(case, stdout, stderr)
-
-        assert code == golden["exit_code"], f"{case_id}: exit code moved"
-        assert stdout.decode("utf-8") == golden["stdout"], (
-            f"{case_id}: stdout moved\npython: {stdout!r}"
-        )
-        assert stderr.decode("utf-8") == golden["stderr"], (
-            f"{case_id}: stderr moved\npython: {stderr!r}"
-        )

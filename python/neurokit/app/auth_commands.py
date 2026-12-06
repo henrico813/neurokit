@@ -1,9 +1,10 @@
 """The ``neurokit auth`` commands, which register a bot's places and people.
 
-Read ``main`` first. Each command runs only at a terminal, so a script
-cannot pick places or answer a question for the operator. Nothing
-reloads a running bot, so a change takes effect when the gateway next
-starts.
+Read ``main`` first. Each command runs in the app's image, where
+NEUROKIT_APP names the app, and only at a terminal, so a script cannot
+pick places or answer a question for the operator. Nothing here reloads
+a running bot; the host's ``neurokit auth`` restarts the gateway after
+a change.
 """
 
 import functools
@@ -11,29 +12,20 @@ import os
 import time
 from argparse import Namespace
 from collections.abc import Callable, Sequence
-from pathlib import Path
 from typing import TextIO
 
 from neurokit.access.discord import DiscordAdapter
 from neurokit.access.people_file import PeopleFile
 from neurokit.access.register import register_person, set_places, set_role
 from neurokit.access.rules import Refusal
-from neurokit.app.config import (
-    ConfigError,
-    InstallConfig,
-    load_app_config,
-    load_install_config,
-)
+from neurokit.app.config import ConfigError, InstallConfig, load_image_install
 from neurokit.cli.flags import FlagError, FlagParser
+from neurokit.cli.operator import USAGES
 
 _EXIT_SUCCESS = 0
 _EXIT_REFUSAL = 1
 _EXIT_USAGE_ERROR = 2
-_USAGE = """usage: neurokit auth place <app folder> [--install <file>]
-       neurokit auth grant <app folder> [--name <name>] [--install <file>]
-       neurokit auth admin <app folder> <name> [--install <file>]
-Run each at a terminal. A change takes effect when the gateway next
-starts."""
+_USAGE = USAGES["auth"]
 _TAKES_EFFECT = "this takes effect when the gateway next starts"
 
 
@@ -88,7 +80,9 @@ def run_place(
     _, install, ask, tell = prepared
     result = _call_register(
         prog,
-        lambda: set_places(install.people, _make_adapter(install), ask, tell),
+        lambda: set_places(
+            install.people, make_discord_adapter(install), ask, tell
+        ),
         stderr,
     )
     if isinstance(result, int):
@@ -120,7 +114,7 @@ def run_grant(
         0 on success, 1 for a refusal, or 2 for bad arguments.
     """
     prog = "neurokit auth grant"
-    prepared = _prepare_command(prog, ["--name"], args, stdin, stdout, stderr)
+    prepared = _prepare_command(prog, ["name"], args, stdin, stdout, stderr)
     if isinstance(prepared, int):
         return prepared
     flags, install, ask, tell = prepared
@@ -128,7 +122,7 @@ def run_grant(
         prog,
         lambda: register_person(
             install.people,
-            _make_adapter(install),
+            make_discord_adapter(install),
             flags.name,
             ask,
             tell,
@@ -143,10 +137,10 @@ def run_grant(
     added = result.people[-1].name
     no_admin = ""
     if all(person.role != "admin" for person in result.people):
-        command = f"neurokit auth admin {flags.app_dir} {added}"
-        if flags.install is not None:
-            command += f" --install {flags.install}"
-        no_admin = f"; {result.bot.name} has no admin, so run {command}"
+        no_admin = (
+            f"; {result.bot.name} has no admin, so run "
+            f"neurokit auth admin {added}"
+        )
     print(
         f"{prog}: added {added} as a user{no_admin}; {_TAKES_EFFECT}",
         file=stdout,
@@ -180,7 +174,7 @@ def run_admin(
         prog,
         lambda: set_role(
             install.people,
-            _make_adapter(install),
+            make_discord_adapter(install),
             flags.name,
             "admin",
             ask,
@@ -209,14 +203,14 @@ def _prepare_command(
     tuple[Namespace, InstallConfig, Callable[[str], str], Callable[..., None]]
     | int
 ):
-    """Parses the flags, checks for a terminal and reads install.toml.
+    """Parses the words, checks for a terminal and reads install.toml.
 
     No command takes an account or place ID, so a copied ID cannot stand
     in for the posted code.
 
     Args:
         prog: The program name printed before each line.
-        extra: The command's own argument names, such as ``--name``.
+        extra: The command's own argument names, such as ``name``.
         args: The arguments after the command name.
         stdin: The operator's input, which must be a terminal.
         stdout: Where help text, lists and prompts are printed.
@@ -231,10 +225,8 @@ def _prepare_command(
         print(_USAGE, file=stdout)
         return _EXIT_SUCCESS
     parser = FlagParser(prog)
-    parser.add_argument("app_dir", metavar="<app folder>", type=Path)
-    parser.add_argument("--install", type=Path)
     for name in extra:
-        parser.add_argument(name)
+        parser.add_argument(name, metavar="<person>")
     try:
         flags = parser.parse_args(args)
     except FlagError as error:
@@ -249,12 +241,7 @@ def _prepare_command(
             stderr,
         )
     try:
-        app = load_app_config(flags.app_dir / "app.toml")
-        # The same default as app-provider's.
-        install_path = flags.install or Path(
-            "~/.config/neurokit-apps", app.name, "install.toml"
-        )
-        install = load_install_config(install_path.expanduser())
+        install = load_image_install(os.environ)
     except ConfigError as error:
         return _print_refusal(prog, str(error), stderr)
     ask = functools.partial(_ask_for_line, stdin, stdout)
@@ -293,8 +280,10 @@ def _call_register(
     return result
 
 
-def _make_adapter(install: InstallConfig) -> DiscordAdapter:
+def make_discord_adapter(install: InstallConfig) -> DiscordAdapter:
     """Builds the adapter for install.toml's one chat app.
+
+    The image's status and invite commands use it too.
 
     Args:
         install: The parsed install.toml.

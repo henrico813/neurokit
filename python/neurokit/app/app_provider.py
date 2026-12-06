@@ -1,21 +1,18 @@
-"""App provider mode, which runs an app for people in a chat app.
+"""The ``neurokit init`` and ``neurokit gateway start`` commands.
 
-It has four subcommands, ``check``, ``init``, ``start`` and
-``write-people``. Read ``main`` and ``_check_app`` first, then
-``start_app`` in ``app_runtime``.
+Read ``run_gateway_start`` and ``_check_app`` first, then ``start_app``
+in ``app_runtime``.
 """
 
 import contextlib
 import json
 import os
-import re
 from argparse import Namespace
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from neurokit.access.people_file import PeopleFileFormat
 from neurokit.app.app_runtime import start_app
 from neurokit.app.config import (
     AppConfig,
@@ -28,69 +25,22 @@ from neurokit.app.config import (
     load_app_config,
     load_install_config,
     load_people,
-    read_people_format,
+    quote_toml_string,
 )
 from neurokit.cli.flags import FlagError, FlagParser
-from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS
+from neurokit.cli.main import GATEWAY_START_USAGE, INIT_USAGE
+from neurokit.gateway.profile import CHAT_APPS
 
-_CHECK_PROG = "neurokit app-provider check"
-_INIT_PROG = "neurokit app-provider init"
-_START_PROG = "neurokit app-provider start"
-_WRITE_PEOPLE_PROG = "neurokit app-provider write-people"
-_USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
-       neurokit app-provider init <app folder> --chat-app <name>
-           --token-env <VAR> --admin-id <id> [--channel <id>]...
-           [--install <file>]
-       neurokit app-provider start <app folder> [--install <file>]
-       neurokit app-provider write-people <people file>
-           --chat-app <name> --ids-env <VAR>
-
-Sets up, checks or starts an app people use through a chat app, or
-writes its people file.
-
-In app provider mode, neurokit runs an app on Hermes, and people use
-the app through a chat app, such as Discord."""
-_CHECK_USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
-Checks the app folder's app.toml, the install.toml and the people.toml
-that file names, and prints one line per problem. Without --install it
-reads ~/.config/neurokit-apps/<app name>/install.toml. It does not
-check that Hermes is installed.
-
-In app provider mode, neurokit runs an app on Hermes, and people use
-the app through a chat app, such as Discord."""
-_INIT_USAGE = """usage: neurokit app-provider init <app folder> --chat-app <name>
-           --token-env <VAR> --admin-id <id> [--channel <id>]...
-           [--install <file>]
-Writes app.toml in the app folder, whose name becomes the app name,
-and install.toml under ~/.config/neurokit-apps/<app name>/ or at
---install; a missing app folder is created. When the host has no
-people.toml yet, writes one holding the one admin named by
---admin-id; otherwise leaves it untouched. Refuses, writing nothing,
-a bad folder name or flag value, an existing app.toml or install.toml,
-or an --install that names app.toml or people.toml, so it never
-overwrites a setup. Then runs the check and prints its lines."""
-_START_USAGE = """usage: neurokit app-provider start <app folder> [--install <file>]
-Runs inside the Hermes container. Checks the app as check does, writes
-the Hermes profile at <data_dir>/hermes, where data_dir is
-install.toml's, and runs the Hermes gateway until it stops, then exits
-with the gateway's exit code.
-
-In app provider mode, neurokit runs an app on Hermes, and people use
-the app through a chat app, such as Discord."""
-_WRITE_PEOPLE_USAGE = """usage: neurokit app-provider write-people <people file>
-           --chat-app <name> --ids-env <VAR>
-Writes the people file from the comma-separated chat app IDs that the
-variable VAR holds, such as 111,222. The first ID becomes the admin
-and the others users, each named <chat app>-<id>, such as discord-111.
-Replaces the file, so a container can run it before each start.
-Refuses an unset or empty VAR, and an ID the chat app cannot have.
-Replaces only a format 1 people file, never one that neurokit auth
-wrote or one it cannot read.
-A refused list writes nothing."""
+_INIT_PROG = "neurokit init"
+_START_PROG = "neurokit gateway start"
+_NEXT_STEPS = """The app starts once it has channels and an admin. Next, run:
+  neurokit auth place
+  neurokit auth grant <person>
+  neurokit auth admin <person>"""
 
 # The starting files init writes; the admin edits them afterwards. Each
 # value, and the chat app key in the table header, goes through
-# _quote_toml_string, because TOML rejects some raw text.
+# quote_toml_string, because TOML rejects some raw text.
 _APP_TOML = """format = 1
 name = {name}
 instructions = "Describe what this app does."
@@ -102,14 +52,7 @@ data_dir = {data_dir}
 
 [gateway.chat_apps.{chat_app}]
 token_env = {token_env}
-channels = [{channels}]
-"""
-_PEOPLE_TOML = """format = 1
-
-[[people]]
-name = "admin"
-role = "admin"
-ids = [{platform_id}]
+channels = []
 """
 
 # The model reads the instructions on every turn, so each byte costs
@@ -123,9 +66,9 @@ _EXIT_USAGE_ERROR = 2
 
 @dataclass(frozen=True)
 class _CheckReport:
-    """The lines ``neurokit app-provider check`` prints, split by kind.
+    """The lines ``neurokit gateway start`` prints first, split by kind.
 
-    The command exits 1 when ``refusals`` holds a line, and 0 otherwise,
+    Start refuses when ``refusals`` holds a line, and starts otherwise,
     even with warnings.
     """
 
@@ -137,7 +80,7 @@ def _check_app(app_dir: Path, install_path: Path | None) -> _CheckReport:
     """Returns one line per setup problem, each a refusal or a warning.
 
     Files are checked in order, and one that does not load ends the check
-    with one line naming that file. The admin fixes it and runs check
+    with one line naming that file. The admin fixes it and starts
     again. Nothing here checks that Hermes is installed.
 
     Args:
@@ -174,76 +117,15 @@ def _check_app(app_dir: Path, install_path: Path | None) -> _CheckReport:
     return _CheckReport(tuple(refusals), tuple(warnings))
 
 
-def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
-    """Runs ``neurokit app-provider <subcommand>``; returns its exit code.
-
-    A refusal returns 1, and start otherwise returns the gateway's exit
-    code. A usage mistake prints the usage on stderr and returns 2;
-    ``--help`` prints it on stdout and returns 0.
-
-    Args:
-        argv: The arguments after ``app-provider``, starting with the
-            subcommand name.
-        stdout: Where help text is printed.
-        stderr: Where refusals and usage mistakes are printed.
-
-    Returns:
-        The exit code of the subcommand.
-    """
-    args = list(argv)
-    if args[:1] == ["check"]:
-        return _run_check(args[1:], stdout, stderr)
-    if args[:1] == ["init"]:
-        return _run_init(args[1:], stdout, stderr)
-    if args[:1] == ["start"]:
-        return _run_start(args[1:], stdout, stderr)
-    if args[:1] == ["write-people"]:
-        return _run_write_people(args[1:], stdout, stderr)
-    if args[-1:] in (["-h"], ["--help"]):
-        print(_USAGE, file=stdout)
-        return _EXIT_SUCCESS
-    print(_USAGE, file=stderr)
-    return _EXIT_USAGE_ERROR
-
-
-def _run_check(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
-    """Runs ``app-provider check``; returns its exit code.
-
-    The start subcommand runs the same _check_app call before it starts the
-    app.
-
-    Args:
-        args: The arguments after ``check``.
-        stdout: Where help text and the all-clear line are printed.
-        stderr: Where refusals, warnings and usage mistakes are printed.
-
-    Returns:
-        0 when help is printed or there is no refusal, 1 for a refusal,
-        or 2 for bad arguments.
-    """
-    if args[-1:] in (["-h"], ["--help"]):
-        print(_CHECK_USAGE, file=stdout)
-        return _EXIT_SUCCESS
-    parser = FlagParser(_CHECK_PROG)
-    parser.add_argument("app_dir", metavar="<app folder>", type=Path)
-    parser.add_argument("--install", type=Path)
-    try:
-        flags = parser.parse_args(args)
-    except FlagError as error:
-        print(f"{_CHECK_PROG}: {error}", file=stderr)
-        print(_CHECK_USAGE, file=stderr)
-        return _EXIT_USAGE_ERROR
-    report = _check_app(flags.app_dir, flags.install)
-    return _print_report(_CHECK_PROG, flags.app_dir, report, stdout, stderr)
-
-
-def _run_start(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
-    """Runs ``app-provider start``; returns its exit code.
+def run_gateway_start(
+    args: Sequence[str], stdout: TextIO, stderr: TextIO
+) -> int:
+    """Runs ``neurokit gateway start``; returns its exit code.
 
     After a check with no refusal, returns the gateway's exit code.
 
     Args:
-        args: The arguments after ``start``.
+        args: The words after ``gateway start``.
         stdout: Where help text is printed.
         stderr: Where check lines and usage mistakes are printed.
 
@@ -252,7 +134,7 @@ def _run_start(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
         the gateway's exit code.
     """
     if args[-1:] in (["-h"], ["--help"]):
-        print(_START_USAGE, file=stdout)
+        print(GATEWAY_START_USAGE, file=stdout)
         return _EXIT_SUCCESS
     parser = FlagParser(_START_PROG)
     parser.add_argument("app_dir", metavar="<app folder>", type=Path)
@@ -261,7 +143,7 @@ def _run_start(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
         flags = parser.parse_args(args)
     except FlagError as error:
         print(f"{_START_PROG}: {error}", file=stderr)
-        print(_START_USAGE, file=stderr)
+        print(GATEWAY_START_USAGE, file=stderr)
         return _EXIT_USAGE_ERROR
     report = _check_app(flags.app_dir, flags.install)
     if _print_problems(_START_PROG, report, stderr):
@@ -269,120 +151,52 @@ def _run_start(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
     return start_app(flags.app_dir, flags.install, stderr)
 
 
-def _run_init(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
-    """Runs ``app-provider init``; returns its exit code.
-
-    Init writes the files first, then _init_app runs the check on them.
+def run_init(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
+    """Runs ``neurokit init``; returns its exit code.
 
     Args:
-        args: The arguments after ``init``.
-        stdout: Where help text and the kept-people line are printed.
-        stderr: Where refusals, check lines and usage mistakes are printed.
+        args: The words after ``init``.
+        stdout: Where help text and the next steps are printed.
+        stderr: Where refusals and usage mistakes are printed.
 
     Returns:
         0 for help, 2 for bad arguments, and otherwise the exit code of
         _init_app.
     """
     if args[-1:] in (["-h"], ["--help"]):
-        print(_INIT_USAGE, file=stdout)
+        print(INIT_USAGE, file=stdout)
         return _EXIT_SUCCESS
     parser = FlagParser(_INIT_PROG)
     parser.add_argument("app_dir", metavar="<app folder>", type=Path)
     parser.add_argument("--chat-app", required=True)
     parser.add_argument("--token-env", required=True)
-    parser.add_argument("--admin-id", required=True)
-    parser.add_argument("--channel", action="append", default=[])
     parser.add_argument("--install", type=Path)
     try:
         flags = parser.parse_args(args)
     except FlagError as error:
         print(f"{_INIT_PROG}: {error}", file=stderr)
-        print(_INIT_USAGE, file=stderr)
+        print(INIT_USAGE, file=stderr)
         return _EXIT_USAGE_ERROR
     return _init_app(flags, stdout, stderr)
 
 
-def _run_write_people(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
-    """Runs ``app-provider write-people``; returns its exit code.
-
-    Args:
-        args: The arguments after ``write-people``.
-        stdout: Where help text and the written-file line are printed.
-        stderr: Where refusals and usage mistakes are printed.
-
-    Returns:
-        0 for help or a written file, 1 for a refusal or a failed write,
-        or 2 for bad arguments.
-    """
-    if args[-1:] in (["-h"], ["--help"]):
-        print(_WRITE_PEOPLE_USAGE, file=stdout)
-        return _EXIT_SUCCESS
-    parser = FlagParser(_WRITE_PEOPLE_PROG)
-    parser.add_argument("people", metavar="<people file>", type=Path)
-    parser.add_argument("--chat-app", required=True)
-    parser.add_argument("--ids-env", required=True)
-    try:
-        flags = parser.parse_args(args)
-    except FlagError as error:
-        print(f"{_WRITE_PEOPLE_PROG}: {error}", file=stderr)
-        print(_WRITE_PEOPLE_USAGE, file=stderr)
-        return _EXIT_USAGE_ERROR
-    try:
-        ids = _read_listed_ids(flags.chat_app, flags.ids_env)
-    except ValueError as error:
-        print(f"{_WRITE_PEOPLE_PROG}: {error}", file=stderr)
-        return _EXIT_REFUSAL
-    people_path = flags.people.expanduser()
-    people_format = read_people_format(people_path)
-    # type() rather than ==, since True == 1 and 1.0 == 1 in Python.
-    is_typed_ids = (
-        type(people_format) is int
-        and people_format == PeopleFileFormat.TYPED_IDS
-    )
-    if people_path.exists() and not is_typed_ids:
-        print(
-            f"{_WRITE_PEOPLE_PROG}: [no-id-input] {people_path} is not a "
-            "format 1 people file, such as one neurokit auth wrote; take "
-            "write-people out of the gateway's start command",
-            file=stderr,
-        )
-        return _EXIT_REFUSAL
-    try:
-        people_path.parent.mkdir(parents=True, exist_ok=True)
-        people_path.write_text(
-            _render_people_toml(flags.chat_app, ids), encoding="utf-8"
-        )
-    except OSError as error:
-        print(
-            f"{_WRITE_PEOPLE_PROG}: cannot write {people_path}: "
-            f"{error.strerror}",
-            file=stderr,
-        )
-        return _EXIT_REFUSAL
-    print(
-        f"{_WRITE_PEOPLE_PROG}: wrote {len(ids)} people to {people_path}",
-        file=stdout,
-    )
-    return _EXIT_SUCCESS
-
-
 def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
-    """Writes the app's files, then runs the check on what it wrote.
+    """Writes app.toml and install.toml, then prints the auth steps.
 
     Refuses and writes nothing when the folder's name or a flag value is
     bad, or app.toml or install.toml already exists. A failed write removes
-    what this run created, so the same command can be run again. Returns the
-    check's exit code, so an unset token variable returns 1 after the writes.
+    what this run created, so the same command can be run again. No check
+    runs, since the app has no admin until ``neurokit auth admin``.
 
     Args:
         flags: The parsed init flags: the app folder, ``chat_app``,
-            ``token_env``, ``admin_id``, ``channel`` and ``install``.
-        stdout: Where the kept-people line and the check's lines go.
+            ``token_env`` and ``install``.
+        stdout: Where the written paths and the next steps go.
         stderr: Where refusals and write failures are printed.
 
     Returns:
-        The check's exit code, or 1 when a refusal or write failure
-        stops init.
+        0 once both files are written, or 1 when a refusal or write
+        failure stops init.
     """
     # resolve() names the real folders for "init ." and "init ..".
     app_dir = flags.app_dir.resolve()
@@ -400,8 +214,8 @@ def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
     )
     if install_path.resolve() in (app_path.resolve(), people_path.resolve()):
         print(
-            f"{_INIT_PROG}: --install {install_path} is the file init "
-            "writes app.toml or people.toml to; pick another path",
+            f"{_INIT_PROG}: --install {install_path} is app.toml or the "
+            "people file; pick another path",
             file=stderr,
         )
         return _EXIT_REFUSAL
@@ -410,20 +224,9 @@ def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
             print(f"{_INIT_PROG}: {path} already exists", file=stderr)
             return _EXIT_REFUSAL
     files = [
-        (app_path, _APP_TOML.format(name=_quote_toml_string(name))),
+        (app_path, _APP_TOML.format(name=quote_toml_string(name))),
         (install_path, _render_install_toml(flags, name)),
     ]
-    keeps_people = os.path.lexists(people_path)
-    if not keeps_people:
-        platform_id = f"{flags.chat_app}:{flags.admin_id}"
-        files.append(
-            (
-                people_path,
-                _PEOPLE_TOML.format(
-                    platform_id=_quote_toml_string(platform_id)
-                ),
-            )
-        )
     try:
         _write_new_files(files)
     except FileExistsError as error:
@@ -435,76 +238,9 @@ def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
             file=stderr,
         )
         return _EXIT_REFUSAL
-    if keeps_people:
-        print(f"{_INIT_PROG}: keeping {people_path}", file=stdout)
-    report = _check_app(app_dir, install_path)
-    return _print_report(_INIT_PROG, app_dir, report, stdout, stderr)
-
-
-def _read_listed_ids(chat_app: str, ids_env: str) -> list[str]:
-    """Returns the chat app IDs in the variable ids_env, in their order.
-
-    No message repeats the variable's value, since a mistyped name such
-    as DISCORD_TOKEN would point at a secret.
-
-    Args:
-        chat_app: The --chat-app value, such as ``discord``.
-        ids_env: The --ids-env value, the variable's name.
-
-    Returns:
-        The IDs with the spaces around each one removed.
-
-    Raises:
-        ValueError: When chat_app is not supported, ids_env is not a
-            variable name, the variable is unset or empty, or an item
-            is not a valid ID on that chat app.
-    """
-    if chat_app not in CHAT_APPS:
-        raise ValueError(
-            f"--chat-app {chat_app}: this neurokit supports "
-            f"{', '.join(CHAT_APPS)}"
-        )
-    if not is_valid_env_variable_name(ids_env):
-        raise ValueError(
-            "--ids-env is not a variable name, such as DISCORD_USER_IDS"
-        )
-    value = os.environ.get(ids_env, "")
-    if not value.strip():
-        raise ValueError(f"{ids_env} is unset or empty")
-    ids = [item.strip() for item in value.split(",")]
-    for number, chat_id in enumerate(ids, start=1):
-        if not re.fullmatch(CHAT_APP_BLOCKS[chat_app].id_pattern, chat_id):
-            raise ValueError(
-                f"{ids_env}: item {number} is not a valid {chat_app} user ID"
-            )
-    return ids
-
-
-def _render_people_toml(chat_app: str, ids: Sequence[str]) -> str:
-    """Returns people.toml with one person per ID, the first the admin.
-
-    Each person is named after the ID, such as discord-111, since the
-    list holds no names.
-
-    Args:
-        chat_app: The chat app the IDs belong to, such as ``discord``.
-        ids: The checked IDs, in their listed order.
-
-    Returns:
-        The people.toml text.
-    """
-    blocks = ["format = 1\n"]
-    for number, chat_id in enumerate(ids):
-        name = _quote_toml_string(f"{chat_app}-{chat_id}")
-        role = "admin" if number == 0 else "user"
-        platform_id = _quote_toml_string(f"{chat_app}:{chat_id}")
-        blocks.append(
-            "[[people]]\n"
-            f"name = {name}\n"
-            f'role = "{role}"\n'
-            f"ids = [{platform_id}]\n"
-        )
-    return "\n".join(blocks)
+    print(f"{_INIT_PROG}: wrote {app_path} and {install_path}", file=stdout)
+    print(_NEXT_STEPS, file=stdout)
+    return _EXIT_SUCCESS
 
 
 def _find_flag_refusal(flags: Namespace, name: str) -> str | None:
@@ -531,30 +267,7 @@ def _find_flag_refusal(flags: Namespace, name: str) -> str | None:
         )
     if not is_valid_env_variable_name(flags.token_env):
         return "--token-env is not a variable name, such as NOTES_BOT_TOKEN"
-    if not flags.admin_id:
-        return "--admin-id is empty"
-    if not _is_plain_id(flags.admin_id):
-        return "--admin-id must have no space or unprintable character"
-    if "" in flags.channel:
-        return "--channel is empty"
-    if not all(_is_plain_id(channel) for channel in flags.channel):
-        return "--channel must have no space or unprintable character"
     return None
-
-
-def _is_plain_id(value: str) -> bool:
-    """Tells whether value has no whitespace or unprintable character.
-
-    Unprintable characters include control and zero-width format
-    characters, and a lone surrogate, which no file can store.
-
-    Args:
-        value: An admin or channel ID from the command line.
-
-    Returns:
-        True when value has no such character, otherwise False.
-    """
-    return all(char.isprintable() and not char.isspace() for char in value)
 
 
 def _render_install_toml(flags: Namespace, name: str) -> str:
@@ -564,21 +277,18 @@ def _render_install_toml(flags: Namespace, name: str) -> str:
     default one.
 
     Args:
-        flags: The parsed init flags, which give the chat app, the token
-            variable and the channels.
+        flags: The parsed init flags, which give the chat app and the
+            token variable.
         name: The app name, used in the data folder's path.
 
     Returns:
         The install.toml text.
     """
     return _INSTALL_TOML.format(
-        people=_quote_toml_string(DEFAULT_PEOPLE),
-        data_dir=_quote_toml_string(f"~/.local/state/{name}"),
-        chat_app=_quote_toml_string(flags.chat_app),
-        token_env=_quote_toml_string(flags.token_env),
-        channels=", ".join(
-            _quote_toml_string(channel) for channel in flags.channel
-        ),
+        people=quote_toml_string(DEFAULT_PEOPLE),
+        data_dir=quote_toml_string(f"~/.local/state/{name}"),
+        chat_app=quote_toml_string(flags.chat_app),
+        token_env=quote_toml_string(flags.token_env),
     )
 
 
@@ -650,61 +360,6 @@ def _remove_created(files: list[Path], folders: list[Path]) -> None:
             folder.rmdir()
 
 
-def _quote_toml_string(value: str) -> str:
-    """Returns value as a TOML basic string.
-
-    TOML refuses a raw quote, backslash, control character or DEL, so
-    those are escaped; every other character, an emoji included, stays.
-
-    Args:
-        value: The text to quote.
-
-    Returns:
-        The text in double quotes, with the characters TOML refuses
-        escaped.
-    """
-    quoted = ['"']
-    for char in value:
-        code = ord(char)
-        if char in {'"', "\\"}:
-            quoted.append(f"\\{char}")
-        elif code < 0x20 or code == 0x7F:
-            quoted.append(f"\\u{code:04x}")
-        else:
-            quoted.append(char)
-    quoted.append('"')
-    return "".join(quoted)
-
-
-def _print_report(
-    prog: str,
-    app_dir: Path,
-    report: _CheckReport,
-    stdout: TextIO,
-    stderr: TextIO,
-) -> int:
-    """Prints a report's lines naming prog; returns the exit code.
-
-    The all-clear line is printed only when the report has no warnings
-    either.
-
-    Args:
-        prog: The name printed before each line.
-        app_dir: The app folder, named in the all-clear line.
-        report: The check's refusals and warnings.
-        stdout: Where the all-clear line is printed.
-        stderr: Where refusals and warnings are printed.
-
-    Returns:
-        1 when the report has a refusal, otherwise 0.
-    """
-    if _print_problems(prog, report, stderr):
-        return _EXIT_REFUSAL
-    if not report.warnings:
-        print(f"{prog}: no problems found in {app_dir}", file=stdout)
-    return _EXIT_SUCCESS
-
-
 def _print_problems(prog: str, report: _CheckReport, stderr: TextIO) -> bool:
     """Prints a report's refusals and warnings; tells whether it refused.
 
@@ -726,7 +381,7 @@ def _print_problems(prog: str, report: _CheckReport, stderr: TextIO) -> bool:
 
 
 def _resolve_default_install(name: str) -> Path:
-    """Returns the install.toml that check, init and start use by default.
+    """Returns the install.toml that init and start use by default.
 
     Each app has its own folder under ~/.config/neurokit-apps.
 

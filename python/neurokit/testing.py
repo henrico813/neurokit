@@ -1,4 +1,4 @@
-"""Runs a real neurokit serve for a tool's own tests."""
+"""Runs a real NeuroKit broker for a tool's own tests."""
 
 import contextlib
 import json
@@ -12,14 +12,14 @@ from pathlib import Path
 
 @contextlib.contextmanager
 def serve_broker(manifest, env=None):
-    """Runs ``neurokit serve`` on a free local port and yields its URL.
+    """Runs one broker on a free local port and yields its URL.
 
     Each broker gets its own port, so test runs at the same time never
-    reach each other's broker. It runs ``python -m neurokit.cli serve`` with
-    this interpreter and serves the manifest file unchanged. A test can first
-    edit the manifest's ``program`` field to run a fake handler. serve and its
-    handlers run in the current folder, so a handler can import the tool
-    from there. Set the manifest's ``broker_url_env`` variable to the URL
+    reach each other's broker. It runs ``python -m neurokit.cli.serve``
+    with this interpreter and serves the manifest file unchanged. A test
+    can first edit the manifest's ``program`` field to run a fake handler.
+    serve and its handlers run in the current folder, so a handler can
+    import the tool from there. Set the manifest's ``broker_url_env`` variable to the URL
     before calling ``neurokit.call``.
 
     Example::
@@ -45,8 +45,7 @@ def serve_broker(manifest, env=None):
                 [
                     sys.executable,
                     "-m",
-                    "neurokit.cli",
-                    "serve",
+                    "neurokit.cli.serve",
                     "--listen",
                     "127.0.0.1:0",
                     os.fspath(manifest),
@@ -73,7 +72,7 @@ def _wait_for_address(serve, log_path):
     before the test runs.
 
     Args:
-        serve: The running ``neurokit serve`` process.
+        serve: The running ``python -m neurokit.cli.serve`` process.
         log_path: The file that holds serve's stdout and stderr.
 
     Returns:
@@ -90,8 +89,6 @@ def _wait_for_address(serve, log_path):
             if line.endswith("\n") and '"msg":"serve_start"' in line:
                 return json.loads(line)["addr"]
         if serve.poll() is not None:
-            raise RuntimeError(
-                f"neurokit serve stopped: {log_path.read_text()}"
-            )
+            raise RuntimeError(f"the broker stopped: {log_path.read_text()}")
         time.sleep(0.05)
-    raise RuntimeError(f"neurokit serve did not start: {log_path.read_text()}")
+    raise RuntimeError(f"the broker did not start: {log_path.read_text()}")

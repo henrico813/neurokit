@@ -2,9 +2,11 @@
 
 neurokit is the Python package that guards the boundary between an AI assistant's command-line tools and the broker containers that hold their credentials. Each tool lists its commands in a `manifest.json`.
 
-In a broker container, `neurokit serve` checks every request against that manifest and runs the tool's handler program for it, in its own process group and under a hard deadline. On the assistant's side, the `neurokit` command and `neurokit.call` are the client: see [Calling a broker](#calling-a-broker).
+In a broker container, `python -m neurokit.cli.serve` checks every request against that manifest and runs the tool's handler program for it, in its own process group and under a hard deadline. On the assistant's side, `neurokit.call` is the client: see [Calling a broker](#calling-a-broker).
 
 `1.0.0` is neurokit's first all-Python version. [Moving from v0.1.0](#moving-from-v010) says what changed, and [Layout](#layout) lists what each part holds.
+
+In `2.0.0` the `neurokit` command looks after NeuroKit apps, and drops the broker commands. The [release notes](docs/release-notes/2.0.0.md) list each removed command, and the [CLI reference](docs/reference/cli.md) lists each command.
 
 [How a request travels](docs/explanation/request-lifecycle.md) follows one request through the broker and its handler, including what happens when the client hangs up, the deadline passes or the broker stops.
 
@@ -24,17 +26,9 @@ In a broker container, `neurokit serve` checks every request against that manife
 
 ## Calling a broker
 
-`neurokit call <manifest> <command> <json>` sends one command, with its arguments as one JSON object, to the broker at the URL in the variable that the manifest's `broker_url_env` names. A Python CLI runs it instead of making its own HTTP calls.
-
-It prints one JSON object on stdout: the broker's reply, or a body the client built. It exits 0 for a result, 1 for an error, with one line on stderr, and 2 for bad arguments, which it checks before sending anything.
+`neurokit.call(manifest, command, **arguments)` sends one command to the broker at the URL in the variable that the manifest's `broker_url_env` names. A Python CLI calls it instead of making its own HTTP calls; [Python tools](#python-tools) shows how.
 
 A mutation that gets no usable reply after connecting is `change-unknown`, because the broker may already have run it. It is `broker-unavailable` with `write: not-sent` only when the client never connected. A mutation reply whose `write` does not show whether the change happened is printed as `change-unknown` too.
-
-`neurokit run <manifest> <command> --flags` sends the same request with flags built from the manifest: `slot_id` becomes `--slot-id`, a boolean is a bare flag, and a list is a repeated flag. An object, or a list of objects or lists, needs `call`. Both print and exit the same way.
-
-`neurokit health <manifest>` asks the broker's `/readyz` and waits at most 3 s. When the URL variable is unset or empty, it asks `http://127.0.0.1:8080`, where `serve` listens inside a broker container. Its output and exit status follow `call`'s.
-
-`neurokit help <manifest>` lists the commands, and `neurokit help <manifest> <command>` lists one command's flags; `--help` after a command prints that command's flags. With no manifest, `help` prints the version and the usage line.
 
 ## Python tools
 
@@ -88,9 +82,9 @@ Any other pairing reaches the caller as `change-unknown`: a plain return value, 
 
 `neurokit tools greeter.py` writes `greeter.tools.json`, the tools file an app reads, from the same module. It also needs a `title` on each command, such as `@broker.command(title="Greet someone", ...)`, and refuses a command without one.
 
-In the broker container, `neurokit serve manifest.json` runs `python3 -m neurokit handle greeter` for each request. So `python3` must have this library installed and must be able to import `greeter`, for example from the folder `serve` starts in or through `PYTHONPATH`.
+In the broker container, `python -m neurokit.cli.serve manifest.json` runs `python3 -m neurokit handle greeter` for each request. So `python3` must have this library installed and must be able to import `greeter`, for example from the folder `serve` starts in or through `PYTHONPATH`.
 
-`serve` listens on `0.0.0.0:8080` by default. `neurokit serve --listen 127.0.0.1:9000 manifest.json` listens on another address. Port 0 takes a free port, which the `serve_start` log entry shows as `addr`.
+`serve` listens on `0.0.0.0:8080` by default. `--listen 127.0.0.1:9000` before the manifest listens on another address. Port 0 takes a free port, which the `serve_start` log entry shows as `addr`.
 
 `@broker.check` marks a function that `serve` runs once at start, such as reading a secret. If it raises, `serve` stops with the exception's last line as the reason.
 
@@ -121,40 +115,41 @@ with serve_broker("manifest.json") as url:
 
 ## App provider mode
 
-App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. `init` writes the app's setup, `check` reads it, and `start` runs the app inside the Hermes container. None of them installs Hermes.
+App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. `neurokit init` writes the app's setup, and the app's image runs it with `neurokit gateway start`. None of them installs Hermes.
 
-You need Python 3.12 or later and neurokit installed from a clone of this repository, as [Set up and check an app](docs/how-to/check-an-app.md) shows; the v1.0.0 release has no `app-provider` command.
+You need Python 3.12 or later and neurokit installed from a clone of this repository, as [Set up and check an app](docs/how-to/check-an-app.md) shows.
 
-`neurokit app-provider init <app folder> --chat-app <name> --token-env <VAR> --admin-id <id>` writes `app.toml` and `install.toml`, plus `people.toml` only if the host has none, then checks them. `neurokit app-provider check <app folder>` reads the same three files and prints one line per problem. [Set up and check an app](docs/how-to/check-an-app.md) runs init and fixes what the check reports, step by step.
+`neurokit init <app folder> --chat-app <name> --token-env <VAR>` writes `app.toml` and `install.toml`, then prints the `neurokit auth` steps the app needs before it starts. [Set up and check an app](docs/how-to/check-an-app.md) runs init and fixes what the check reports, step by step.
 
-`neurokit app-provider start <app folder>` checks the app the same way, writes Hermes's settings and runs Hermes's gateway, which connects the chat app's bot to Hermes. [Start an app in Discord](docs/how-to/start-an-app-in-discord.md) takes the sample app from a new Discord bot to a running app.
+`neurokit gateway start <app folder>` checks the app, prints one line per problem, then writes Hermes's settings and runs Hermes's gateway, which connects the chat app's bot to Hermes. [Start an app in Discord](docs/how-to/start-an-app-in-discord.md) takes the sample app from a new Discord bot to a running app.
 
-`neurokit app-provider write-people <people file> --chat-app <name> --ids-env <VAR>` writes `people.toml` from a variable's comma-separated IDs, the first as admin, and `channels_env` in `install.toml` takes the channels from a variable. `docker/gateway/Dockerfile` builds a gateway-only image on the hermes-agent image you name. [Run an app with Docker Compose](docs/how-to/run-an-app-with-compose.md) uses all three.
+`neurokit app add` saves where an app runs, on this machine or over ssh. `neurokit auth` then picks the bot's channels and its people, and `status`, `logs`, `restart` and `invite` look after the running app.
 
-`neurokit --help` lists every subcommand with one line on what it does.
+`docker/gateway/Dockerfile` builds a gateway-only image on the hermes-agent image you name. [Run an app with Docker Compose](docs/how-to/run-an-app-with-compose.md) uses them all.
+
+`neurokit --help` lists every command, and the [CLI reference](docs/reference/cli.md) gives each one's usage and an example.
 
 ## Serving tools to NeuroKit's plugin
 
 `neurokit mcp` serves tool files over HTTP from the tool's own container, so the tool's secret stays out of the app's container. It checks a token on every call and runs each call in its own process, which it kills at the call's deadline. It needs the `mcp` extra, which a clone installs until the next release.
 
-Its caller is the NeuroKit plugin in the gateway: `neurokit app-provider start` runs an app that lists such a tool, and the plugin calls its server as the asking person. [Serve a tool over MCP](docs/how-to/serve-a-tool-over-mcp.md) writes such a tool and starts its server.
+Its caller is the NeuroKit plugin in the gateway: `neurokit gateway start` runs an app that lists such a tool, and the plugin calls its server as the asking person. [Serve a tool over MCP](docs/how-to/serve-a-tool-over-mcp.md) writes such a tool and starts its server.
 
 ## Layout
 
 The distribution is `neurokit-broker`, and its command is `neurokit`. Each part owns one concern:
 
 - `python/neurokit`: the library: writes a tool's manifest, answers broker requests for a tool module through `python -m neurokit handle`, and calls a broker in process with `neurokit.call`.
-- `python/neurokit/cli`: the `neurokit` command: `app-provider`, `auth`, `serve`, `run`, `call`, `help`, `health`, `tools` and `mcp`.
+- `python/neurokit/cli`: the `neurokit` command and its command table, `python -m neurokit.cli.serve`, and `python -m neurokit.cli.reference`, which writes docs/reference/cli.md.
 - `python/neurokit/server`: the broker: routes and HTTP statuses, body and reply caps, handler slots and locks, one handler process, and the JSON log lines.
 - `python/neurokit/testing.py`: runs a real broker for a tool's own tests.
-- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit app-provider check`, `init`, `start` and `write-people`.
+- `python/neurokit/app/app_provider.py`: app provider mode: `neurokit init` and `neurokit gateway start`.
 - `python/neurokit/app/auth_commands.py`: `neurokit auth place`, `grant` and `admin`, which register a bot's places, and add each person who posts a one-time code.
 - `python/neurokit/app/app_runtime.py`: what `start` does after the check: writes the Hermes profile and runs the gateway.
 - `python/neurokit/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
 - `python/neurokit/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
 - `python/tests`: the tests; `python/tests/parity/golden/` holds each spec 1 case's saved reply and log entries. `python/tests/sample-app/` is the app the check, start and plugin tests run on.
-- `docker/gateway`: the Dockerfile of a gateway-only image, which runs one app with `start`.
-- `test/container`: runs `serve` in a tool-shaped Docker image.
+- `docker/gateway`: the Dockerfile of a gateway-only image, which runs one app with `gateway start`.
 - `.github/scripts/tag-version.sh`: tags a new version on `main`; `test/tag-version` tests it.
 
 Modules import in one direction only. `python/tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.
@@ -165,7 +160,7 @@ Modules import in one direction only. `python/tests/test_imports.py` lists what 
 
 A caller that only runs the `neurokit` command may use `uv tool install`, which keeps the library in an environment of its own. A broker container must instead install the library inside the `python3` that runs its handlers, because a handler built with the library runs as `python3 -m neurokit handle`.
 
-In the image, run `uv init --bare` and `uv add` the library, then put the environment's `bin` folder first on `PATH`. `test/container/Dockerfile` does this.
+In the image, run `uv init --bare` and `uv add` the library, then put the environment's `bin` folder first on `PATH`.
 
 Manifests and handler programs do not change. Scripts that call `run` or `serve` need two dashes on each flag, so `-listen` becomes `--listen`. A flag value that starts with `-` goes after an equals sign, as in `--name=-x`.
 
@@ -191,8 +186,6 @@ uv run --python 3.12 \
 The pytest and ruff pins follow the python job in `.github/workflows/ci.yml`, so a new release cannot change the checks. That job also pins fastmcp and pydantic; install its versions too when a test here disagrees with CI. CI runs the checks on every pull request and every push to `main`.
 
 After the checks pass on a push to `main`, the `tag` job tags `v<version>` from `python/pyproject.toml` when that tag does not exist yet. It never moves a tag. Its test needs Python 3.11 or later and runs with `sh test/tag-version/run.sh`.
-
-The container test needs Docker on Linux: `sh test/container/run.sh`. It runs `serve` in a Python image with a real handler, and checks that `serve` refuses to start without an init process, leaves no processes behind and stops quickly on `docker stop`. It prints each request's time; CI runs it as the `container` job.
 
 ## License
 

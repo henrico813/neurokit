@@ -30,6 +30,11 @@ ALLOWED = {
     ),
     "client": ("server.wire", "server.manifest_checks", "answer"),
     "cli": ("server", "client", "cli"),
+    # serve runs inside tool images, so it loads no app code.
+    "cli.serve": ("server", "cli.flags"),
+    "cli.apps_file": ("cli", "app.config"),
+    "cli.main": ("cli", "app.config"),
+    "cli.in_image": ("cli", "access", "app"),
     # The access package imports nothing from neurokit.app, so the core
     # loads no app code.
     "access": (),
@@ -44,9 +49,9 @@ ALLOWED = {
     "access.discord": ("access.adapter",),
 }
 
-# cli.main imports these only inside its main function, so serve never
-# loads the app runtime or the MCP SDK, and health never loads pydantic.
-INSIDE_MAIN_ONLY = ("app", "cli.serve", "tools")
+# cli.main imports these only inside its main function, so an operator
+# command never loads the app runtime or the MCP SDK.
+INSIDE_MAIN_ONLY = ("app", "tools")
 
 
 def find_covered_modules():
@@ -144,19 +149,3 @@ class TestImportRules:
             assert allowed_for(name, target), (
                 f"{name} imports {target} in a function"
             )
-
-    def test_cli_main_imports_serve_inside_main(self):
-        """cli.main pulls serve in from inside main, never at file level.
-
-        A file-level import would load the app runtime, which this
-        version needs no part of, into every broker start.
-        """
-        path = NEUROKIT_DIR / "cli" / "main.py"
-        outside = imports_of(path, top_level=True)
-        forbidden = [
-            target for target in outside if target in INSIDE_MAIN_ONLY
-        ]
-        assert not forbidden, f"{forbidden} must be imported inside main"
-        assert "cli.serve" in imports_of(path, top_level=False), (
-            "cli.main no longer imports serve, so serve never runs"
-        )

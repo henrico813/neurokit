@@ -1,8 +1,4 @@
-"""The argparse parser that ``run`` and ``serve`` read their flags with.
-
-``neurokit health`` never imports this module, so it never loads
-argparse.
-"""
+"""The argparse parser that neurokit's commands and serve read flags with."""
 
 import argparse
 from typing import NoReturn

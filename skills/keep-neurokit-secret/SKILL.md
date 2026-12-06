@@ -68,9 +68,8 @@ and which `host-neurokit-app` handles.
 - In `compose.yaml`, the secret's variable name, or the login folder,
   appears only under the server's service. Read the file itself, not
   `docker compose config`, which prints the values from `.env`.
-- `neurokit app-provider check <app folder>`, run with both server
-  variables set as "Check it" on the page says, names no unset
-  `server_url_env` or `server_token_env` variable.
+- After the app starts, `neurokit logs` shows no line naming an
+  unset `server_url_env` or `server_token_env` variable.
 
 ## References
 

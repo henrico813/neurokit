@@ -1,4 +1,4 @@
-# The sample app that the app-provider check tests run on.
+# The sample app that the gateway start check tests run on.
 format = 1
 name = "sample-app"
 instructions = "Keeps a short list of notes for each chat."

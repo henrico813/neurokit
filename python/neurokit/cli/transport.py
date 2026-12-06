@@ -1,0 +1,137 @@
+"""Runs docker compose for one saved app, on this machine or over ssh.
+
+Read ``compose_argv`` first. Every operator command's docker call goes
+through it, so ``neurokit app show`` prints the same words.
+"""
+
+import shlex
+import subprocess
+from collections.abc import Sequence
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# ssh gives up on an unreachable host after this long and exits 255.
+_SSH_CONNECT_TIMEOUT_S = 10
+
+
+class AppEntry(BaseModel):
+    """How to reach one app, as one ``[apps.<name>]`` table of apps.toml.
+
+    The field descriptions also fill docs/reference/cli.md.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    ssh: str | None = Field(
+        None,
+        description="ssh host that runs the app; left out for this machine",
+    )
+    compose_project: str = Field(
+        description="Docker Compose project name, passed as -p"
+    )
+    service: str = Field(description="the app's gateway service")
+    compose_files: list[str] = Field(
+        [], description="compose files on that host, each passed as -f"
+    )
+    env_file: str | None = Field(
+        None, description="env file on that host, passed as --env-file"
+    )
+
+
+class TransportError(Exception):
+    """A compose call that could not start or exited non-zero."""
+
+
+def compose_argv(
+    app: AppEntry, words: Sequence[str], tty: bool = False
+) -> list[str]:
+    """Returns the argv that runs ``docker compose <words>`` for app.
+
+    Over ssh the compose words become one quoted string, since the
+    remote shell splits them again.
+
+    Args:
+        app: The saved app.
+        words: The compose words, such as ``["restart", "gateway"]``.
+        tty: Whether ssh gives the remote command a terminal, which
+            ``neurokit auth`` needs for its questions.
+
+    Returns:
+        The argv, such as ``["ssh", "-o", "ConnectTimeout=10", "myserver",
+        "docker compose -p ai restart gateway"]``.
+    """
+    compose = ["docker", "compose", "-p", app.compose_project]
+    for path in app.compose_files:
+        compose += ["-f", path]
+    if app.env_file is not None:
+        compose += ["--env-file", app.env_file]
+    compose += words
+    if app.ssh is None:
+        return compose
+    ssh = ["ssh", "-t"] if tty else ["ssh"]
+    timeout = f"ConnectTimeout={_SSH_CONNECT_TIMEOUT_S}"
+    return [*ssh, "-o", timeout, app.ssh, shlex.join(compose)]
+
+
+class ComposeTransport:
+    """Runs compose calls for one app.
+
+    Tests pass a fake with the same two methods instead.
+    """
+
+    def __init__(self, app: AppEntry) -> None:
+        """Keeps the app whose compose project each call acts on.
+
+        Args:
+            app: The saved app.
+        """
+        self._app = app
+
+    def run(self, words: Sequence[str], tty: bool = False) -> int:
+        """Runs a compose call on this terminal and returns its exit code.
+
+        Args:
+            words: The compose words.
+            tty: Whether the remote command gets a terminal.
+
+        Returns:
+            The exit code of docker, or of ssh, which is 255 when it
+            cannot connect.
+
+        Raises:
+            TransportError: When docker or ssh cannot start.
+        """
+        argv = compose_argv(self._app, words, tty)
+        try:
+            return subprocess.run(argv, check=False).returncode
+        except OSError as error:
+            raise TransportError(
+                f"cannot run {argv[0]}: {error.strerror}"
+            ) from error
+
+    def read_output_lines(self, words: Sequence[str]) -> list[str]:
+        """Runs a compose call and returns its output lines.
+
+        Args:
+            words: The compose words.
+
+        Returns:
+            The lines the call printed on stdout.
+
+        Raises:
+            TransportError: When docker or ssh cannot start or exits
+                non-zero; the message holds its last stderr line.
+        """
+        argv = compose_argv(self._app, words)
+        try:
+            done = subprocess.run(
+                argv, capture_output=True, text=True, check=False
+            )
+        except OSError as error:
+            raise TransportError(
+                f"cannot run {argv[0]}: {error.strerror}"
+            ) from error
+        if done.returncode != 0:
+            last = (done.stderr.strip().splitlines() or ["no output"])[-1]
+            raise TransportError(f"{argv[0]} exited {done.returncode}: {last}")
+        return done.stdout.splitlines()

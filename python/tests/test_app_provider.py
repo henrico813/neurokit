@@ -1,18 +1,17 @@
-"""Tests for ``neurokit app-provider`` on the sample app.
+"""Tests for ``neurokit init`` and ``neurokit gateway start``.
 
 Each test runs with its temporary folder as its home folder, so no test
 reads the admin's own files. The check tests write their own install.toml
-and people.toml there; the init tests let init write them.
+and people.toml there and stop at start's refusal; the init tests let
+init write its files.
 """
 
 import json
-import re
-from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
-from neurokit.app.config import load_install_config, load_people
+from neurokit.app.config import load_install_config
 from neurokit.cli import main
 from neurokit.tools import build_tools_file, load_tool_broker
 
@@ -54,9 +53,12 @@ token_env = "{token_env}"
 
 
 def _run_check(app_dir: Path, install: Path, capsys) -> tuple[int, str, str]:
-    """Runs neurokit app-provider check; returns code, stdout and stderr."""
+    """Runs neurokit gateway start; returns code, stdout and stderr.
+
+    Each caller's setup has a refusal, so start never runs the gateway.
+    """
     code = main.main(
-        ["app-provider", "check", str(app_dir), "--install", str(install)]
+        ["gateway", "start", str(app_dir), "--install", str(install)]
     )
     captured = capsys.readouterr()
     return code, captured.out, captured.err
@@ -67,40 +69,20 @@ def _init_args(
     *,
     chat_app: str = "discord",
     token_env: str = "SAMPLE_BOT_TOKEN",
-    admin_id: str = "111",
-    channels: Sequence[str] = (),
     install: Path | None = None,
 ) -> list[str]:
     """The arguments of a good init run, with any one value replaced."""
     args = [
-        "app-provider",
         "init",
         str(app_dir),
         "--chat-app",
         chat_app,
         "--token-env",
         token_env,
-        "--admin-id",
-        admin_id,
     ]
-    for channel in channels:
-        args += ["--channel", channel]
     if install is not None:
         args += ["--install", str(install)]
     return args
-
-
-def _write_people_args(people: Path) -> list[str]:
-    """The arguments of write-people for Discord IDs in BOT_USER_IDS."""
-    return [
-        "app-provider",
-        "write-people",
-        str(people),
-        "--chat-app",
-        "discord",
-        "--ids-env",
-        "BOT_USER_IDS",
-    ]
 
 
 @pytest.fixture(autouse=True)
@@ -125,26 +107,9 @@ class TestAppCheck:
         code, out, err = _run_check(_SAMPLE_APP, install, capsys)
 
         assert code == 1
-        assert err.startswith("neurokit app-provider check: ")
+        assert err.startswith("neurokit gateway start: ")
         assert err.count("\n") == 1
         assert "chat app telegram has no entry" in err
-
-    def test_check_app_reads_default_install_file(self, tmp_path, capsys):
-        """Without --install, check reads the app's file in ~/.config.
-
-        The how-to runs check this way, so another path would refuse an
-        admin who followed it.
-        """
-        folder = tmp_path / ".config/neurokit-apps/sample-app"
-        folder.mkdir(parents=True)
-        _write_install(folder)
-
-        code = main.main(["app-provider", "check", str(_SAMPLE_APP)])
-        captured = capsys.readouterr()
-
-        assert code == 0
-        assert captured.err == ""
-        assert "no problems found" in captured.out
 
     def test_check_app_refuses_no_chat_apps(self, tmp_path, capsys):
         """An install.toml with no chat app table is refused.
@@ -220,33 +185,6 @@ class TestAppCheck:
         assert err.count("\n") == 1
         assert f"{tmp_path / 'people.toml'}: no admin has a discord: ID" in err
 
-    def test_large_instructions_warn_without_refusing(self, tmp_path, capsys):
-        """Instructions over 8 KB get a warning that names both sizes.
-
-        The model reads them on every turn, so the admin should know the
-        cost, but a warning alone must not stop the app.
-        """
-        app_dir = tmp_path / "app"
-        app_dir.mkdir()
-        sample = (_SAMPLE_APP / "app.toml").read_text()
-        long_text = "a" * (9 * 1024)
-        (app_dir / "app.toml").write_text(
-            re.sub(
-                r"(?m)^instructions = .*$",
-                f'instructions = "{long_text}"',
-                sample,
-            )
-        )
-        install = _write_install(tmp_path)
-
-        code, out, err = _run_check(app_dir, install, capsys)
-
-        assert code == 0
-        assert err.count("\n") == 1
-        assert ": warning: " in err
-        assert "9216 bytes" in err
-        assert "8192-byte limit" in err
-
     @pytest.mark.parametrize(
         "token_env",
         [
@@ -299,7 +237,7 @@ class TestAppCheck:
 
         assert code == 1
         assert err == (
-            f"neurokit app-provider check: {install}: tool_output_dirs: fetch"
+            f"neurokit gateway start: {install}: tool_output_dirs: fetch"
             " returns files but has no output folder, so its files cannot"
             " reach the chat\n"
         )
@@ -332,171 +270,8 @@ class TestAppCheck:
         assert "NEVER_SET_CHANNELS is unset or empty" in err
 
 
-class TestWritePeople:
-    """The command a container runs to list a bot's people before start."""
-
-    def test_first_id_admin_others_users(self, tmp_path, capsys, monkeypatch):
-        """The first listed ID is the admin and the others are users.
-
-        start refuses a chat app with no admin, and an admin role on the
-        wrong ID would hand /approvals to a friend.
-        """
-        monkeypatch.setenv("BOT_USER_IDS", "111, 222")
-        people = tmp_path / "people.toml"
-
-        code = main.main(_write_people_args(people))
-
-        assert code == 0
-        assert "wrote 2 people" in capsys.readouterr().out
-        assert {
-            platform_id: (person.name, person.role)
-            for platform_id, person in load_people(
-                people
-            ).by_platform_id.items()
-        } == {
-            "discord:111": ("discord-111", "admin"),
-            "discord:222": ("discord-222", "user"),
-        }
-
-    def test_replaces_existing_file(self, tmp_path, monkeypatch):
-        """A second run replaces the file with the new list.
-
-        A container runs it before each start, so a refusal to overwrite
-        would stop every restart, and a merge would keep removed people.
-        """
-        people = tmp_path / "people.toml"
-        monkeypatch.setenv("BOT_USER_IDS", "111,222")
-        main.main(_write_people_args(people))
-        monkeypatch.setenv("BOT_USER_IDS", "333")
-
-        code = main.main(_write_people_args(people))
-
-        assert code == 0
-        assert list(load_people(people).by_platform_id) == ["discord:333"]
-
-    @pytest.mark.parametrize(
-        "value",
-        [
-            pytest.param(None, id="unset"),
-            pytest.param("111,abc", id="not-digits"),
-        ],
-    )
-    def test_refuses_bad_ids_keeping_old_file(
-        self, value, tmp_path, capsys, monkeypatch
-    ):
-        """A bad list is refused, and the old people file stays as it was.
-
-        A file written from a bad list could drop the admin or hold an ID
-        start refuses, so the bot would not come back after a restart.
-        """
-        if value is None:
-            monkeypatch.delenv("BOT_USER_IDS", raising=False)
-        else:
-            monkeypatch.setenv("BOT_USER_IDS", value)
-        people = tmp_path / "people.toml"
-        people.write_text(_PEOPLE)
-
-        code = main.main(_write_people_args(people))
-
-        assert code == 1
-        assert capsys.readouterr().err.startswith(
-            "neurokit app-provider write-people: "
-        )
-        assert people.read_text() == _PEOPLE
-
-    def test_refuses_format_2_file_keeping_it(
-        self, tmp_path, capsys, monkeypatch
-    ):
-        """A people file that neurokit auth wrote is never replaced.
-
-        A start command that still runs write-people would otherwise wipe
-        every proven registration and bring typed IDs back at each start.
-        """
-        monkeypatch.setenv("BOT_USER_IDS", "111")
-        people = tmp_path / "people.toml"
-        people.write_text("format = 2\n")
-
-        code = main.main(_write_people_args(people))
-
-        assert code == 1
-        assert "[no-id-input]" in capsys.readouterr().err
-        assert people.read_text() == "format = 2\n"
-
-    def test_keeps_file_it_cannot_read(self, tmp_path, capsys, monkeypatch):
-        """A people file whose TOML a hand edit broke is never replaced.
-
-        Such a file may hold proven registrations, which a replacement
-        would wipe with no line in the log.
-        """
-        monkeypatch.setenv("BOT_USER_IDS", "111")
-        people = tmp_path / "people.toml"
-        people.write_text("format = 2\n[bot\n")
-
-        code = main.main(_write_people_args(people))
-
-        assert code == 1
-        assert "[no-id-input]" in capsys.readouterr().err
-        assert people.read_text() == "format = 2\n[bot\n"
-
-    def test_refusal_names_item_not_value(self, tmp_path, capsys, monkeypatch):
-        """The refusal line names the item's place, never its value.
-
-        A mistyped variable name, such as the bot token's, would
-        otherwise put the token in the container's log.
-        """
-        monkeypatch.setenv("BOT_USER_IDS", "111,sk-secret-token")
-
-        code = main.main(_write_people_args(tmp_path / "people.toml"))
-
-        err = capsys.readouterr().err
-        assert code == 1
-        assert "item 2" in err
-        assert "sk-secret-token" not in err
-
-
 class TestInit:
     """The command that writes an app's files for a chat app."""
-
-    def test_init_default_files_pass_check(self, tmp_path, capsys):
-        """``init``'s files pass a later check that names no install file.
-
-        The how-to runs init once and check after it, so files that only
-        init could find would make every admin's first check fail.
-        """
-        app_dir = tmp_path / "notes-app"
-
-        code = main.main(_init_args(app_dir))
-
-        assert code == 0
-        capsys.readouterr()
-
-        code = main.main(["app-provider", "check", str(app_dir)])
-        captured = capsys.readouterr()
-
-        assert code == 0
-        assert captured.err == ""
-        assert "no problems found" in captured.out
-
-    def test_init_keeps_existing_people_file(self, tmp_path):
-        """``init`` leaves an existing people.toml byte for byte unchanged.
-
-        The host's other apps list their people there, so overwriting the
-        file would drop every person but the one admin, unasked.
-        """
-        home_people = tmp_path / ".config/neurokit/people.toml"
-        home_people.parent.mkdir(parents=True)
-        existing = (
-            'format = 1\n\n[[people]]\nname = "first-admin"\nrole = "admin"\n'
-            'ids = ["discord:999"]\n'
-        ).encode()
-        home_people.write_bytes(existing)
-        app_dir = tmp_path / "notes-app"
-        app_dir.mkdir()
-
-        code = main.main(_init_args(app_dir))
-
-        assert code == 0
-        assert home_people.read_bytes() == existing
 
     @pytest.mark.parametrize(
         "name",
@@ -567,17 +342,6 @@ class TestInit:
             pytest.param(
                 "--chat-app", {"chat_app": "telegram"}, id="unsupported-app"
             ),
-            pytest.param("--admin-id", {"admin_id": ""}, id="empty-admin-id"),
-            pytest.param(
-                "--admin-id", {"admin_id": "1 1"}, id="spaced-admin-id"
-            ),
-            pytest.param(
-                "--admin-id", {"admin_id": "\udcff"}, id="surrogate-admin-id"
-            ),
-            pytest.param("--channel", {"channels": [""]}, id="empty-channel"),
-            pytest.param(
-                "--channel", {"channels": ["\udcff"]}, id="surrogate-channel"
-            ),
         ],
     )
     def test_init_refuses_bad_flag_writing_nothing(
@@ -587,8 +351,7 @@ class TestInit:
 
         A half-written setup whose bot cannot sign in costs the admin a
         rerun and a cleanup, so init checks every value first and names
-        the flag it refused. A lone surrogate would otherwise fail
-        halfway through a write.
+        the flag it refused.
         """
         app_dir = tmp_path / "notes-app"
         app_dir.mkdir()
@@ -627,14 +390,14 @@ class TestInit:
         assert "--token-env" in captured.err
         assert token_env not in captured.out + captured.err
 
-    def test_init_unset_token_writes_then_fails(
+    def test_init_prints_auth_steps_without_check(
         self, tmp_path, capsys, monkeypatch
     ):
-        """``init`` ends with check's exit code, so an unset variable exits 1.
+        """``init`` skips the check, writes no people file, names auth steps.
 
-        Every written file is valid, so init must write them all and
-        still exit 1 with the line naming the variable: what the admin
-        fixes is the shell, not a file.
+        A new app has no channels or admin yet, so a check here would
+        always fail; the unset token shows that none runs. The auth
+        commands write the people file, so the admin needs them next.
         """
         monkeypatch.delenv("UNSET_BOT_TOKEN", raising=False)
 
@@ -643,12 +406,12 @@ class TestInit:
         )
         captured = capsys.readouterr()
 
-        assert code == 1
-        assert "UNSET_BOT_TOKEN is unset or empty" in captured.err
+        assert code == 0
+        assert "neurokit auth admin <person>" in captured.out
         assert (tmp_path / "notes-app/app.toml").exists()
         install = tmp_path / ".config/neurokit-apps/notes-app/install.toml"
-        assert install.exists()
-        assert (tmp_path / ".config/neurokit/people.toml").exists()
+        assert load_install_config(install).people.name == "people.toml"
+        assert not (tmp_path / ".config/neurokit/people.toml").exists()
 
     def test_init_writes_install_file_at_flag(self, tmp_path):
         """--install places install.toml at the named file.
@@ -664,27 +427,6 @@ class TestInit:
         assert code == 0
         assert install.exists()
         assert not (tmp_path / ".config/neurokit-apps").exists()
-
-    def test_init_round_trips_channels_with_escapes(self, tmp_path):
-        """Channels with a quote and a backslash load as typed.
-
-        TOML refuses both of these raw, and check reads the same file back,
-        so one written wrongly would refuse an admin's own setup.
-        """
-        install = tmp_path / "install.toml"
-        channels = ["9002", 'a"b', "c\\d"]
-
-        code = main.main(
-            _init_args(
-                tmp_path / "notes-app", channels=channels, install=install
-            )
-        )
-        config = load_install_config(install)
-
-        assert code == 0
-        assert config.gateway.chat_apps["discord"].channels == frozenset(
-            channels
-        )
 
     def test_init_dot_names_app_after_folder(self, tmp_path, monkeypatch):
         """``init .`` names the app after the real folder, not after the dot.
@@ -705,15 +447,16 @@ class TestInit:
         ).exists()
 
     def test_init_failure_removes_only_new_files(self, tmp_path, capsys):
-        """A failed third write removes only the files this run made.
+        """A failed second write removes only the files this run made.
 
-        The third write, people.toml, fails because a plain file sits where
-        its folder goes. A left-over app.toml would make a rerun refuse
-        forever, and removing what the admin already had would lose it.
+        The second write, install.toml, fails because a plain file sits
+        where its folder goes. A left-over app.toml would make a rerun
+        refuse forever, and removing what the admin already had would lose
+        it.
         """
         config = tmp_path / ".config"
         config.mkdir()
-        blocker = config / "neurokit"
+        blocker = config / "neurokit-apps"
         blocker.write_text("a file, where a folder must go")
         app_dir = tmp_path / "notes-app"
 
@@ -721,9 +464,8 @@ class TestInit:
         captured = capsys.readouterr()
 
         assert code == 1
-        assert str(blocker / "people.toml") in captured.err
+        assert str(blocker / "notes-app") in captured.err
         assert not app_dir.exists()
-        assert not (config / "neurokit-apps").exists()
         assert config.is_dir()
         assert blocker.read_text() == "a file, where a folder must go"
 
@@ -760,17 +502,17 @@ tools_file = "fetch.tools.json"
         assert "tools.0: EMPTY_SERVER_TOKEN is unset or empty" in err
 
 
-class TestAppProviderUsage:
-    """The app-provider command's help and usage mistakes."""
+class TestAppProviderWords:
+    """The 1.x app-provider words, which 2.0 replaced."""
 
-    def test_app_provider_without_subcommand_exits_two(self, capsys):
-        """Without a subcommand, app-provider exits 2 with the usage line.
+    def test_app_provider_init_names_its_replacement(self, capsys):
+        """``app-provider init`` exits 2 and names ``neurokit init``.
 
-        A usage mistake exits 2, not the 1 of a refusal, so a script can
-        tell them apart, and the usage line on stderr shows the admin the flags.
+        A 1.x setup script that still runs it then fails with the new
+        command in its output, not with a bare usage line.
         """
-        assert main.main(["app-provider"]) == 2
+        assert main.main(["app-provider", "init"]) == 2
 
         captured = capsys.readouterr()
         assert captured.out == ""
-        assert captured.err.startswith("usage: neurokit app-provider check")
+        assert "replacement: neurokit init" in captured.err

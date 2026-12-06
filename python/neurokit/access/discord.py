@@ -12,6 +12,7 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from enum import IntEnum
 from http.client import HTTPException
 from typing import Any
 
@@ -35,6 +36,17 @@ _DISCORD_EPOCH_MS = 1_420_070_400_000
 # A token is printable ASCII with no space. http.client's error for any
 # other header value repeats the header, token and all.
 _TOKEN = re.compile(r"[!-~]+")
+
+
+class _OverwriteType(IntEnum):
+    """Whose rights a channel's permission overwrite sets, by Discord number.
+
+    ROLE overwrites set a role's rights, and MEMBER overwrites set one
+    member's, such as the bot's.
+    """
+
+    ROLE = 0
+    MEMBER = 1
 
 
 class DiscordAdapter:
@@ -130,6 +142,68 @@ class DiscordAdapter:
                 for message in sorted(messages, key=lambda m: int(m["id"]))
                 if any(user["id"] == bot_id for user in message["mentions"])
             ]
+
+    def get_app_id(self) -> str:
+        """Returns the ID of the Discord application that owns the bot.
+
+        An invite link names the bot by this ID.
+
+        Returns:
+            The application's ID.
+        """
+        application = self._get_json("/oauth2/applications/@me")
+        with _expect_shape():
+            return application["id"]
+
+    def list_servers(self) -> dict[str, str]:
+        """Maps each server the bot is in to its name.
+
+        Returns:
+            Each server's name by its ID, such as ``{"555": "home"}``.
+        """
+        guilds = self._get_json("/users/@me/guilds")
+        with _expect_shape():
+            return {guild["id"]: guild["name"] for guild in guilds}
+
+    def has_bot_role(self, server_id: str) -> bool:
+        """Tells whether the server has the role Discord made for the bot.
+
+        Discord makes that role when an invite asks for permissions; the
+        role's tags name the bot.
+
+        Args:
+            server_id: The server's ID.
+
+        Returns:
+            True when such a role exists, otherwise False.
+        """
+        if self._bot_id is None:
+            self.get_bot()
+        roles = self._get_json(f"/guilds/{server_id}/roles")
+        with _expect_shape():
+            return any(
+                (role.get("tags") or {}).get("bot_id") == self._bot_id
+                for role in roles
+            )
+
+    def read_bot_channel_rights(self, place_id: str) -> int:
+        """Returns the rights a channel gives the bot by its member overwrite.
+
+        Args:
+            place_id: The channel's ID.
+
+        Returns:
+            The overwrite's allow bits, or 0 when the channel has none.
+        """
+        if self._bot_id is None:
+            self.get_bot()
+        channel = self._get_json(f"/channels/{place_id}")
+        with _expect_shape():
+            for overwrite in channel["permission_overwrites"]:
+                is_member = overwrite["type"] == _OverwriteType.MEMBER
+                if is_member and overwrite["id"] == self._bot_id:
+                    return int(overwrite["allow"])
+        return 0
 
     def _get_json(self, path: str) -> Any:
         """Sends one GET request and returns Discord's JSON answer.

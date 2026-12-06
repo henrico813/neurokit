@@ -2,7 +2,7 @@
 
 This page puts a tool that holds a secret, such as a TV's key, in its own container behind `neurokit mcp`. The app reaches the tool only over HTTP with a token, so the secret never enters the agent's container, where the model works.
 
-The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. `neurokit app-provider start` then runs the app, and the NeuroKit plugin in the gateway calls the server for each of the tool's commands.
+The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. `neurokit gateway start` then runs the app, and the NeuroKit plugin in the gateway calls the server for each of the tool's commands.
 
 ## How a call travels
 
@@ -349,11 +349,7 @@ At the first start with this version, a `kit.db` that already exists in `data_di
 
 ## Check it
 
-In the Hermes container, once its neurokit has this check, run it on the app folder. Until then, run it from a clone as the Install section of [Check an app](check-an-app.md) shows, with both variables set:
-
-```sh
-neurokit app-provider check tv-app
-```
+`neurokit gateway start` runs this check each time the app starts, and a refusal stops the gateway container. `neurokit logs` shows the refusal line, and `neurokit status` shows the gateway as stopped.
 
 The check refuses an unset or empty `TV_SERVER_URL` or `TV_SERVER_TOKEN` by name, such as `tv-app/app.toml: tools.0: TV_SERVER_URL is unset or empty, so the app cannot reach its MCP server`. It does not call the server, so a clean check does not mean the server is up.
 

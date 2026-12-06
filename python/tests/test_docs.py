@@ -14,6 +14,9 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PAGES = [REPO_ROOT / "README.md"] + sorted((REPO_ROOT / "docs").rglob("*.md"))
 PAGE_IDS = [p.relative_to(REPO_ROOT).as_posix() for p in PAGES]
+# This page copies each command's --help and example, so its code lines may
+# pass 50 characters.
+HELP_COPY_PAGE = REPO_ROOT / "docs" / "reference" / "cli.md"
 
 # A bold label such as "**Ends.**" ends a sentence too.
 SENTENCE_END = re.compile(r"[.!?]\**(\s|$)")
@@ -47,7 +50,7 @@ class TestDocs:
             at = f"{page.relative_to(REPO_ROOT)}:{number}: "
             if line.startswith("```"):
                 in_code = not in_code
-            elif in_code and len(line) > 50:
+            elif in_code and len(line) > 50 and page != HELP_COPY_PAGE:
                 failures.append(
                     f"{at}code line has {len(line)} characters; limit 50"
                 )

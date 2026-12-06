@@ -46,7 +46,8 @@ class ConfigError(ValueError):
 def is_valid_app_or_person_name(name: str) -> bool:
     """Tells whether name can name an app or a person in a config file.
 
-    _check_name and app_provider both call it, so the rule is defined once.
+    _check_name, app_provider and apps_file call it, so the rule is defined
+    once.
 
     Args:
         name: The text to check.
@@ -72,6 +73,32 @@ def is_valid_env_variable_name(name: str) -> bool:
         letters, digits and underscores.
     """
     return _ENV_NAME.fullmatch(name) is not None
+
+
+def quote_toml_string(value: str) -> str:
+    """Returns value as a TOML basic string.
+
+    TOML refuses a raw quote, backslash, control character or DEL, so
+    those are escaped; every other character, an emoji included, stays.
+
+    Args:
+        value: The text to quote.
+
+    Returns:
+        The text in double quotes, with the characters TOML refuses
+        escaped.
+    """
+    quoted = ['"']
+    for char in value:
+        code = ord(char)
+        if char in {'"', "\\"}:
+            quoted.append(f"\\{char}")
+        elif code < 0x20 or code == 0x7F:
+            quoted.append(f"\\u{code:04x}")
+        else:
+            quoted.append(char)
+    quoted.append('"')
+    return "".join(quoted)
 
 
 class _StrictModel(BaseModel):
@@ -381,6 +408,35 @@ def load_install_config(path: Path) -> InstallConfig:
     )
 
 
+def load_image_install(environ: Mapping[str, str]) -> InstallConfig:
+    """Reads the install.toml of the app an image runs.
+
+    NEUROKIT_APP names the app folder. NEUROKIT_INSTALL names the
+    install file; when it is unset, the app's default one under
+    ``~/.config/neurokit-apps/<app name>/`` is read.
+
+    Args:
+        environ: The variables, such as os.environ.
+
+    Returns:
+        The parsed install.toml, with its paths made absolute.
+
+    Raises:
+        ConfigError: When NEUROKIT_APP is unset or a file does not load.
+    """
+    app_dir = environ.get("NEUROKIT_APP")
+    if not app_dir:
+        raise ConfigError(
+            "NEUROKIT_APP is unset; this command runs in an app's image, "
+            "which sets it"
+        )
+    app = load_app_config(Path(app_dir) / "app.toml")
+    install = environ.get("NEUROKIT_INSTALL") or Path(
+        "~/.config/neurokit-apps", app.name, "install.toml"
+    )
+    return load_install_config(Path(install).expanduser())
+
+
 def load_people(path: Path) -> People:
     """Reads the host's people.toml, refusing a name or ID listed twice.
 
@@ -427,8 +483,6 @@ def load_people(path: Path) -> People:
 
 def read_people_format(path: Path) -> object:
     """Returns a people file's format value, without checking the file.
-
-    write-people reads it too, so it replaces only a ``TYPED_IDS`` file.
 
     Args:
         path: The people.toml file to read.

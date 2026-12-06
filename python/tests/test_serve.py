@@ -21,8 +21,6 @@ from pathlib import Path
 import pytest
 
 import neurokit
-from neurokit.cli import main
-from neurokit.cli.main import USAGE
 from neurokit.cli.serve import (
     ServeError,
     format_addr_text,
@@ -142,7 +140,7 @@ def parse_port(url):
 
 
 def run_serve_process(manifest_path):
-    """Starts ``neurokit serve`` in its own process and returns the handle.
+    """Starts serve in its own process and returns the handle.
 
     The subprocess gets the package this test imports, so the real signal
     handlers and the real listener are the ones under test.
@@ -152,8 +150,7 @@ def run_serve_process(manifest_path):
         [
             sys.executable,
             "-m",
-            "neurokit.cli",
-            "serve",
+            "neurokit.cli.serve",
             "--listen",
             "127.0.0.1:0",
             str(manifest_path),
@@ -417,6 +414,31 @@ class TestServeCommand:
         assert "cannot read" in printed
         assert printed.count("\n") == 1
 
+    def test_serve_refuses_running_as_pid_1(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """``serve`` refuses to start as PID 1, naming the init process fix.
+
+        As PID 1 nothing cleans up finished handler processes, so a
+        container started without an init process would fill with them.
+        """
+        manifest_path = write_tool(tmp_path, TEST_MANIFEST, "")
+        monkeypatch.setattr("neurokit.cli.serve.os.getpid", lambda: 1)
+        # A taken port makes a serve that skips the refusal exit too,
+        # instead of serving until the test run times out.
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen(1)
+            port = taken.getsockname()[1]
+            code = run_serve_command(
+                ["--listen", f"127.0.0.1:{port}", str(manifest_path)]
+            )
+        printed = capsys.readouterr().err
+
+        assert code == 1
+        assert "refusing to run as PID 1" in printed
+        assert "init process" in printed
+
     def test_serve_bad_flags_exit_two(self, tmp_path):
         """A bad flag or a missing manifest argument gives exit code two.
 
@@ -430,16 +452,6 @@ class TestServeCommand:
             ["-h"],
         ):
             assert run_serve_command(args) == 2
-
-    def test_main_without_known_subcommand_prints_usage(self, capsys):
-        """A bare or unknown subcommand prints usage and exits 2.
-
-        The operator learns which commands exist, and a script reading
-        exit code 2 can tell a mistyped call from a failing subcommand.
-        """
-        for args in ([], ["frobnicate"]):
-            assert main.main(args) == 2
-            assert capsys.readouterr().err == USAGE + "\n"
 
     def test_serve_address_in_use_exits_one(self, tmp_path, capsys):
         """``serve`` exits 1 with one line when another process holds the port.

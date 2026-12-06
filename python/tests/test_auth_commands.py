@@ -79,15 +79,19 @@ def _person(name: str, role: Literal["admin", "user"]) -> PersonEntry:
     )
 
 
-def _run_auth(
-    tmp_path: Path, args: list[str], stdin: io.StringIO
-) -> tuple[int, str, str]:
-    """Runs one auth command on the sample app; returns code, out and err."""
+@pytest.fixture(autouse=True)
+def _set_image_variables(tmp_path, monkeypatch) -> None:
+    """The variables an app's image sets, naming the sample app."""
     install = tmp_path / "install.toml"
     install.write_text(_INSTALL)
+    monkeypatch.setenv("NEUROKIT_APP", str(_SAMPLE_APP))
+    monkeypatch.setenv("NEUROKIT_INSTALL", str(install))
+
+
+def _run_auth(args: list[str], stdin: io.StringIO) -> tuple[int, str, str]:
+    """Runs one auth command on the sample app; returns code, out and err."""
     stdout, stderr = io.StringIO(), io.StringIO()
-    argv = [args[0], str(_SAMPLE_APP), *args[1:], "--install", str(install)]
-    code = auth_commands.main(argv, stdin, stdout, stderr)
+    code = auth_commands.main(args, stdin, stdout, stderr)
     return code, stdout.getvalue(), stderr.getvalue()
 
 
@@ -101,7 +105,7 @@ class TestAuthCommands:
         question, so no operator would see the account before it gets
         access.
         """
-        code, _, err = _run_auth(tmp_path, ["place"], io.StringIO("1\n"))
+        code, _, err = _run_auth(["place"], io.StringIO("1\n"))
 
         assert code == 1
         assert err.startswith("neurokit auth place: [terminal-only]")
@@ -131,10 +135,10 @@ class TestAuthCommands:
         )
         monkeypatch.setenv("SAMPLE_BOT_TOKEN", "sample-token")
 
-        code, out, _ = _run_auth(tmp_path, ["grant"], _Terminal())
+        code, out, _ = _run_auth(["grant", "ana"], _Terminal())
 
         assert code == 0
-        hint = "tvbot has no admin, so run neurokit auth admin"
+        hint = "tvbot has no admin, so run neurokit auth admin ana"
         assert (hint in out) is hint_shown
 
     def test_admin_promotes_after_typed_shown_name(
@@ -150,9 +154,7 @@ class TestAuthCommands:
         people = tmp_path / "people.toml"
         people.write_text(_PEOPLE)
 
-        code, _, err = _run_auth(
-            tmp_path, ["admin", "ana"], _Terminal("ananame\n")
-        )
+        code, _, err = _run_auth(["admin", "ana"], _Terminal("ananame\n"))
 
         assert (code, err) == (0, "")
         ana = load_people(people).by_platform_id["discord:111"]

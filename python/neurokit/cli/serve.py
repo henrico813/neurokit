@@ -1,9 +1,10 @@
-"""``neurokit serve``: start one broker for one manifest, stop it cleanly.
+"""``python -m neurokit.cli.serve``: start one broker, stop it cleanly.
 
 Read ``serve_broker`` first. It loads the manifest, refuses PID 1, runs
 the check program, listens, and serves ``BrokerRoutes`` until SIGTERM or
 an interrupt. This module joins the routes to the handler runner, so
-neither imports the other.
+neither imports the other. Its messages keep the 1.x name
+``neurokit serve``, which the parity goldens record.
 """
 
 import importlib.metadata
@@ -475,3 +476,7 @@ def _read_version() -> str:
         return importlib.metadata.version("neurokit-broker")
     except importlib.metadata.PackageNotFoundError:
         return "unknown"
+
+
+if __name__ == "__main__":
+    sys.exit(run_serve_command(sys.argv[1:]))
