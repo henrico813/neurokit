@@ -18,6 +18,7 @@ from neurokit.gateway.profile import GATEWAY_LOG
 from neurokit.restart import read_image_status
 
 _CONNECTED = "Connected as "
+_COMPLETED = "completed"
 
 
 def run_on_host(
@@ -80,7 +81,8 @@ def _show_status(
         stdout: Where the status is printed.
 
     Returns:
-        0 when every service runs and the bot reached its chat, else 1.
+        0 when every service runs, or completed for a one-shot job the
+        gateway waits on, and the bot reached its chat; else 1.
 
     Raises:
         TransportError: When a compose call fails or the compose file
@@ -100,10 +102,16 @@ def _show_status(
     except KeyError as error:
         raise TransportError(f"no service {app.service} in compose") from error
     names = [app.service, *depends_on]
+    one_shots = {
+        name
+        for name, rule in depends_on.items()
+        if rule.get("condition") == "service_completed_successfully"
+    }
     found = _read_states(
         transport.read_output_lines(
             ["ps", "--all", "--format", "json", *names]
-        )
+        ),
+        one_shots,
     )
     services = {name: found.get(name, "missing") for name in names}
     image = {}
@@ -124,11 +132,13 @@ def _show_status(
             print(f"{name}  {state}", file=stdout)
         print(f"Connected as {connected or '(not yet)'}", file=stdout)
         print(f"Servers: {', '.join(servers) or '(none)'}", file=stdout)
-    is_up = all(state == "running" for state in services.values())
+    is_up = all(
+        state in ("running", _COMPLETED) for state in services.values()
+    )
     return 0 if is_up and connected else 1
 
 
-def _read_states(lines: list[str]) -> dict[str, str]:
+def _read_states(lines: list[str], one_shots: set[str]) -> dict[str, str]:
     """Maps each service to its state from ``compose ps --format json``.
 
     Newer compose prints one object per line; older compose prints one
@@ -136,6 +146,9 @@ def _read_states(lines: list[str]) -> dict[str, str]:
 
     Args:
         lines: The output lines.
+        one_shots: The services the gateway waits on to finish, such as
+            a job that makes its key. One that exited 0 reads
+            "completed", since it did its job.
 
     Returns:
         Each service's state, such as ``{"gateway": "running"}``.
@@ -145,7 +158,14 @@ def _read_states(lines: list[str]) -> dict[str, str]:
         rows = json.loads(text)
     else:
         rows = [json.loads(line) for line in lines if line.strip()]
-    return {row["Service"]: row["State"] for row in rows}
+    states = {}
+    for row in rows:
+        service, state = row["Service"], row["State"]
+        exited_ok = state == "exited" and row.get("ExitCode") == 0
+        states[service] = (
+            _COMPLETED if exited_ok and service in one_shots else state
+        )
+    return states
 
 
 def _print_status(install: InstallConfig, stdout: TextIO) -> int:

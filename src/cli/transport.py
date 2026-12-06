@@ -73,6 +73,28 @@ def compose_argv(
     return [*ssh, "-o", timeout, app.ssh, shlex.join(compose)]
 
 
+def build_image_command(
+    service: str, words: Sequence[str], tty: bool = False
+) -> list[str]:
+    """Returns the compose words that run neurokit in a new container.
+
+    The new container starts through the image's entrypoint, so the
+    command gets the secrets the gateway gets, even one the entrypoint
+    reads from a file. ``compose exec`` skips the entrypoint.
+
+    Args:
+        service: The app's gateway service.
+        words: The words after ``neurokit``, such as ``["status"]``.
+        tty: Whether the command needs a terminal, as auth's questions do.
+
+    Returns:
+        The words, such as ``["run", "--rm", "--no-deps", "-T",
+        "gateway", "neurokit", "status"]``.
+    """
+    no_tty = [] if tty else ["-T"]
+    return ["run", "--rm", "--no-deps", *no_tty, service, "neurokit", *words]
+
+
 class ComposeTransport:
     """Runs compose calls for one app.
 

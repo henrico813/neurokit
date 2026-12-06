@@ -190,4 +190,6 @@ neurokit logs -f
 
 `status` shows each service's state and the `Connected as` line once the bot reaches Discord. When `gateway start` refuses, the container stops and its last log line says why, such as `DISCORD_TOKEN is unset or empty`.
 
+`status`, `logs`, `restart` and `invite` read the bot token and the gateway's log as root in a one-off gateway container, as `auth` does. If you drop the gateway's capabilities with `cap_drop: [ALL]`, add `DAC_READ_SEARCH` back, so root there can read the log in the gateway user's folder.
+
 To move the bot to another server or channel, add the bot to the new server in Discord, then run `neurokit auth place` again and pick the new places. The people keep their registration.
