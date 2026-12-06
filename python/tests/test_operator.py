@@ -225,7 +225,7 @@ def test_restart_gives_up_after_time_limit() -> None:
         ),
     ],
 )
-def test_status_exits_zero_only_when_app_healthy(lines, expected_code) -> None:
+def test_status_exits_zero_only_when_healthy(lines, expected_code) -> None:
     """Status exits 0 only when every service runs and the bot signed in.
 
     Scripts and the operator read the exit code. A 0 for a stopped
