@@ -17,11 +17,12 @@ from typing import Literal
 from neurokit.access.facts import Adapter, Bot, ChatAppNoAnswer, Place
 from neurokit.access.people_file import (
     BotEntry,
-    FormatOneError,
     PeopleFile,
     PeopleFileError,
+    PeopleFileFormat,
     PersonEntry,
     PlaceEntry,
+    TypedIdsFileError,
     load_people_file,
     write_people_file,
 )
@@ -76,7 +77,7 @@ def set_places(
         return Refusal("place-registered", f"{bot.name} sees no places")
     tell(f"Places for {bot.name}:")
     for number, place in enumerate(places, start=1):
-        tell(f"{number}) {_describe(place)}")
+        tell(f"{number}) {_describe_place(place)}")
     question = "Type the numbers of the places to answer in, such as 1 2:"
     while True:
         words = ask(question).replace(",", " ").split()
@@ -90,7 +91,7 @@ def set_places(
         question = f"Type numbers from 1 to {len(places)}, such as 1 2:"
     picked = [places[number - 1] for number in sorted(set(numbers))]
     people_file = PeopleFile(
-        format=2,
+        format=PeopleFileFormat.REGISTERED,
         bot=BotEntry(chat_app=bot.chat_app, id=bot.id, name=bot.name),
         places=[
             PlaceEntry(**asdict(place), registered=_read_clock())
@@ -144,9 +145,9 @@ def register_person(
             return refusal
         if name and (refusal := _check_person_free(loaded, name, None)):
             return refusal
-        marks = [adapter.mark(place.id) for place in places]
+        marks = [adapter.mark_newest_message(place.id) for place in places]
         code = make_code()
-        where = " or ".join(_describe(place) for place in places)
+        where = " or ".join(_describe_place(place) for place in places)
         tell(f"Have the person post this in {where} within 10 minutes:")
         tell(f"@{bot.name} {code}")
         tell("Waiting for the proof...")
@@ -181,7 +182,7 @@ def register_person(
     tell(f"Shown name: {account.shown_name}")
     tell(f"Permanent ID: {account.id}")
     tell(f"Account age: {age}")
-    tell(f"Place: {_describe(place)}")
+    tell(f"Place: {_describe_place(place)}")
     typed = ask(f"Type the shown name to add this account as the user {name}:")
     if not is_shown_name_typed(account.shown_name, typed):
         return _MISTYPED
@@ -271,13 +272,13 @@ def _load_existing(path: Path) -> PeopleFile | Refusal | None:
 
     Returns:
         The file, None when path does not exist, or a refusal when the
-        file is in format 1 or does not load.
+        file is in the ``TYPED_IDS`` format or does not load.
     """
     if not path.exists():
         return None
     try:
         return load_people_file(path)
-    except FormatOneError:
+    except TypedIdsFileError:
         return Refusal(
             "format-1",
             f"{path} is in format 1 and may hold another bot's people; "
@@ -381,7 +382,7 @@ def _refuse_no_answer(error: ChatAppNoAnswer) -> Refusal:
     )
 
 
-def _describe(place: Place) -> str:
+def _describe_place(place: Place) -> str:
     """Returns a place as the operator reads it, such as #bots in home.
 
     Args:

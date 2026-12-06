@@ -4,6 +4,7 @@ Python's standard library makes the requests. The adapter never sleeps.
 It raises ChatAppNoAnswer with the wait Discord asked for instead.
 """
 
+import importlib.metadata
 import json
 import re
 import urllib.error
@@ -25,8 +26,6 @@ from neurokit.access.facts import (
 )
 
 _API_URL = "https://discord.com/api/v10"
-# Discord asks each bot to name itself in this User-Agent form.
-_USER_AGENT = "DiscordBot (https://github.com/henrico813/neurokit, 1)"
 # Message type 0 is a plain message, not a reply or a system message.
 _PLAIN_MESSAGE = 0
 # Channel types 0 and 5 are text and announcement channels.
@@ -56,6 +55,7 @@ class DiscordAdapter:
         self._token = token.strip()
         self._api_url = api_url
         self._bot_id: str | None = None
+        self._user_agent = _build_user_agent()
 
     def get_bot(self) -> Bot:
         """Returns the bot that owns the token.
@@ -63,7 +63,7 @@ class DiscordAdapter:
         Returns:
             The bot's Discord ID and username.
         """
-        user = self._get("/users/@me")
+        user = self._get_json("/users/@me")
         with _expect_shape():
             self._bot_id = user["id"]
             return Bot(
@@ -80,17 +80,19 @@ class DiscordAdapter:
         """
         places = []
         with _expect_shape():
-            for guild in self._get("/users/@me/guilds"):
+            for guild in self._get_json("/users/@me/guilds"):
                 server = (guild["id"], guild["name"])
-                for channel in self._get(f"/guilds/{guild['id']}/channels"):
+                for channel in self._get_json(
+                    f"/guilds/{guild['id']}/channels"
+                ):
                     if channel["type"] in _TEXT_CHANNELS:
                         places.append(
                             Place(channel["id"], channel["name"], *server)
                         )
         return places
 
-    def mark(self, place_id: str) -> Mark:
-        """Marks a channel's newest message, before the code is shown.
+    def mark_newest_message(self, place_id: str) -> Mark:
+        """Reads where a channel's messages end, before the code is shown.
 
         Args:
             place_id: The channel's ID.
@@ -99,7 +101,7 @@ class DiscordAdapter:
             A mark after the newest message, or after the channel's own
             ID when it has none, since each message ID is newer.
         """
-        newest = self._get(f"/channels/{place_id}/messages?limit=1")
+        newest = self._get_json(f"/channels/{place_id}/messages?limit=1")
         with _expect_shape():
             after = newest[0]["id"] if newest else place_id
         return Mark(place_id=place_id, after=after)
@@ -119,7 +121,7 @@ class DiscordAdapter:
             self.get_bot()
         bot_id = self._bot_id
         mention = re.compile(rf"<@!?{bot_id}>")
-        messages = self._get(
+        messages = self._get_json(
             f"/channels/{mark.place_id}/messages?after={mark.after}&limit=100"
         )
         with _expect_shape():
@@ -129,7 +131,7 @@ class DiscordAdapter:
                 if any(user["id"] == bot_id for user in message["mentions"])
             ]
 
-    def _get(self, path: str) -> Any:
+    def _get_json(self, path: str) -> Any:
         """Sends one GET request and returns Discord's JSON answer.
 
         Args:
@@ -151,7 +153,7 @@ class DiscordAdapter:
             self._api_url + path,
             headers={
                 "Authorization": f"Bot {self._token}",
-                "User-Agent": _USER_AGENT,
+                "User-Agent": self._user_agent,
             },
         )
         try:
@@ -164,6 +166,19 @@ class DiscordAdapter:
             raise ChatAppNoAnswer(
                 f"no answer from Discord: {error}"
             ) from error
+
+
+def _build_user_agent() -> str:
+    """Returns the User-Agent Discord asks each bot to send.
+
+    Discord's form is ``DiscordBot (<url>, <version>)``. The package name
+    stands in for the URL, so the code holds no repository address.
+    """
+    try:
+        version = importlib.metadata.version("neurokit-broker")
+    except importlib.metadata.PackageNotFoundError:
+        version = "unknown"
+    return f"DiscordBot (neurokit-broker, {version})"
 
 
 @contextmanager

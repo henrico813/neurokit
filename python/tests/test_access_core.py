@@ -122,7 +122,7 @@ class FakeChatApp:
         """Returns the two channels of the fake server."""
         return [BOTS, ALERTS]
 
-    def mark(self, place_id):
+    def mark_newest_message(self, place_id):
         """Marks the end of the message list."""
         return Mark(place_id=place_id, after=str(len(self.messages)))
 

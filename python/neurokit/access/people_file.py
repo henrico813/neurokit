@@ -1,4 +1,4 @@
-"""The format 2 people file, which ties one bot to its places and people.
+"""The registered people file, which ties one bot to its places and people.
 
 ``load_people_file`` reads it and ``write_people_file`` replaces it
 whole. This module imports nothing from ``neurokit.app``.
@@ -9,18 +9,33 @@ import os
 import tempfile
 import tomllib
 from datetime import UTC, datetime
+from enum import IntEnum
 from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 
+class PeopleFileFormat(IntEnum):
+    """The number on a people file's ``format`` line.
+
+    A file with no ``format`` line is ``TYPED_IDS``.
+    """
+
+    # The older file, a list of people and their chat app IDs with no bot
+    # or places, so it may hold another bot's people.
+    TYPED_IDS = 1
+    # This module's file, with one bot, its places, and each person who
+    # posted a code from their own account.
+    REGISTERED = 2
+
+
 class PeopleFileError(ValueError):
     """A people file that does not load; the message starts with its path."""
 
 
-class FormatOneError(PeopleFileError):
-    """A people file in format 1, which names no bot and no places."""
+class TypedIdsFileError(PeopleFileError):
+    """A people file in the ``TYPED_IDS`` format, which names no bot."""
 
 
 class _PeopleModel(BaseModel):
@@ -62,12 +77,12 @@ class PersonEntry(_PeopleModel):
 
 
 class PeopleFile(_PeopleModel):
-    """Format 2 data; a person name or account ID listed twice is refused.
+    """A ``REGISTERED`` people file; a name or ID listed twice is refused.
 
     The first ``auth place`` writes a file with no people yet.
     """
 
-    format: Literal[2]
+    format: Literal[PeopleFileFormat.REGISTERED]
     bot: BotEntry
     places: list[PlaceEntry] = []
     people: list[PersonEntry] = []
@@ -90,10 +105,7 @@ class PeopleFile(_PeopleModel):
 
 
 def load_people_file(path: Path) -> PeopleFile:
-    """Loads and checks a format 2 people file.
-
-    A file with no ``format`` line counts as format 1, as
-    ``neurokit.app.config`` reads it.
+    """Loads and checks a ``REGISTERED`` people file.
 
     Args:
         path: The people.toml file to read.
@@ -102,7 +114,7 @@ def load_people_file(path: Path) -> PeopleFile:
         The checked file.
 
     Raises:
-        FormatOneError: When the file is in format 1.
+        TypedIdsFileError: When the file is in the ``TYPED_IDS`` format.
         PeopleFileError: When the file cannot be read, is not TOML, has
             another format or fails a check, such as an unknown field.
     """
@@ -110,11 +122,11 @@ def load_people_file(path: Path) -> PeopleFile:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise PeopleFileError(f"{path}: cannot load: {error}") from error
-    found = data.get("format", 1)
+    found = data.get("format", PeopleFileFormat.TYPED_IDS.value)
     # type() rather than ==, since True == 1 in Python.
-    if type(found) is int and found == 1:
-        raise FormatOneError(f"{path}: format is 1")
-    if type(found) is not int or found != 2:
+    if type(found) is int and found == PeopleFileFormat.TYPED_IDS:
+        raise TypedIdsFileError(f"{path}: format is 1")
+    if type(found) is not int or found != PeopleFileFormat.REGISTERED:
         raise PeopleFileError(
             f"{path}: format is {found!r}; this neurokit reads format 2"
         )
@@ -144,7 +156,7 @@ def write_people_file(path: Path, people_file: PeopleFile) -> None:
     entries = [("[bot]", people_file.bot)]
     entries += [("[[places]]", place) for place in people_file.places]
     entries += [("[[people]]", person) for person in people_file.people]
-    lines = ["format = 2"]
+    lines = [f"format = {PeopleFileFormat.REGISTERED.value}"]
     for table, entry in entries:
         lines += ["", table, *_render_fields(entry)]
     path.parent.mkdir(parents=True, exist_ok=True)

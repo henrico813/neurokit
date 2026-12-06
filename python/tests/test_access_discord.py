@@ -123,7 +123,7 @@ class TestDiscordAdapter:
         }
         adapter = connect(discord)
 
-        proofs = adapter.read_proofs(adapter.mark("444"))
+        proofs = adapter.read_proofs(adapter.mark_newest_message("444"))
 
         kim_id = "175928847299117063"
         assert [

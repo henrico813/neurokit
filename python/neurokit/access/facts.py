@@ -109,8 +109,8 @@ class Adapter(Protocol):
         """
         ...
 
-    def mark(self, place_id: str) -> Mark:
-        """Marks the place's newest message, before the code is shown.
+    def mark_newest_message(self, place_id: str) -> Mark:
+        """Reads where the place's messages end, before the code is shown.
 
         Args:
             place_id: The place to mark.
