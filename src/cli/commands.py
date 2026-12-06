@@ -178,8 +178,7 @@ COMMANDS = (
         "mcp",
         CommandGroup.INTERNAL,
         "serve tool files over HTTP",
-        "usage: neurokit mcp --port <n> --token-env <VAR> [--host <addr>]\n"
-        "           <tool file>...",
+        MCP_USAGE,
         "neurokit mcp --port 8080 --token-env MCP_TOKEN fetch.tools.json",
     ),
     Command(

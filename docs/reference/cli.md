@@ -180,8 +180,7 @@ neurokit gateway start /opt/app --install /opt/app/install.toml
 Serve tool files over HTTP.
 
 ```text
-usage: neurokit mcp --port <n> --token-env <VAR> [--host <addr>]
-           <tool file>...
+usage: neurokit mcp --port <n> --token-env <VAR> [--host <addr>] [--output-dir <folder>] <tool file>...
 ```
 
 Example:

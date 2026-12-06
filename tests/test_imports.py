@@ -1,7 +1,8 @@
-"""Import cases shared with the Go broker's ``internal/imports_test.go``.
+"""Checks which neurokit modules each module under src/ may import.
 
-The broker's packages import in one direction, and every module's place
-is decided on purpose.
+``ALLOWED`` has one row for every module, so a new module fails until
+its place is decided. The README's Layout section gives the reason for
+each folder.
 """
 
 import ast
@@ -10,94 +11,163 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-NEUROKIT_DIR = REPO_ROOT / "src"
+SRC_DIR = REPO_ROOT / "src"
 
-# Each module and the neurokit modules it may import. A module under the
-# covered packages with no row fails the test, so its place is decided on
-# purpose.
+# What a tool author's code loads, with no command, app or gateway code.
+CORE = ("answer", "context", "manifest", "tool")
+# What a command on the operator's machine may load at file level, so
+# ``neurokit --help`` needs no app runtime and no MCP SDK.
+HOST = (
+    "access.*",
+    "app.apps_file",
+    "app.config",
+    "cli.commands",
+    "cli.flags",
+    "cli.transport",
+    "gateway.profile",
+)
+# What runs an app's commands. It never imports cli, gateway or mcp,
+# nor the ``neurokit app`` sub-commands beside it.
+RUNTIME = (
+    *CORE,
+    "access.*",
+    "app.app_tools",
+    "app.approvals",
+    "app.calls",
+    "app.config",
+    "app.mcp_server",
+    "app.people",
+    "app.server_calls",
+    "app.state",
+    "server.*",
+    "tools",
+)
+# What the running gateway loads. Only gateway.start reads flags.
+GATEWAY = (
+    *RUNTIME,
+    "gateway.asker",
+    "gateway.files",
+    "gateway.hooks",
+    "gateway.profile",
+)
+
+# Each module and the neurokit modules it may import; ``pkg.*`` allows
+# every module of pkg. A package's name is its ``__init__.py``, and
+# ``__init__`` is src/__init__.py.
 ALLOWED = {
+    "__init__": ("answer", "context", "tool"),
+    "__main__": (*CORE, "app.state", "tools"),
+    "answer": (),
+    "context": (),
+    "manifest": ("context",),
+    "tool": (),
+    "tools": ("cli.commands", "manifest", "tool"),
     "server": (),
-    "server.wire": (),
-    "server.manifest_checks": ("server.wire",),
-    "server.limits": (),
     "server.audit": (),
+    "server.limits": (),
+    "server.manifest_checks": ("server.wire",),
+    "server.routes": ("server.manifest_checks", "server.wire"),
     "server.runner": ("server.audit",),
-    "server.routes": (
-        "server.wire",
-        "server.manifest_checks",
-        "server.limits",
-        "server.audit",
-    ),
-    "cli": ("server", "cli"),
+    "server.wire": (),
+    "access": (),
+    "access.adapter": (),
+    "access.discord": ("access.adapter",),
+    "access.people_file": (),
+    "access.register": ("access.*",),
+    "access.rules": ("access.adapter",),
+    "cli": (),
+    "cli.__main__": ("cli.main",),
     "cli.commands": (),
     "cli.flags": (),
     "cli.transport": (),
-    "cli.reference": ("cli.commands", "cli.transport", "app.apps_file"),
-    # The host commands and the access package, never the app runtime.
+    "cli.reference": ("app.apps_file", "cli.commands", "cli.transport"),
     "cli.main": (
-        "cli",
-        "access",
-        "app.config",
-        "app.apps_file",
+        *HOST,
         "app.add",
-        "app.list",
-        "app.show",
-        "app.rm",
         "app.default",
-        "auth",
-        "status",
+        "app.list",
+        "app.rm",
+        "app.show",
+        "auth.command",
+        "invite",
         "logs",
         "restart",
-        "invite",
+        "status",
     ),
-    # The access package imports nothing from neurokit.app, so the core
-    # loads no app code.
-    "access": (),
-    "access.adapter": (),
-    "access.rules": ("access.adapter",),
-    "access.people_file": (),
-    "access.register": (
-        "access.adapter",
-        "access.people_file",
-        "access.rules",
+    "status": (*HOST, "auth.command", "restart"),
+    "logs": HOST,
+    "restart": HOST,
+    "invite": (*HOST, "auth.command"),
+    "auth": (),
+    "auth.command": (*HOST, "restart"),
+    "auth.place": (*HOST, "auth.command"),
+    "auth.grant": (*HOST, "auth.command"),
+    "auth.admin": (*HOST, "auth.command"),
+    "app": (),
+    "app.add": HOST,
+    "app.list": HOST,
+    "app.show": HOST,
+    "app.rm": HOST,
+    "app.default": HOST,
+    "app.apps_file": ("app.config", "cli.transport"),
+    "init": HOST,
+    "mcp": (*RUNTIME, "cli.commands", "cli.flags"),
+    "app.app_tools": RUNTIME,
+    "app.approvals": RUNTIME,
+    "app.calls": RUNTIME,
+    "app.config": ("access.*",),
+    "app.mcp_server": RUNTIME,
+    "app.people": RUNTIME,
+    "app.server_calls": RUNTIME,
+    "app.state": RUNTIME,
+    "gateway": (),
+    "gateway.asker": GATEWAY,
+    "gateway.files": GATEWAY,
+    "gateway.hooks": GATEWAY,
+    "gateway.plugin": GATEWAY,
+    "gateway.plugin_files": (),
+    "gateway.profile": (),
+    "gateway.profile_writer": ("app.config", "gateway.profile"),
+    "gateway.start": (
+        *HOST,
+        "app.app_tools",
+        "gateway.profile_writer",
     ),
-    "access.discord": ("access.adapter",),
 }
 
-# cli.main imports these only inside its main function, so an operator
-# command never loads the app runtime or the MCP SDK.
-INSIDE_MAIN_ONLY = ("init", "gateway", "mcp", "tools")
+# What a module may import only inside a function, on top of its row.
+# cli.main loads init, the gateway, mcp and tools only when they run.
+INSIDE_FUNCTIONS = {
+    "answer": ("manifest",),
+    "auth.command": ("auth.admin", "auth.grant", "auth.place"),
+    "cli.main": ("gateway.start", "init", "mcp", "tools"),
+    "gateway.plugin_files": ("gateway.plugin",),
+}
 
 
-def find_covered_modules():
-    """Returns every covered module as a dotted name plus its path."""
-    modules = []
-    for sub in ("server", "cli", "access"):
-        folder = NEUROKIT_DIR / sub
-        for path in sorted(folder.glob("*.py")):
-            name = f"{sub}.{path.stem}" if path.stem != "__init__" else sub
-            modules.append((name, path))
+def find_modules():
+    """Returns every module under src/ by its name without ``neurokit.``."""
+    modules = {}
+    for path in sorted(SRC_DIR.rglob("*.py")):
+        parts = list(path.relative_to(SRC_DIR).with_suffix("").parts)
+        if parts[-1] == "__init__" and len(parts) > 1:
+            parts = parts[:-1]
+        modules[".".join(parts)] = path
     return modules
 
 
-def get_allowed_row(name):
-    """Returns the table row for a module, or None if it has none."""
-    if name in ALLOWED:
-        return ALLOWED[name]
-    if name.startswith("cli.") or name == "cli":
-        return ALLOWED["cli"]
-    return None
+MODULES = find_modules()
 
 
 def imports_of(path, top_level):
     """Returns the neurokit modules the file imports.
 
     With top_level true only file-level imports count; otherwise only
-    imports inside functions and classes do, so a rule like
-    ``INSIDE_MAIN_ONLY`` can be checked both ways.
+    imports inside functions and classes do. ``from neurokit.auth
+    import command`` counts as auth.command, since that is a module. A
+    relative import fails, since the table names modules in full.
     """
     tree = ast.parse(path.read_text())
-    found = set()
     nested_nodes = set()
     for outer in ast.walk(tree):
         if isinstance(
@@ -106,60 +176,82 @@ def imports_of(path, top_level):
             for inner in ast.walk(outer):
                 if isinstance(inner, (ast.Import, ast.ImportFrom)):
                     nested_nodes.add(id(inner))
+    found = set()
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            inside = id(node) in nested_nodes
-            if inside == top_level:
-                continue
-            if isinstance(node, ast.Import):
-                targets = [alias.name for alias in node.names]
-            elif node.module == "neurokit":
-                targets = [f"neurokit.{alias.name}" for alias in node.names]
-            elif node.module and node.module.startswith("neurokit."):
-                targets = [node.module]
-            else:
-                continue
-            for target in targets:
-                if target.startswith("neurokit."):
-                    found.add(target.removeprefix("neurokit."))
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if (id(node) in nested_nodes) == top_level:
+            continue
+        if isinstance(node, ast.Import):
+            targets = [alias.name for alias in node.names]
+        else:
+            assert node.level == 0, f"{path} has a relative import"
+            base = node.module or ""
+            targets = [
+                f"{base}.{alias.name}"
+                if f"{base}.{alias.name}".removeprefix("neurokit.") in MODULES
+                else base
+                for alias in node.names
+            ]
+        for target in targets:
+            if target == "neurokit":
+                found.add("__init__")
+            elif target.startswith("neurokit."):
+                found.add(target.removeprefix("neurokit."))
     return found
 
 
-def allowed_for(name, target):
-    """Tells whether the module's row permits importing target."""
-    row = get_allowed_row(name)
+def is_allowed(target, row):
+    """Tells whether a row's names permit importing target."""
     return any(
-        target == prefix or target.startswith(prefix + ".") for prefix in row
+        target == name
+        or (name.endswith(".*") and target.startswith(name[:-1]))
+        for name in row
     )
 
 
 class TestImportRules:
-    """Tool code never runs in the broker's process, and this guards it.
+    """Every module's place in the import order is decided on purpose."""
 
-    The import direction of every broker module is decided on purpose.
-    """
-
-    @pytest.mark.parametrize(
-        "name,path",
-        find_covered_modules(),
-        ids=[name for name, _ in find_covered_modules()],
-    )
-    def test_modules_import_only_allowed_modules(self, name, path):
+    @pytest.mark.parametrize("name", sorted(MODULES))
+    def test_modules_import_only_allowed_modules(self, name):
         """Each module imports only what its row allows; none may hide.
 
-        One accidental import of tool or app code would load its
-        dependencies into the broker's process and let a tool's crash
-        take the broker down.
+        One accidental import of a command or of the app runtime would
+        make ``neurokit --help`` need the MCP SDK, or load command code
+        into the gateway that serves people.
         """
-        row = get_allowed_row(name)
-        assert row is not None, f"{name} has no row in the import table"
+        path = MODULES[name]
+        assert name in ALLOWED, f"{name} has no row in the import table"
+        row = ALLOWED[name]
         for target in imports_of(path, top_level=True):
-            assert allowed_for(name, target), (
+            assert is_allowed(target, row), (
                 f"{name} imports {target} at file level"
             )
+        inside = (*row, *INSIDE_FUNCTIONS.get(name, ()))
         for target in imports_of(path, top_level=False):
-            if name == "cli.main" and target.startswith(INSIDE_MAIN_ONLY):
-                continue
-            assert allowed_for(name, target), (
+            assert is_allowed(target, inside), (
                 f"{name} imports {target} in a function"
             )
+
+    def test_table_rows_name_real_modules(self):
+        """Every row and every allowed name matches a module under src/.
+
+        A row left behind by a renamed module would pass without
+        checking anything, so the rule it held would be gone unseen.
+        """
+        named = {*ALLOWED, *INSIDE_FUNCTIONS}
+        for row in (*ALLOWED.values(), *INSIDE_FUNCTIONS.values()):
+            named.update(row)
+
+        unknown = sorted(
+            name
+            for name in named
+            if not any(
+                module == name
+                or (name.endswith(".*") and module.startswith(name[:-1]))
+                for module in MODULES
+            )
+        )
+
+        assert unknown == []

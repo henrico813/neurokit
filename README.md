@@ -95,20 +95,29 @@ Its caller is the NeuroKit plugin in the gateway: `neurokit gateway start` runs 
 
 ## Layout
 
-The distribution, its package and its command are all named `neurokit`. Each part owns one concern:
+The distribution, its package and its command are all named `neurokit`. `src` is the `neurokit` package itself, so `src/auth/grant.py` is the module `neurokit.auth.grant`.
 
-- `src`: the `neurokit` package, so `src/auth/grant.py` is the module `neurokit.auth.grant`. It holds the library a tool file imports, and `python -m neurokit handle-file`, which `neurokit mcp` runs once per call.
-- `src/cli`: the `neurokit` command and its command table, and `python -m neurokit.cli.reference`, which writes docs/reference/cli.md.
+The layout follows the commands: each command is one module, and `app` and `auth` are folders with one file per sub-command. Each folder has one reason to exist:
+
+- `src/tool.py`, `answer.py`, `context.py` and `manifest.py`: the library a tool author's code loads. It imports no command, app or gateway code, so a tool image needs none of them.
+- `src/init.py`, `status.py`, `logs.py`, `restart.py`, `invite.py`, `mcp.py` and `tools.py`: one module per command. `status`, `logs` and `invite` each hold the half that runs on your machine and the half that runs in the app's image.
+- `src/cli`: what every command shares. `main.py` picks the command, `commands.py` holds the command table and every usage text, `transport.py` runs docker compose here or over ssh, and `reference.py` writes docs/reference/cli.md.
+- `src/app`: the `neurokit app` sub-commands `add.py`, `list.py`, `show.py`, `rm.py` and `default.py`, which share `apps_file.py`. The other modules run an app's commands, and `config.py` reads `app.toml`, `install.toml` and `people.toml` for them.
+- `src/auth`: `place.py`, `grant.py` and `admin.py`, one per `neurokit auth` sub-command. `command.py` routes to them and holds what they share, in a half that runs on your machine and a half that runs in the app's image.
+- `src/gateway`: `start.py` is `neurokit gateway start`. The other modules are what the running gateway loads on Hermes: the chat app tables, the profile writer, and the plugin that offers an app's tools.
+- `src/access`: proves who owns a chat account before a bot lets them in. It imports nothing else from neurokit, so its rules can be read and tested alone.
 - `src/server`: what `neurokit mcp` keeps of the broker: the manifest and reply formats, handler slots and locks, one handler process, and the JSON log lines.
-- `src/init.py` and `src/gateway/start.py`: app provider mode: `neurokit init` and `neurokit gateway start`, which checks the app, writes the Hermes profile and runs the gateway.
-- `src/auth`: `neurokit auth place`, `grant` and `admin`, which register a bot's places, and add each person who posts a one-time code.
-- `src/app/config.py`: reads `app.toml`, `install.toml` and `people.toml`.
-- `src/gateway`: the gateway to chat apps, which runs on Hermes: `CHAT_APPS` and `CHAT_APP_BLOCKS`, the two tables that name a chat app, the profile writer, and the plugin Hermes loads to offer an app's tools.
 - `tests`: the tests. `tests/sample-app/` is the app the check, start and plugin tests run on.
 - `docker/gateway`: the Dockerfile of a gateway-only image, which runs one app with `gateway start`.
+- `docs`: the pages people read: the how-to guides, the release notes, and the CLI reference that `reference.py` writes. `tests/test_docs.py` keeps them readable on a phone.
+- `skills`: the skills a coding agent loads to build an app on neurokit. They sit outside `src`, so an install of neurokit does not carry them.
 - `.github/scripts/tag-version.sh`: tags a new version on `main`; `tests/tag-version` tests it.
 
-Modules import in one direction only. `tests/test_imports.py` lists what each module may import, and fails when a module imports outside its row or has no row at all.
+`tool.py` and `tools.py` differ by one letter. `tool.py` holds the `Tool` class, and `tools.py` is the `neurokit tools` command, which writes a tools file.
+
+Only the `neurokit` module itself is public. Import `Tool`, `Call`, `Done`, `Fail`, `Files` and the `write` values from it, as in `from neurokit import Tool`. Every other module, such as `neurokit.tool` or `neurokit.app.config`, is internal and may move in any release.
+
+Modules import in one direction only. `tests/test_imports.py` has a row for every module, and fails when a module imports outside its row or has no row. Import a function from `app/list.py`, never the module by its bare name, which would hide Python's `list`.
 
 ## Agent skills
 
