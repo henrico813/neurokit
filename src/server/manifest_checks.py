@@ -97,7 +97,7 @@ class Manifest:
 class ManifestError(ValueError):
     """One line on why a manifest, or a request's args, was refused.
 
-    ``neurokit mcp`` catches this one type to report its message.
+    ``neurokit mcp`` reports its message, since it catches ``ValueError``.
     """
 
 

@@ -20,10 +20,6 @@ src/app/mcp_server.py
 src/app/server_calls.py
     DOC503: Function `_send_call` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', '_to_fail', 'late'].
 --------------------
-src/client.py
-    DOC503: Function `call` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', 'failure'].
-    DOC503: Function `_read_matching_reply` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['_BadReply']. Raised exceptions in the body: ['JsonError', '_BadReply'].
---------------------
 src/manifest.py
     DOC106: Function `build_manifest`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
     DOC107: Function `build_manifest`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
