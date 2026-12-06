@@ -1,11 +1,11 @@
 #!/bin/sh
-# Tags HEAD as v<version>, the version in python/pyproject.toml, and pushes
+# Tags HEAD as v<version>, the version in pyproject.toml, and pushes
 # the tag to origin. Run it at the repository root. It does nothing when
 # origin already has the tag, and it never moves or replaces a tag.
 set -eu
 version=$(python3 -c '
 import tomllib
-with open("python/pyproject.toml", "rb") as f:
+with open("pyproject.toml", "rb") as f:
     print(tomllib.load(f)["project"]["version"])
 ')
 tag=v$version

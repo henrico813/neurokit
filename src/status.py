@@ -1,0 +1,175 @@
+"""``neurokit status``: whether the app runs and reaches its chat.
+
+On the host, ``run_on_host`` asks docker compose for each service's
+state and the gateway's image for its sign-in. In the image,
+``run_in_image`` answers that question as JSON.
+"""
+
+import json
+import os
+from collections.abc import Sequence
+from typing import TextIO
+
+from neurokit.app.config import InstallConfig, load_image_install
+from neurokit.auth.command import make_discord_adapter
+from neurokit.cli.commands import USAGES
+from neurokit.cli.transport import AppEntry, ComposeTransport, TransportError
+from neurokit.gateway.profile import GATEWAY_LOG
+from neurokit.restart import read_image_status
+
+_CONNECTED = "Connected as "
+
+
+def run_on_host(
+    args: Sequence[str],
+    app: AppEntry,
+    transport: ComposeTransport,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> int:
+    """Runs ``neurokit status`` on app and returns its exit code.
+
+    Args:
+        args: The words after ``status``, with ``--app`` removed.
+        app: The saved app.
+        transport: Runs the compose calls.
+        stdout: Where the status is printed.
+        stderr: Where a usage mistake is printed.
+
+    Returns:
+        0 when every service runs and the bot reached its chat, 1 when
+        something is down, or 2 for a usage mistake.
+    """
+    words = list(args)
+    if words not in ([], ["--json"]):
+        print(USAGES["status"], file=stderr)
+        return 2
+    return _show_status(words == ["--json"], app, transport, stdout)
+
+
+def run_in_image(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
+    """Runs ``neurokit status --json`` in the app's image.
+
+    Args:
+        args: The words after ``status``.
+        stdout: Where the JSON is printed.
+        stderr: Where a usage mistake is printed.
+
+    Returns:
+        0 on success, or 2 for a usage mistake.
+    """
+    install = load_image_install(os.environ)
+    if list(args) != ["--json"]:
+        print(USAGES["status"], file=stderr)
+        return 2
+    return _print_status(install, stdout)
+
+
+def _show_status(
+    as_json: bool, app: AppEntry, transport: ComposeTransport, stdout: TextIO
+) -> int:
+    """Prints each service's state, the chat sign-in and the servers.
+
+    The tool servers are the services the gateway depends on in the
+    compose file.
+
+    Args:
+        as_json: Whether to print one JSON object instead of lines.
+        app: The saved app.
+        transport: Runs the compose calls.
+        stdout: Where the status is printed.
+
+    Returns:
+        0 when every service runs and the bot reached its chat, else 1.
+
+    Raises:
+        TransportError: When a compose call fails or the compose file
+            has no such service. json.loads raises ValueError when
+            compose prints something other than JSON.
+    """
+    # --no-interpolate keeps .env values, such as tokens, out of the output.
+    config = json.loads(
+        "\n".join(
+            transport.read_output_lines(
+                ["config", "--no-interpolate", "--format", "json"]
+            )
+        )
+    )
+    try:
+        depends_on = config["services"][app.service].get("depends_on", {})
+    except KeyError as error:
+        raise TransportError(f"no service {app.service} in compose") from error
+    names = [app.service, *depends_on]
+    found = _read_states(
+        transport.read_output_lines(
+            ["ps", "--all", "--format", "json", *names]
+        )
+    )
+    services = {name: found.get(name, "missing") for name in names}
+    image = {}
+    if services[app.service] == "running":
+        image = read_image_status(app, transport)
+    connected = image.get("connected_as")
+    found_servers = image.get("servers")
+    servers = found_servers if isinstance(found_servers, list) else []
+    if as_json:
+        report = {
+            "services": services,
+            "connected_as": connected,
+            "servers": servers,
+        }
+        print(json.dumps(report), file=stdout)
+    else:
+        for name, state in services.items():
+            print(f"{name}  {state}", file=stdout)
+        print(f"Connected as {connected or '(not yet)'}", file=stdout)
+        print(f"Servers: {', '.join(servers) or '(none)'}", file=stdout)
+    is_up = all(state == "running" for state in services.values())
+    return 0 if is_up and connected else 1
+
+
+def _read_states(lines: list[str]) -> dict[str, str]:
+    """Maps each service to its state from ``compose ps --format json``.
+
+    Newer compose prints one object per line; older compose prints one
+    array.
+
+    Args:
+        lines: The output lines.
+
+    Returns:
+        Each service's state, such as ``{"gateway": "running"}``.
+    """
+    text = "\n".join(lines).strip()
+    if text.startswith("["):
+        rows = json.loads(text)
+    else:
+        rows = [json.loads(line) for line in lines if line.strip()]
+    return {row["Service"]: row["State"] for row in rows}
+
+
+def _print_status(install: InstallConfig, stdout: TextIO) -> int:
+    """Prints the newest "Connected as" text and the bot's servers as JSON.
+
+    For example ``{"connected_as": "notes#1", "servers": ["home"]}``.
+    connected_as is null until Hermes signs in after its last start,
+    since start moves the older log aside.
+
+    Args:
+        install: The image's install.toml.
+        stdout: Where the JSON is printed.
+
+    Returns:
+        0, since the host decides what counts as down.
+    """
+    connected = None
+    log = install.data_dir / GATEWAY_LOG
+    if log.exists():
+        text = log.read_text(encoding="utf-8", errors="replace")
+        for line in text.splitlines():
+            if _CONNECTED in line:
+                connected = line.partition(_CONNECTED)[2].strip()
+    servers = sorted(make_discord_adapter(install).list_servers().values())
+    report = {"connected_as": connected, "servers": servers}
+    print(json.dumps(report), file=stdout)
+    return 0

@@ -1,4 +1,0 @@
-{
- "exit_code": 1,
- "stderr": "neurokit serve: manifest manifests-refused/deadline-zero.json: command \"quick\": deadline_ms must be positive\n"
-}

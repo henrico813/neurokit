@@ -1,5 +1,0 @@
-{
- "exit_code": 2,
- "stdout": "{\"error\":{\"code\":\"invalid-request\",\"message\":\"unrecognized arguments: --named Ada\"}}\n",
- "stderr": "neurokit run: invalid-request: unrecognized arguments: --named Ada\nusage: neurokit run <manifest> <command> [--flags]\n"
-}

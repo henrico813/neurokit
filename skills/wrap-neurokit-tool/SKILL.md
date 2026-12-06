@@ -8,7 +8,7 @@ metadata:
 # Wrap a NeuroKit tool
 
 A NeuroKit app is a chat bot whose model can call the app's tools. A
-tool is a Python module with one `Broker` object, and each function
+tool is a Python module with one `Tool` object, and each function
 it marks as a command is one thing the model can call. This skill
 turns a script into such a module and adds it to an app.
 
@@ -24,7 +24,7 @@ Not for: keeping a secret away from the model, which
 - The script, or the functions, to wrap.
 - What the people in the chat should be able to ask for.
 - The app folder. When there is none yet, make it with
-  `neurokit app-provider init`, as `host-neurokit-app` says,
+  `neurokit init`, as `host-neurokit-app` says,
   before you add the tool to `app.toml`.
 
 ## Steps
@@ -46,16 +46,16 @@ Not for: keeping a secret away from the model, which
      tool may not use, so write the module with that in mind.
 3. Clone <https://github.com/henrico813/neurokit> once, and install
    both parts from that clone, so the command and the library match.
-   The clone's `python` folder holds the library:
+   The clone's root holds the library:
    - The `neurokit` command: follow the Install section of
      [Set up and check an app][check-an-app].
    - The library, for the tool's tests: in the folder that will hold
      the tool's module, run `uv init --bare --python 3.12 .` unless
      a `pyproject.toml` is there already, then
-     `uv add <clone>/python`, where `<clone>` is that clone's folder.
-     This replaces the `v1.0.0` URL in the Install section of
-     [Write a Python tool][write-a-python-tool], which has no
-     `neurokit tools` command.
+     `uv add <clone>`, where `<clone>` is that clone's folder.
+     This replaces the release URL in the Install section of
+     [Write a Python tool][write-a-python-tool], so the library
+     matches the command.
 4. Write the module by following "Write the commands" in
    [Write a Python tool][write-a-python-tool]. The "Python tools"
    section of the clone's `README.md` lists every rule on type hints,
@@ -87,10 +87,8 @@ Not for: keeping a secret away from the model, which
    app.toml" in [Set up and check an app][check-an-app]. A tool
    behind an MCP server takes its entry from `keep-neurokit-secret`
    instead.
-7. Test the tool against a real broker, the server that runs its
-   commands, by following "Write the manifest", "Call it" and "Test
-   it" in [Write a Python tool][write-a-python-tool]. The tests import
-   the caller module that "Call it" writes. Run every command there
+7. Test the tool's commands by following "Test it" in
+   [Write a Python tool][write-a-python-tool]. Run every command there
    with `uv run`, as the page's Install section says.
 8. Write a skill for the chat model in the app's `skills` folder, as
    the `skills` bullet of "Edit app.toml" in
@@ -109,11 +107,11 @@ Not for: keeping a secret away from the model, which
 ## Final checks
 
 - `neurokit tools` ran after the last change to a command.
-- The tool's tests pass against a real broker.
+- The tool's tests pass.
 - The app's skills folder has a skill that names each command.
-- `neurokit app-provider check <app folder>` prints
-  `no problems found in <app folder>`, or only the unset bot token
-  line, which `host-neurokit-app` fixes.
+- After the app starts, `neurokit logs` shows no problem line about
+  the tools. Lines about the bot token, the people file or the admin
+  are for `host-neurokit-app` to fix.
 
 ## References
 

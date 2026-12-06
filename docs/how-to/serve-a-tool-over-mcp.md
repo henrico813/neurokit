@@ -2,7 +2,7 @@
 
 This page puts a tool that holds a secret, such as a TV's key, in its own container behind `neurokit mcp`. The app reaches the tool only over HTTP with a token, so the secret never enters the agent's container, where the model works.
 
-The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. `neurokit app-provider start` then runs the app, and the NeuroKit plugin in the gateway calls the server for each of the tool's commands.
+The tool's author writes the tool and its tools file. The admin builds the server's image, starts it and lists it in the app. `neurokit gateway start` then runs the app, and the NeuroKit plugin in the gateway calls the server for each of the tool's commands.
 
 ## How a call travels
 
@@ -14,7 +14,7 @@ Each call gets at most 120 seconds. The server stops a call sooner when the comm
 
 ## Write the tool
 
-The tool is an ordinary neurokit tool module with one `Broker`, as [Write a Python tool](write-a-python-tool.md) shows. Its commands read the secret from the environment when they run, so only the server's container needs it:
+The tool is an ordinary neurokit tool module with one `Tool`, as [Write a Python tool](write-a-python-tool.md) shows. Its commands read the secret from the environment when they run, so only the server's container needs it:
 
 ```python
 # tv.py
@@ -28,19 +28,15 @@ from urllib.request import Request, urlopen
 from neurokit import (
     SENT,
     VERIFIED,
-    Broker,
     Done,
     Fail,
+    Tool,
 )
 from pydantic import Field
 
 Level = Annotated[int, Field(ge=0, le=100)]
 
-broker = Broker(
-    "tv",
-    broker_url_env="TV_URL",
-    max_handlers=2,
-)
+tool = Tool("tv", max_handlers=2)
 LIMITS = dict(
     deadline_ms=5_000,
     max_body_bytes=1_000,
@@ -61,13 +57,13 @@ def ask_tv(request):
         return json.loads(reply.read())
 
 
-@broker.command(title="Read the volume", **LIMITS)
+@tool.command(title="Read the volume", **LIMITS)
 def read_volume() -> dict:
     """Returns the TV's volume, 0 to 100."""
     return ask_tv(Request(build_volume_url()))
 
 
-@broker.command(
+@tool.command(
     title="Set the volume",
     mutating=True,
     **LIMITS,
@@ -90,7 +86,6 @@ def set_volume(level: Level) -> Done:
 ```
 
 - `TV_KEY` holds the secret, and `TV_API` holds the TV's address, such as `http://192.0.2.10:8080`.
-- `Broker` needs `broker_url_env`, but `neurokit mcp` does not read it.
 - `set_volume` reads the volume back before it says `write=VERIFIED`, as [Write a Python tool](write-a-python-tool.md) explains. A failed request is a crash, which the caller gets as `change-unknown`.
 
 The server refuses to start on a tool that sets `state` or has a command with `approval=True`. It keeps no state and cannot ask a person for a yes.
@@ -107,19 +102,15 @@ A command that hands back a file sets `returns_files=True`, writes the file into
 
 from typing import Annotated
 
-from neurokit import Broker, Call, Files
+from neurokit import Call, Files, Tool
 from pydantic import Field
 
 Topic = Annotated[str, Field(max_length=40)]
 
-broker = Broker(
-    "fetch",
-    broker_url_env="FETCH_URL",
-    max_handlers=2,
-)
+tool = Tool("fetch", max_handlers=2)
 
 
-@broker.command(
+@tool.command(
     title="Fetch a page",
     returns_files=True,
     deadline_ms=5_000,
@@ -334,7 +325,7 @@ Then name the folder in `install.toml`, as the gateway's container mounts it:
 fetch = "/srv/fetch-out"
 ```
 
-- The key is the tool's name, the first argument of its `Broker`. `start` lets Hermes send files only from these folders.
+- The key is the tool's name, the first argument of its `Tool`. `start` lets Hermes send files only from these folders.
 - The check refuses a files tool that has no entry here, with a line such as `install.toml: tool_output_dirs: fetch returns files but has no output folder, so its files cannot reach the chat`.
 
 What the person and the model see:
@@ -349,11 +340,7 @@ At the first start with this version, a `kit.db` that already exists in `data_di
 
 ## Check it
 
-In the Hermes container, once its neurokit has this check, run it on the app folder. Until then, run it from a clone as the Install section of [Check an app](check-an-app.md) shows, with both variables set:
-
-```sh
-neurokit app-provider check tv-app
-```
+`neurokit gateway start` runs this check each time the app starts, and a refusal stops the gateway container. `neurokit logs` shows the refusal line, and `neurokit status` shows the gateway as stopped.
 
 The check refuses an unset or empty `TV_SERVER_URL` or `TV_SERVER_TOKEN` by name, such as `tv-app/app.toml: tools.0: TV_SERVER_URL is unset or empty, so the app cannot reach its MCP server`. It does not call the server, so a clean check does not mean the server is up.
 

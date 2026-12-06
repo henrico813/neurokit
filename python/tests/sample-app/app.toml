@@ -1,8 +1,0 @@
-# The sample app that the app-provider check tests run on.
-format = 1
-name = "sample-app"
-instructions = "Keeps a short list of notes for each chat."
-
-[[tools]]
-path = "../sample_tools/notes.py"
-tools_file = "../sample_tools/notes.tools.json"

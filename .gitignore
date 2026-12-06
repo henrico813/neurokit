@@ -1,5 +1,5 @@
 __pycache__/
 .pytest_cache/
 *.egg-info/
-python/build/
-python/uv.lock
+build/
+uv.lock

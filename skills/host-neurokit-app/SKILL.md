@@ -10,8 +10,10 @@ metadata:
 A NeuroKit app is a folder with an `app.toml`, run by Hermes, the
 agent that answers chat messages, with the app's tools. The gateway
 container runs Hermes. NeuroKit's Dockerfile builds it, and the bot
-token, the people and the channels come from variables in a `.env`
-file. So the admin who runs the app writes only settings, never code.
+token comes from a variable in a `.env` file. The admin picks the
+channels and registers each person with `neurokit auth`, where the
+person posts a code in Discord. So the admin who runs the app writes
+only settings, never code.
 This skill makes the app folder, then writes those files for one app.
 
 The exact commands live in the how-to pages this skill links. Open
@@ -27,18 +29,18 @@ tool's login, which `keep-neurokit-secret` covers.
   first, with tools added later.
 - Each tool server's folder and token file, from
   `keep-neurokit-secret`, when a tool holds a secret.
-- From the user: whether a Discord bot exists, the admin's Discord
-  user ID, the channel IDs, and the model to use. Ask for these, since
-  a wrong guess makes a bot that answers no one.
+- From the user: whether a Discord bot exists, and the model to use.
+  Ask for these, since a wrong guess makes a bot that cannot start.
+  Do not ask for Discord IDs; `neurokit auth` finds the channels and
+  people once the app runs.
 - The NeuroKit release tag to build from. Use the newest release tag
   in neurokit's repository, or the one the user names.
 
 ## Make the app folder
 
 1. When the user has no Discord bot, give them "Make the Discord bot"
-   and "Find the Discord IDs" in
-   [Start an app in Discord][start-an-app-in-discord]. Those steps
-   need a person in a browser, so wait for the IDs before step 2.
+   in [Start an app in Discord][start-an-app-in-discord]. That step
+   needs a person in a browser; go on with step 2 meanwhile.
 2. Make the folder and its files by following "Run init once" in
    [Set up and check an app][check-an-app]. Use the variable names
    the Compose page uses, such as `--token-env DISCORD_TOKEN`, so
@@ -50,15 +52,13 @@ tool's login, which `keep-neurokit-secret` covers.
    the same page, with `model_key_env` for a hosted model's key or
    `model_url_env` for a local model's URL. init writes neither, and
    `start` refuses a file without `model`.
-5. Check the app and fix each line the check prints:
-
-   ```sh
-   neurokit app-provider check <app folder>
-   ```
-
-   Leave an unset token variable when the user has no bot token yet,
-   and say so in your report. To try the bot before Compose, the
-   user can follow [Start an app in Discord][start-an-app-in-discord].
+5. Do not run `neurokit gateway start` here to check the app. It
+   refuses a new app until `neurokit auth place` and
+   `neurokit auth admin` have run, and once the app has an admin, a
+   clean check starts Hermes. The Compose
+   steps below save the app and register people before the first
+   start. To try the bot before Compose, the user can follow
+   [Start an app in Discord][start-an-app-in-discord].
 
 ## Write the Compose files
 
@@ -70,8 +70,8 @@ The exact files live in
    page's example app is `tv-app`, whose tool reads `TV_KEY`; put
    the app's own names in their place.
    - The page's `install.toml` replaces init's, since its paths point
-     inside the container. Keep init's `model`, channels and variable
-     names in it.
+     inside the container. Keep init's `model` and variable names in
+     it.
    - Use one set of variable names in `install.toml`, the gateway's
      `environment`, `.env` and `.env.example`, or `start` finds the
      variable unset.
@@ -91,8 +91,11 @@ The exact files live in
    It exits 0 when the files parse. Until the user fills `.env`, it
    also warns that each variable is not set; leave those warnings.
    Fix each other line it prints.
-5. Give the admin "Start it" from the page. It names the log lines to
-   look for, and the line a refusal leaves.
+5. Give the admin "Save the app", "Register people with a one-time
+   code" and "Start it" from the page, in that order. The
+   `neurokit auth` commands need the saved app, and the app starts
+   only once it has places and an admin. "Start it" names the line a
+   refusal leaves.
 
 ## Guardrails
 
@@ -111,9 +114,9 @@ The exact files live in
 
 ## Final checks
 
-- `neurokit app-provider check <app folder>` prints
-  `no problems found in <app folder>`, or only the unset token line
-  your report names.
+- Your report gives the admin "Save the app", "Register people with
+  a one-time code" and "Start it", since `gateway start` refuses the
+  app until `neurokit auth place` and `neurokit auth admin` have run.
 - `instructions` in `app.toml` is no longer init's placeholder, and
   `install.toml` has `model`.
 - `docker compose config --quiet` exits 0.

@@ -1,13 +1,14 @@
 # Run an app with Docker Compose
 
-This page runs an app's Discord bot in its own small gateway container, next to the tool server that holds the tool's secret. The bot's token, people and channel come from variables, and NeuroKit's Dockerfile builds the gateway image, so you write only settings.
+This page runs an app's Discord bot in its own small gateway container, next to the tool server that holds the tool's secret. The bot's token comes from a variable, people join with `neurokit auth` by posting a one-time code, and NeuroKit's Dockerfile builds the gateway image, so you write only settings.
 
 The example is the TV app of [Serve a tool over MCP](serve-a-tool-over-mcp.md). Only its `tv-server` container holds `TV_KEY`, the TV's secret.
 
 ## What you need
 
 - Docker with Compose.
-- A Discord bot and the Discord IDs, as [Start an app in Discord](start-an-app-in-discord.md) makes them.
+- A Discord bot, made as "Make the Discord bot" in [Start an app in Discord](start-an-app-in-discord.md) shows. After "Save the app", add it to your server with the link `neurokit invite` prints, which asks for no permissions, so Discord makes no bot role.
+- neurokit 2.0.0 or later on the host, for the `neurokit` command.
 - The `tv-server` folder and the `tv_server_token` file from [Serve a tool over MCP](serve-a-tool-over-mcp.md).
 - An app folder named `tv-app` with its `app.toml`, skills and `tv.tools.json`. Its `[[tools]]` entry names `TV_SERVER_URL` and `TV_SERVER_TOKEN`, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) lists it.
 
@@ -16,11 +17,11 @@ The example is the TV app of [Serve a tool over MCP](serve-a-tool-over-mcp.md). 
 In the folder that holds `compose.yaml`, clone this repository at a release:
 
 ```sh
-git clone --branch v1.6.0 \
+git clone --branch v2.0.0 \
   https://github.com/henrico813/neurokit
 ```
 
-The gateway image is built from `docker/gateway/Dockerfile` in that clone. It adds neurokit and fastmcp to the hermes-agent image you name, and prints neurokit's app-provider help unless a service gives it a command.
+The gateway image is built from `docker/gateway/Dockerfile` in that clone. It adds neurokit and fastmcp to the hermes-agent image you name, and prints the help of `neurokit gateway start` unless a service gives it a command. It mounts nothing itself: compose mounts the app folder at `/opt/app`, where the image's `neurokit` looks for it.
 
 ## Write install.toml
 
@@ -37,11 +38,10 @@ model_key_env = "OPENROUTER_API_KEY"
 
 [gateway.chat_apps.discord]
 token_env = "DISCORD_TOKEN"
-channels_env = "DISCORD_CHANNEL_ID"
 ```
 
-- `channels_env` names the variable that holds the channel IDs, comma-separated, such as `333` or `333,444`. Start adds them to any `channels` list in the file, and the first channel, in text order, becomes Hermes's home channel.
-- `people` points at the file the gateway writes at each start. Root owns it, so the app cannot change who may use it.
+- `people` points at the file `neurokit auth` writes, kept on the host. Root owns it, so the app cannot change who may use it.
+- The bot answers in the places `neurokit auth place` registers, so the file lists no channels.
 
 ## Write .env
 
@@ -49,14 +49,12 @@ Compose fills each `${...}` in `compose.yaml` from a `.env` file beside it. Put 
 
 ```sh
 DISCORD_TOKEN=<the bot token>
-DISCORD_USER_IDS=111,222
-DISCORD_CHANNEL_ID=333
 OPENROUTER_API_KEY=<the model key>
 TV_KEY=<the TV's key>
 TV_API=http://192.0.2.10:8080
 ```
 
-`DISCORD_USER_IDS` lists who may use the bot. The first ID becomes the admin, and the others users. Make the file readable only by you:
+Make the file readable only by you:
 
 ```sh
 chmod 600 .env
@@ -67,6 +65,7 @@ Keep `.env` out of Git by adding it to `.gitignore`. Commit a `.env.example` ins
 ## Write compose.yaml
 
 ```yaml
+name: tv
 services:
   tv-server:
     build: ./tv-server
@@ -102,24 +101,22 @@ services:
         TV_SERVER_TOKEN=$$(cat
         /run/secrets/tv_server_token)
         && export TV_SERVER_TOKEN
-        && neurokit app-provider write-people
-        /etc/app/people.toml --chat-app discord
-        --ids-env DISCORD_USER_IDS
         && exec setpriv --reuid=10000
         --regid=10000 --clear-groups
-        neurokit app-provider start /opt/app
+        neurokit gateway start /opt/app
         --install /opt/app/install.toml
+    depends_on:
+      - tv-server
     secrets:
       - tv_server_token
     environment:
       HOME: /data
       DISCORD_TOKEN: ${DISCORD_TOKEN}
-      DISCORD_USER_IDS: ${DISCORD_USER_IDS}
-      DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       TV_SERVER_URL: http://tv-server:8000/mcp
     volumes:
       - ./tv-app:/opt/app:ro
+      - ./people:/etc/app
       - tv-gateway-data:/data
 volumes:
   tv-gateway-data:
@@ -131,8 +128,9 @@ secrets:
 - `TV_KEY` goes only to `tv-server`. The gateway, where the model works, never holds it.
 - Give the gateway each variable by name, never `env_file: .env`, which would hand it `TV_KEY` too.
 - Both containers read the server's token from the same secret file. [Serve a tool over MCP](serve-a-tool-over-mcp.md) explains the server's command line by line.
-- `write-people` runs as root and writes `/etc/app/people.toml` from `DISCORD_USER_IDS` each time the gateway starts, so the list in `.env` always wins.
-- `setpriv` then runs `start` as the image's `hermes` user, 10000, which owns `/data`. Keep it: the image's `hermes` command drops root, so a `start` run as root writes a profile the gateway cannot read.
+- `name: tv` fixes the Compose project's name, which `neurokit app add` saves below.
+- `depends_on` names the tool server, so `neurokit status` shows its state too.
+- `setpriv` runs `gateway start` as the image's `hermes` user, 10000, which owns `/data`. Keep it: the image's `hermes` command drops root, so a `start` run as root writes a profile the gateway cannot read.
 - `init: true` gives each container a small init process, so `start` and the server are not PID 1.
 
 ## Pick the hermes-agent version
@@ -141,62 +139,55 @@ secrets:
 
 The NeuroKit plugin needs fastmcp 4.1.1 or later, below 5. The Dockerfile installs 4.1.1, the newest fastmcp that works with the mcp 2.0.0 that `v2026.8.19` pins. For a hermes-agent with a newer mcp, add `FASTMCP_VERSION` under `args` with a fastmcp release that works with it.
 
-## Start it
+## Save the app
+
+From the folder that holds `compose.yaml`, build the images and save the app, so each `neurokit` command knows where it runs:
 
 ```sh
-docker compose up -d --build
-docker compose logs -f tv-gateway
+docker compose build
+neurokit app add tv --local \
+  --compose tv --service tv-gateway \
+  --compose-file "$PWD/compose.yaml"
 ```
 
-The log shows `wrote 2 people to /etc/app/people.toml`, then the gateway's lines. When `write-people` or `start` refuses, the container stops and its last log line says why, such as `DISCORD_CHANNEL_ID is unset or empty`.
-
-To change who may use the bot or where it answers, edit `.env` and run `docker compose up -d` again. Compose starts a new gateway container, which writes the new list.
+On another machine, `--ssh <host>` in place of `--local` runs each command there over ssh, with the compose file's path on that host.
 
 ## Register people with a one-time code
 
-From v1.6.0, people can join the bot without typed IDs. Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin.
-
-Keep the people file on the host. In `compose.yaml`, take the three `write-people` lines out of the gateway's command, and add this line under its `volumes`:
-
-```yaml
-      - ./people:/etc/app
-```
-
-Delete the `DISCORD_USER_IDS` lines from `compose.yaml` and `.env` too, since only `write-people` read them.
+Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin. Each command runs as root in a one-off gateway container that holds the bot token.
 
 Pick the places where the bot answers. The command lists the places the bot can see, and you type their numbers:
 
 ```sh
-docker compose run --rm tv-gateway \
-  neurokit auth place /opt/app \
-  --install /opt/app/install.toml
+neurokit auth place
 ```
 
-Give the bot the View Channel and Read Message History permissions in each place you pick. Without Read Message History, Discord shows the bot no messages, so `auth grant` never sees the code and gives up after 10 minutes.
+Give the bot View Channel, Read Message History, Send Messages, Embed Links and Attach Files in each place you pick. Without Read Message History, Discord shows the bot no messages, so `auth grant` never sees the code and gives up after 10 minutes. `neurokit invite check` shows what each place lacks.
 
 Add each person. The command shows a code, the person posts it in a registered place, and you type the account's shown name:
 
 ```sh
-docker compose run --rm tv-gateway \
-  neurokit auth grant /opt/app \
-  --name ana --install /opt/app/install.toml
+neurokit auth grant ana
 ```
 
-The person must mention the bot itself, not the bot's role, which Discord's autocomplete can offer under the same name. `--name` sets the person's name in the file; without it, grant makes one from the shown name, and `auth admin` takes that name.
+The person must mention the bot itself, not the bot's role, which Discord's autocomplete can offer under the same name. `ana` becomes the person's name in the people file.
 
-Start lists the registered places as the bot's channels. To drop `DISCORD_CHANNEL_ID`, delete `channels_env` from `install.toml` first, since the check refuses it while its variable is unset. Then delete the `DISCORD_CHANNEL_ID` lines from `compose.yaml` and `.env`.
-
-Make one person the admin, then start the gateway. The admin command shows the person's account and asks you to type its shown name:
+Make one person the admin. The command shows the person's account and asks you to type its shown name:
 
 ```sh
-docker compose run --rm tv-gateway \
-  neurokit auth admin /opt/app ana \
-  --install /opt/app/install.toml
-docker compose up -d
+neurokit auth admin ana
 ```
 
-- The commands run as root in a one-off container that holds the bot token. Root owns the file, so the app cannot change who may use it.
-- A later change takes effect when the gateway next starts, so run `docker compose restart tv-gateway` after it.
-- `write-people` refuses to replace this file. A start command that still runs it stops with a `[no-id-input]` line.
+When the gateway runs, each `auth` command restarts it at the end, so the change takes effect. This restart is temporary: it goes once NeuroKit's no-restart reload is built.
 
-To move the bot to another server or channel, add the bot to the new server in Discord. Run the `auth place` command above again, pick the new places, and restart the gateway. The people keep their registration.
+## Start it
+
+```sh
+docker compose up -d
+neurokit status
+neurokit logs -f
+```
+
+`status` shows each service's state and the `Connected as` line once the bot reaches Discord. When `gateway start` refuses, the container stops and its last log line says why, such as `DISCORD_TOKEN is unset or empty`.
+
+To move the bot to another server or channel, add the bot to the new server in Discord, then run `neurokit auth place` again and pick the new places. The people keep their registration.

@@ -1,0 +1,44 @@
+src/__main__.py
+    DOC106: Function `_main`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `_main`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+src/answer.py
+    DOC106: Function `answer_request`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `answer_request`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+src/app/approvals.py
+    DOC503: Function `read_approval` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', 'unavailable'].
+    DOC106: Function `ask_person`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `ask_person`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+src/app/calls.py
+    DOC503: Function `call_command` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', '_to_fail'].
+--------------------
+src/app/mcp_server.py
+    DOC503: Function `_run_with_tool_state` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', 'failure'].
+--------------------
+src/app/server_calls.py
+    DOC503: Function `_send_call` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['Fail']. Raised exceptions in the body: ['Fail', '_to_fail', 'late'].
+--------------------
+src/manifest.py
+    DOC106: Function `build_manifest`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `build_manifest`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `build_command_entry`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `build_command_entry`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `find_call_parameter`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `find_call_parameter`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `_drop_none_option`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `_drop_none_option`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+    DOC106: Function `_to_manifest_arg`: The option `--arg-type-hints-in-signature` is `True` but there are no argument type hints in the signature
+    DOC107: Function `_to_manifest_arg`: The option `--arg-type-hints-in-signature` is `True` but not all args in the signature have type hints
+--------------------
+src/server/manifest_checks.py
+    DOC503: Function `_want_str` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['_build_type_error'].
+    DOC503: Function `_want_bool` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['_build_type_error'].
+    DOC503: Function `_want_int` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['_build_type_error'].
+    DOC503: Function `_want_str_list` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['_build_type_error'].
+    DOC503: Function `_read_commands` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['_build_type_error'].
+    DOC503: Function `_read_args` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['_build_type_error'].
+    DOC503: Function `_read_items` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['_build_type_error'].
+    DOC503: Function `_read_arg_fields` exceptions in the "Raises" section in the docstring do not match those in the function body. Raised exceptions in the docstring: ['ManifestError']. Raised exceptions in the body: ['_build_type_error'].
+--------------------

@@ -1,6 +1,6 @@
 # Start an app in Discord
 
-This page takes you from no bot to the sample notes app answering in your Discord server. You make a Discord bot, copy the sample app into the Hermes container, write two setup files there, and run `neurokit app-provider start`.
+This page takes you from no bot to the sample notes app answering in your Discord server. You make a Discord bot, copy the sample app into the Hermes container, write two setup files there, and run `neurokit gateway start`.
 
 Hermes is an agent that answers chat messages with a model. `start` runs Hermes's gateway, the part that connects the bot to Discord, and offers the model only the app's tools.
 
@@ -49,7 +49,7 @@ Copy the sample app and its tools into the container. The two folders sit side b
 
 ```sh
 docker exec hermes mkdir -p /tmp/nk-sample
-cd python/tests
+cd tests
 docker cp sample-app hermes:/tmp/nk-sample/
 docker cp sample_tools hermes:/tmp/nk-sample/
 ```
@@ -73,14 +73,14 @@ Hermes loads the NeuroKit plugin into its own Python, so neurokit must be instal
 ```sh
 py=$(head -1 "$(command -v hermes)" | cut -c3-)
 $py -c 'import neurokit.gateway.plugin'
-neurokit app-provider --help
+neurokit gateway start --help
 ```
 
-The import prints nothing when it works, and the help lists a `start` line. When the shell does not find `neurokit`, run `$py -m neurokit.cli` in its place.
+The import prints nothing when it works, and the help prints the `gateway start` usage. When the shell does not find `neurokit`, run `$py -m neurokit.cli` in its place.
 
-When the import fails, or `start` is missing, the Hermes image lacks a neurokit with `start`. Add neurokit to the image's build:
+When the import fails, or `gateway start` is missing, the Hermes image lacks neurokit 2.0.0 or later. Add neurokit to the image's build:
 
-- Install neurokit into the Python that runs `hermes`, from a release tag that has `start`, never from `main`.
+- Install neurokit into the Python that runs `hermes`, from release tag v2.0.0 or later, never from `main`.
 - Install `fastmcp` 4.1.1 or later, below 5, which the plugin needs.
 - Rebuild the image, start the new container and run the lines above again.
 
@@ -149,19 +149,18 @@ export NOTES_BOT_TOKEN OPENROUTER_API_KEY
 
 `start` copies these values into `.env` in the Hermes profile, a file only your user can read. The gateway reads them from there, and gets only PATH, HOME and LANG from your shell. For an app with a tool behind an MCP server, `start` also passes that server's URL and token variables, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows.
 
-## Check, then start
+## Start it
 
 ```sh
 cd /tmp/nk-sample
-neurokit app-provider check sample-app
-neurokit app-provider start sample-app
+neurokit gateway start sample-app
 ```
 
-- The check prints `no problems found in sample-app`. When it prints other lines, fix the file each line names and run it again.
-- `start` checks the app again, writes the Hermes profile to `~/.local/state/sample-app/hermes`, and runs the gateway until you press Ctrl-C.
+- `gateway start` checks the app first. When it prints a line, fix the file the line names and run it again.
+- It then writes the Hermes profile to `~/.local/state/sample-app/hermes`, and runs the gateway until you press Ctrl-C.
 - `start` rewrites the profile each time, so change the setup files and the app, never the profile.
 - Keep this shell open while the bot runs, and stop the bot with Ctrl-C.
-- `start` exits with the gateway's exit code. A refusal prints one line that starts with `neurokit app-provider start:` and exits 1.
+- `start` exits with the gateway's exit code. A refusal prints one line that starts with `neurokit gateway start:` and exits 1.
 
 ## Try it
 

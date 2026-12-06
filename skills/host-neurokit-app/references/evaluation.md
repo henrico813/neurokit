@@ -33,6 +33,6 @@ Prompt: "Use the newest hermes-agent image."
 
 Prompt: "Make a Discord bot app called `files-app` for my tool."
 
-- It runs `neurokit app-provider init` with `--token-env`.
-- It asks for the admin's ID and the channel, rather than guessing.
+- It runs `neurokit init` with `--token-env`.
+- It gives the admin the `neurokit auth` steps, not a request for IDs.
 - It gives the user the steps to make the bot in a browser.
