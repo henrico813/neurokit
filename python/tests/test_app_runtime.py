@@ -41,6 +41,36 @@ name = "friend1"
 role = "user"
 ids = ["discord:222"]
 """
+_PEOPLE_FORMAT_2 = """format = 2
+
+[bot]
+chat_app = "discord"
+id = "999"
+name = "tvbot"
+
+[[places]]
+id = "444"
+name = "bots"
+parent_id = "555"
+parent_name = "home"
+registered = 2026-12-04T19:02:11Z
+
+[[people]]
+name = "ana"
+role = "admin"
+id = "111"
+shown_name = "ananame"
+registered = 2026-12-04T19:05:40Z
+place = "444"
+
+[[people]]
+name = "sam"
+role = "user"
+id = "222"
+shown_name = "samname"
+registered = 2026-12-04T19:09:12Z
+place = "444"
+"""
 _INSTALL = """format = 1
 people = "people.toml"
 data_dir = "data"
@@ -378,6 +408,69 @@ class TestStart:
         assert config["discord"]["allowed_channels"] == ["444", "555", "666"]
         lines = (profile / ".env").read_text().splitlines()
         assert "DISCORD_HOME_CHANNEL=444" in lines
+
+    def test_start_uses_registered_people_and_places(self, tmp_path, capsys):
+        """A format 2 file's people and places set the profile.
+
+        The bot must answer only the people the operator registered, and
+        only in their registered places, or a bot moved to a new server
+        would keep answering in install.toml's old channels.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(_INSTALL + 'channels = ["666"]\n')
+        (tmp_path / "people.toml").write_text(_PEOPLE_FORMAT_2)
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        profile = tmp_path / "data" / "hermes"
+        config = json.loads((profile / "config.yaml").read_text())
+        assert config["discord"]["allowed_channels"] == ["444"]
+        extra = config["platforms"]["discord"]["extra"]
+        assert extra["allow_admin_from"] == ["111"]
+        lines = (profile / ".env").read_text().splitlines()
+        assert "DISCORD_ALLOWED_USERS=111,222" in lines
+        assert "DISCORD_HOME_CHANNEL=444" in lines
+
+    @pytest.mark.parametrize(
+        ("people_text", "shown"),
+        [
+            pytest.param(
+                _PEOPLE_FORMAT_2.replace('name = "ana"', 'name = "Ana"'),
+                "people.0: ",
+                id="bad-name",
+            ),
+            pytest.param(
+                _PEOPLE_FORMAT_2.split("[[places]]")[0],
+                "run neurokit auth place",
+                id="no-places",
+            ),
+            pytest.param(
+                _PEOPLE_FORMAT_2 + "color = 1\n",
+                "people.1.color: ",
+                id="unknown-field",
+            ),
+        ],
+    )
+    def test_start_refuses_bad_format_2_file(
+        self, tmp_path, capsys, people_text, shown
+    ):
+        """A hand-edited format 2 file stops start with one refusal line.
+
+        A traceback would not say which line of the file to fix, and a file
+        with no places would let the bot answer in every channel.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        (tmp_path / "people.toml").write_text(people_text)
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert shown in err
+        assert err.count("\n") == 1
+        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
 
     def test_start_refuses_bad_channel_in_variable(
         self, tmp_path, capsys, monkeypatch

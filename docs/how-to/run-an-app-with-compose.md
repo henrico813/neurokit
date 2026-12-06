@@ -16,7 +16,7 @@ The example is the TV app of [Serve a tool over MCP](serve-a-tool-over-mcp.md). 
 In the folder that holds `compose.yaml`, clone this repository at a release:
 
 ```sh
-git clone --branch v1.5.0 \
+git clone --branch v1.6.0 \
   https://github.com/henrico813/neurokit
 ```
 
@@ -151,3 +151,52 @@ docker compose logs -f tv-gateway
 The log shows `wrote 2 people to /etc/app/people.toml`, then the gateway's lines. When `write-people` or `start` refuses, the container stops and its last log line says why, such as `DISCORD_CHANNEL_ID is unset or empty`.
 
 To change who may use the bot or where it answers, edit `.env` and run `docker compose up -d` again. Compose starts a new gateway container, which writes the new list.
+
+## Register people with a one-time code
+
+From v1.6.0, people can join the bot without typed IDs. Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin.
+
+Keep the people file on the host. In `compose.yaml`, take the three `write-people` lines out of the gateway's command, and add this line under its `volumes`:
+
+```yaml
+      - ./people:/etc/app
+```
+
+Delete the `DISCORD_USER_IDS` lines from `compose.yaml` and `.env` too, since only `write-people` read them.
+
+Pick the places where the bot answers. The command lists the places the bot can see, and you type their numbers:
+
+```sh
+docker compose run --rm tv-gateway \
+  neurokit auth place /opt/app \
+  --install /opt/app/install.toml
+```
+
+Give the bot the View Channel and Read Message History permissions in each place you pick. Without Read Message History, Discord shows the bot no messages, so `auth grant` never sees the code and gives up after 10 minutes.
+
+Add each person. The command shows a code, the person posts it in a registered place, and you type the account's shown name:
+
+```sh
+docker compose run --rm tv-gateway \
+  neurokit auth grant /opt/app \
+  --name ana --install /opt/app/install.toml
+```
+
+The person must mention the bot itself, not the bot's role, which Discord's autocomplete can offer under the same name. `--name` sets the person's name in the file; without it, grant makes one from the shown name, and `auth admin` takes that name.
+
+Start lists the registered places as the bot's channels. To drop `DISCORD_CHANNEL_ID`, delete `channels_env` from `install.toml` first, since the check refuses it while its variable is unset. Then delete the `DISCORD_CHANNEL_ID` lines from `compose.yaml` and `.env`.
+
+Make one person the admin, then start the gateway. The admin command shows the person's account and asks you to type its shown name:
+
+```sh
+docker compose run --rm tv-gateway \
+  neurokit auth admin /opt/app ana \
+  --install /opt/app/install.toml
+docker compose up -d
+```
+
+- The commands run as root in a one-off container that holds the bot token. Root owns the file, so the app cannot change who may use it.
+- A later change takes effect when the gateway next starts, so run `docker compose restart tv-gateway` after it.
+- `write-people` refuses to replace this file. A start command that still runs it stops with a `[no-id-input]` line.
+
+To move the bot to another server or channel, add the bot to the new server in Discord. Run the `auth place` command above again, pick the new places, and restart the gateway. The people keep their registration.

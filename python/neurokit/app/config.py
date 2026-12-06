@@ -21,6 +21,12 @@ from pydantic import (
     model_validator,
 )
 
+from neurokit.access.people_file import (
+    PeopleFileError,
+    PeopleFileFormat,
+    load_people_file,
+)
+
 # App and person names, such as notes-app, used with fullmatch.
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
 # An environment variable's name, never its value, used with fullmatch.
@@ -317,6 +323,9 @@ class People(_StrictModel):
     """
 
     by_platform_id: Mapping[str, Person]
+    # A ``REGISTERED`` file's place IDs, which replace install.toml's
+    # channels. None for a ``TYPED_IDS`` file.
+    places: tuple[str, ...] | None = None
 
 
 class _PeopleToml(_StrictModel):
@@ -377,6 +386,8 @@ def load_people(path: Path) -> People:
 
     It also refuses an ID not in ``<platform>:<id>`` form; the ``Person``
     model refuses a bad name, such as ``2nd-friend``, as the file loads.
+    A ``REGISTERED`` file, which ``neurokit auth`` writes, also gives the
+    registered places.
 
     Args:
         path: The people.toml file to read.
@@ -385,9 +396,11 @@ def load_people(path: Path) -> People:
         The people, mapped by each ``<platform>:<id>``.
 
     Raises:
-        ConfigError: When a name or an ID is listed twice, or an ID is not
-            in ``<platform>:<id>`` form.
+        ConfigError: When a name or an ID is listed twice, an ID is not in
+            ``<platform>:<id>`` form, or a ``REGISTERED`` file does not load.
     """
+    if read_people_format(path) not in (None, PeopleFileFormat.TYPED_IDS):
+        return _load_registered_people(path)
     by_platform_id: dict[str, Person] = {}
     names: set[str] = set()
     for index, entry in enumerate(_read_toml(path, _PeopleToml).people):
@@ -410,6 +423,72 @@ def load_people(path: Path) -> People:
                 )
             by_platform_id[platform_id] = entry
     return People(by_platform_id=by_platform_id)
+
+
+def read_people_format(path: Path) -> object:
+    """Returns a people file's format value, without checking the file.
+
+    write-people reads it too, so it replaces only a ``TYPED_IDS`` file.
+
+    Args:
+        path: The people.toml file to read.
+
+    Returns:
+        The ``format`` value, 1 when the file has none, or None when the
+        file cannot be read as TOML.
+    """
+    try:
+        with path.open("rb") as file:
+            return tomllib.load(file).get(
+                "format", PeopleFileFormat.TYPED_IDS.value
+            )
+    # TOMLDecodeError and UnicodeDecodeError are both ValueErrors.
+    except (OSError, ValueError):
+        return None
+
+
+def _load_registered_people(path: Path) -> People:
+    """Reads a ``REGISTERED`` file, keying each person by ``<chat app>:<id>``.
+
+    These are a ``TYPED_IDS`` file's keys too, so hooks and find_person read
+    both formats alike.
+
+    Args:
+        path: The people.toml file to read.
+
+    Returns:
+        The people and the registered place IDs.
+
+    Raises:
+        ConfigError: When the file does not load as ``REGISTERED``, lists
+            no places, or holds a name a ``TYPED_IDS`` file could not have.
+    """
+    try:
+        people_file = load_people_file(path)
+    except PeopleFileError as error:
+        raise ConfigError(str(error)) from error
+    # With no places, the profile would set no channel limit at all.
+    if not people_file.places:
+        raise ConfigError(
+            f"{path}: places: none registered; run neurokit auth place"
+        )
+    chat_app = people_file.bot.chat_app
+    people: list[Person] = []
+    for index, entry in enumerate(people_file.people):
+        try:
+            person = Person(
+                name=entry.name,
+                role=entry.role,
+                ids=(f"{chat_app}:{entry.id}",),
+            )
+        except ValidationError as error:
+            problem = error.errors()[0]["msg"].removeprefix("Value error, ")
+            raise ConfigError(f"{path}: people.{index}: {problem}") from error
+        people.append(person)
+    return People(
+        by_platform_id={person.ids[0]: person for person in people},
+        places=tuple(place.id for place in people_file.places),
+    )
 
 
 def _read_toml[M: _StrictModel](path: Path, model: type[M]) -> M:
