@@ -14,7 +14,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
-# Each shared code and its HTTP status. None means no broker sends it.
+# Each shared code and the HTTP status a 1.x broker sent with it. None
+# means no broker sent it.
 _SHARED_CODE_STATUSES: Mapping[str, int | None] = {
     "invalid-request": 400,
     "forbidden": 403,
@@ -59,7 +60,7 @@ class ErrorDetail:
 
 @dataclass(frozen=True)
 class Reply:
-    """The body of every broker reply and every handler answer.
+    """The body of every reply and every handler answer.
 
     ``result`` is the raw JSON text, kept as sent, because the Go binary
     passes a handler's result on without reading its numbers. It is None

@@ -247,7 +247,7 @@ def _build_input_schema(command: Command) -> dict:
 def _to_object_schema(fields: dict) -> dict:
     """Returns an object schema for manifest args.
 
-    It allows unknown keys; the broker's argument check refuses them.
+    It allows unknown keys; the manifest's argument check refuses them.
 
     Args:
         fields: The manifest args by name, each one a manifest argument.

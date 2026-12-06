@@ -86,7 +86,7 @@ class Fail(Exception):  # noqa: N818
                 command lists in ``errors``.
             message: Plain words for the caller; never a secret.
             write: For a mutation, ``NOT_SENT`` or ``SENT``. Without it, or
-                with ``VERIFIED``, the broker reports change-unknown.
+                with ``VERIFIED``, the caller gets change-unknown.
         """
         super().__init__(f"{code}: {message}")
         self.code = code
@@ -99,16 +99,15 @@ def answer_request(tool, call):
 
     The arguments arrive as JSON on stdin, and the answer goes to file 3,
     the answer pipe. The process exits 0 after a result and 1 after a Fail.
-    Any other exception exits 1 with nothing written, so the broker reports
-    a crash and the traceback stays in its log. A Files result adds a
+    Any other exception exits 1 with nothing written, so the caller gets
+    a crash and the traceback stays in the server's log. A Files result adds a
     ``files`` key that lists its paths.
 
     Args:
         tool: The Tool whose commands hold the named command.
         call: The Call that a command with a ``Call`` parameter gets.
     """
-    # Imported here, since manifest needs pydantic and health, which
-    # imports this module, uses only the standard library.
+    # Imported here, so loading this module does not load pydantic.
     from neurokit.manifest import find_call_parameter
 
     function = tool.commands[os.environ["NEUROKIT_COMMAND"]].function

@@ -110,7 +110,7 @@ class TestAnswer:
         """A crash writes no answer, so nothing reaches the caller.
 
         Not even a Done without write counts as a result. The traceback,
-        which can hold a token, stays in the broker's log.
+        which can hold a token, stays in the server's log.
         """
         process, written = handle_request(tmp_path, body)
 
@@ -121,7 +121,7 @@ class TestAnswer:
         """A program the tool starts, even at import, cannot inherit file 3.
 
         A program that leaves the handler's process group and still holds
-        file 3 makes the broker wait up to 200 ms before it replies.
+        file 3 makes ``neurokit mcp`` wait up to 200 ms before it replies.
         """
         body = "return inheritable_at_import"
 

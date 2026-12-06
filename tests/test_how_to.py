@@ -18,7 +18,7 @@ class TestHowTo:
         """The how-to's Python files work as written.
 
         Authors copy these blocks to start their first tool. A library
-        change that breaks them should fail here, not in an author's broker.
+        change that breaks them should fail here, not in an author's app.
         """
         for name, code in NAMED_BLOCK.findall(HOW_TO.read_text()):
             (tmp_path / name).write_text(code)

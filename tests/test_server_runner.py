@@ -174,8 +174,8 @@ class TestRunHandler:
     def test_run_handler_removes_handler_tmp_dir(self, tmp_path):
         """The folder a handler's private files go in is gone after the run.
 
-        Handlers are told to write scratch files there, and a broker that
-        served all day would fill the disk with one folder per request.
+        Handlers are told to write scratch files there, and a server that
+        ran all day would fill the disk with one folder per call.
         """
         result, _, _ = run_script(
             tmp_path, 'touch "$TMPDIR/scratch"; printf \'"%s"\' "$TMPDIR" >&3'
@@ -231,7 +231,7 @@ class TestRunHandler:
     def test_last_stderr_line_kept_after_cap(self, tmp_path):
         """The last stderr line survives output far past the cap.
 
-        serve names that line as the reason a check program failed, and
+        A caller names that line as the reason a program failed, and
         Go keeps only the last 4096-byte piece of a flooded stream, so
         the reason has to be the last piece rather than a whole line.
         """
@@ -248,7 +248,7 @@ class TestRunHandler:
         Go's reader stops a line at 4096 bytes, and the newline after a
         full piece closes that piece as one line of its own. If it did
         not, a later stderr line would be logged before the full stdout
-        line, and the goldens compare logged lines in arrival order.
+        line, and a log reader expects lines in arrival order.
         """
         _, _, text = run_script(
             tmp_path,

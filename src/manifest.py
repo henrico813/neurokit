@@ -28,8 +28,8 @@ _REQUIRED_LIMITS = {
     "array": {"maxItems"},
 }
 # Keys that limit nothing. ``default`` is not listed, so
-# ``Field(default=...)`` is refused: the broker never fills in a default. A
-# Python default on the parameter works and makes the argument optional.
+# ``Field(default=...)`` is refused, while a Python default on the
+# parameter works and makes the argument optional.
 _IGNORED_KEYS = {"type", "title", "description", "$defs"}
 
 
@@ -137,7 +137,7 @@ def _drop_none_option(schema, default, where):
     """Returns X's schema for a parameter typed ``X | None = None``.
 
     A schema that is not a union comes back as is. The manifest holds only
-    X, because the broker refuses null; the function gets a value or its
+    X, because the check refuses null; the function gets a value or its
     default None.
 
     Args:

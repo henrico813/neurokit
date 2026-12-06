@@ -16,7 +16,7 @@ BODY = '{"error":{"code":"unexpected","message":"x"}}'
 
 
 class TestDecodeReply:
-    """Every handler answer the broker reads goes through strict decoding."""
+    """Every handler answer ``neurokit mcp`` reads is decoded strictly."""
 
     def test_reply_at_size_limit_is_accepted(self):
         """An answer of exactly max_bytes is read, not refused.

@@ -57,7 +57,7 @@ class ToolSet:
     """The in-process commands an app offers, keyed by their tools file names.
 
     Each tool's limits come from its manifest, built in memory and checked
-    as serve checks a broker's manifest.
+    by ``parse_and_validate``.
 
     Example::
 
@@ -154,7 +154,7 @@ class ToolSet:
     def _check_args(self, command: str, args: Mapping[str, object]) -> None:
         """Raises Fail("invalid-request") when args break the command's limits.
 
-        The checks and words are the broker's, but the message starts with
+        The checks and words are the manifest's, but the message starts with
         the title and holds no words from the model, such as '"Add a note"
         was not run: text must be text of 1 to 200 characters.'
 
@@ -173,7 +173,7 @@ class ToolSet:
             validate_args_against_fields(found.limits.args, decoded)
         except ValueError as error:
             detail = str(error)
-            # The broker's words quote the model's key here.
+            # The manifest check's words quote the model's key here.
             if detail.startswith("unknown argument"):
                 detail = "it got an argument it does not take"
             title = found.definition["title"]

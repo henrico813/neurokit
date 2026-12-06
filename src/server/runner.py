@@ -33,7 +33,7 @@ _READ_BYTES = 65536
 
 
 class StopSignal(threading.Event):
-    """An Event that also wakes a poll, for serve's stop.
+    """An Event that also wakes a poll, so a server can stop its runners.
 
     ``set`` also writes one byte to a pipe, and ``read_fd`` is the
     pipe's read end, which is never drained. A runner waiting in poll
@@ -43,8 +43,8 @@ class StopSignal(threading.Event):
     def __init__(self) -> None:
         """Opens the pipe, with a non-blocking write end.
 
-        serve makes one StopSignal for each serve run. Runners poll its
-        read_fd, so a stop wakes them at once.
+        A server makes one StopSignal for each run; ``neurokit mcp`` makes
+        none. Runners poll its read_fd, so a stop wakes them at once.
         """
         super().__init__()
         self.read_fd, self._write_fd = os.pipe()
@@ -54,7 +54,7 @@ class StopSignal(threading.Event):
     def set(self) -> None:
         """Sets the event and writes the byte, once.
 
-        The signal handler in serve calls this on SIGTERM or SIGINT. A later
+        A server's signal handler calls this on SIGTERM or SIGINT. A later
         call sets the event again but writes no second byte.
         """
         if not self._wrote:
@@ -153,8 +153,8 @@ def run_handler(process: Process) -> Result:
 def _start_failure(log: JsonLog, exc: OSError) -> Result:
     """Logs and returns a program that never started.
 
-    The error text stands in as the last stderr line. Serve's
-    ``check failed:`` message then names the start error.
+    The error text stands in as the last stderr line, so a caller that
+    reports that line names the start error.
 
     Args:
         log: The log that receives the error entry.
@@ -744,8 +744,8 @@ class _HeldOutput:
         """Logs held lines as handler_output; returns the last stderr piece.
 
         add_piece records that piece even when the output budget then
-        drops it, so serve's "check failed: <last stderr line>" names
-        the same text as Go after 64 KiB of output. A failing program's
+        drops it, so the last stderr line is the same text as Go's
+        after 64 KiB of output. A failing program's
         reason usually comes last.
 
         Args:

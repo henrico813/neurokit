@@ -11,7 +11,7 @@ from collections import deque
 from collections.abc import Callable
 from enum import Enum
 
-# A slot wait rechecks the deadline and the client at least this often.
+# A slot wait rechecks the deadline and the caller at least this often.
 _SLOT_POLL_SECONDS = 0.05
 
 
@@ -69,7 +69,7 @@ class HandlerSlots:
         Args:
             count: The number of slots the request needs.
             deadline: The time.monotonic() value at which the wait gives up.
-            is_stopped: Returns True once serve is stopping.
+            is_stopped: Returns True once the server is stopping.
             is_client_gone: Returns True when the caller has hung up.
 
         Returns:
@@ -119,7 +119,7 @@ def count_slots_needed(lock: str, max_handlers: int) -> int:
 
     Args:
         lock: The command's lock setting, write or another value.
-        max_handlers: The number of handlers the broker allows.
+        max_handlers: The number of handlers the tool allows.
 
     Returns:
         The number of slots the command must take.

@@ -21,7 +21,7 @@ from neurokit.server.wire import (
 )
 
 # Shared codes a handler may send. The rest, such as spec-mismatch,
-# report what only the broker or the client can know.
+# report what only the server can know.
 _HANDLER_SHARED_CODES = (
     "invalid-request",
     "forbidden",

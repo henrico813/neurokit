@@ -27,12 +27,12 @@ def build_args(function):
 
 
 class TestManifest:
-    """How type hints become the limits the broker enforces."""
+    """How type hints become the limits neurokit enforces."""
 
     def test_type_hints_become_argument_limits(self):
-        """Each Field limit lands where the broker reads it.
+        """Each Field limit lands where the argument check reads it.
 
-        The broker enforces only what the manifest says, so a limit put
+        neurokit enforces only what the manifest says, so a limit put
         under the wrong key, or a default not marked optional, would let
         bad input through or refuse good input.
         """
@@ -99,7 +99,7 @@ class TestManifest:
         """A hint the manifest cannot express is refused, naming the parameter.
 
         Writing the manifest anyway would drop a limit the author set, or
-        leave out one the broker requires.
+        leave out one the argument check requires.
         """
 
         def plan(name):
@@ -137,7 +137,7 @@ class TestManifest:
     def test_refuses_unions_except_none_default(self, hint, defaults):
         """Only ``X | None = None`` is accepted as a union.
 
-        A manifest argument has one type, and the broker refuses null, so
+        A manifest argument has one type, and the check refuses null, so
         a required ``X | None``, or one with another default, could never
         reach the function's None case.
         """

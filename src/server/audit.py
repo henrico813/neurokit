@@ -1,4 +1,4 @@
-"""The broker's JSON log lines on stderr, in the Go binary's key order.
+"""JSON log lines on stderr, in the key order of the v0.1.0 Go broker.
 
 Each line is one object: time, level, msg, then the bound attributes,
 then the entry's own. Entries: handler_output, handler_pipe_held,

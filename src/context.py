@@ -21,7 +21,6 @@ class Call:
 
     A command gets it through a parameter typed ``Call``, which the app's
     FastMCP server or ``neurokit mcp`` fills in and the model never sees.
-    ``neurokit serve`` does not fill it in.
 
     Example::
 

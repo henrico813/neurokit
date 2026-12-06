@@ -263,7 +263,7 @@ class _ServedTool(McpTool):
         """Runs one call and returns its result or its refusal.
 
         The handler runs in a thread, so a cancelled call still holds its
-        slots until the handler exits or a deadline or serve stop kills it.
+        slots until the handler exits or its deadline kills it.
 
         Args:
             arguments: The call's arguments from the MCP client.
