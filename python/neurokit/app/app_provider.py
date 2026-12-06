@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+from neurokit.access.people_file import PeopleFileFormat
 from neurokit.app.app_runtime import start_app
 from neurokit.app.config import (
     AppConfig,
@@ -334,8 +335,11 @@ def _run_write_people(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
     people_path = flags.people.expanduser()
     people_format = read_people_format(people_path)
     # type() rather than ==, since True == 1 and 1.0 == 1 in Python.
-    is_format_1 = type(people_format) is int and people_format == 1
-    if people_path.exists() and not is_format_1:
+    is_typed_ids = (
+        type(people_format) is int
+        and people_format == PeopleFileFormat.TYPED_IDS
+    )
+    if people_path.exists() and not is_typed_ids:
         print(
             f"{_WRITE_PEOPLE_PROG}: [no-id-input] {people_path} is not a "
             "format 1 people file, such as one neurokit auth wrote; take "

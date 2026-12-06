@@ -242,7 +242,7 @@ def _prepare_command(
         print(_USAGE, file=stderr)
         return _EXIT_USAGE_ERROR
     if not stdin.isatty():
-        return _refuse(
+        return _print_refusal(
             prog,
             "[terminal-only] standard input is not a terminal; run "
             f"{prog} at an interactive terminal",
@@ -256,8 +256,8 @@ def _prepare_command(
         )
         install = load_install_config(install_path.expanduser())
     except ConfigError as error:
-        return _refuse(prog, str(error), stderr)
-    ask = functools.partial(_ask, stdin, stdout)
+        return _print_refusal(prog, str(error), stderr)
+    ask = functools.partial(_ask_for_line, stdin, stdout)
     tell = functools.partial(print, file=stdout, flush=True)
     return flags, install, ask, tell
 
@@ -278,18 +278,18 @@ def _call_register(
     try:
         result = call()
     except ConfigError as error:
-        return _refuse(prog, str(error), stderr)
+        return _print_refusal(prog, str(error), stderr)
     # set_places, register_person and set_role ask before they write, so
     # nothing was written.
     except EOFError:
-        return _refuse(prog, "input ended before an answer", stderr)
+        return _print_refusal(prog, "input ended before an answer", stderr)
     # write_people_file raises it, such as for a folder root owns.
     except OSError as error:
-        return _refuse(
+        return _print_refusal(
             prog, f"cannot write the people file: {error.strerror}", stderr
         )
     if isinstance(result, Refusal):
-        return _refuse(prog, f"[{result.rule}] {result.line}", stderr)
+        return _print_refusal(prog, f"[{result.rule}] {result.line}", stderr)
     return result
 
 
@@ -320,7 +320,7 @@ def _make_adapter(install: InstallConfig) -> DiscordAdapter:
     return DiscordAdapter(token)
 
 
-def _ask(stdin: TextIO, stdout: TextIO, prompt: str) -> str:
+def _ask_for_line(stdin: TextIO, stdout: TextIO, prompt: str) -> str:
     """Prints a prompt and a ``> `` mark, then reads one answer line.
 
     Args:
@@ -342,7 +342,7 @@ def _ask(stdin: TextIO, stdout: TextIO, prompt: str) -> str:
     return line.rstrip("\n")
 
 
-def _refuse(prog: str, line: str, stderr: TextIO) -> int:
+def _print_refusal(prog: str, line: str, stderr: TextIO) -> int:
     """Prints one refusal line after the program name and returns 1.
 
     Args:

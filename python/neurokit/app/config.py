@@ -21,7 +21,11 @@ from pydantic import (
     model_validator,
 )
 
-from neurokit.access.people_file import PeopleFileError, load_people_file
+from neurokit.access.people_file import (
+    PeopleFileError,
+    PeopleFileFormat,
+    load_people_file,
+)
 
 # App and person names, such as notes-app, used with fullmatch.
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
@@ -319,8 +323,8 @@ class People(_StrictModel):
     """
 
     by_platform_id: Mapping[str, Person]
-    # A format 2 file's registered place IDs, which replace install.toml's
-    # channels. None for a format 1 file.
+    # A ``REGISTERED`` file's place IDs, which replace install.toml's
+    # channels. None for a ``TYPED_IDS`` file.
     places: tuple[str, ...] | None = None
 
 
@@ -382,7 +386,7 @@ def load_people(path: Path) -> People:
 
     It also refuses an ID not in ``<platform>:<id>`` form; the ``Person``
     model refuses a bad name, such as ``2nd-friend``, as the file loads.
-    A format 2 file, which ``neurokit auth`` writes, also gives the
+    A ``REGISTERED`` file, which ``neurokit auth`` writes, also gives the
     registered places.
 
     Args:
@@ -393,10 +397,10 @@ def load_people(path: Path) -> People:
 
     Raises:
         ConfigError: When a name or an ID is listed twice, an ID is not in
-            ``<platform>:<id>`` form, or a format 2 file does not load.
+            ``<platform>:<id>`` form, or a ``REGISTERED`` file does not load.
     """
-    if read_people_format(path) not in (None, _FORMAT):
-        return _load_people_format_2(path)
+    if read_people_format(path) not in (None, PeopleFileFormat.TYPED_IDS):
+        return _load_registered_people(path)
     by_platform_id: dict[str, Person] = {}
     names: set[str] = set()
     for index, entry in enumerate(_read_toml(path, _PeopleToml).people):
@@ -424,8 +428,7 @@ def load_people(path: Path) -> People:
 def read_people_format(path: Path) -> object:
     """Returns a people file's format value, without checking the file.
 
-    write-people reads it too, so it never replaces a file in format 2
-    or later.
+    write-people reads it too, so it replaces only a ``TYPED_IDS`` file.
 
     Args:
         path: The people.toml file to read.
@@ -436,16 +439,18 @@ def read_people_format(path: Path) -> object:
     """
     try:
         with path.open("rb") as file:
-            return tomllib.load(file).get("format", _FORMAT)
+            return tomllib.load(file).get(
+                "format", PeopleFileFormat.TYPED_IDS.value
+            )
     # TOMLDecodeError and UnicodeDecodeError are both ValueErrors.
     except (OSError, ValueError):
         return None
 
 
-def _load_people_format_2(path: Path) -> People:
-    """Reads a format 2 file, keying each person by ``<chat app>:<id>``.
+def _load_registered_people(path: Path) -> People:
+    """Reads a ``REGISTERED`` file, keying each person by ``<chat app>:<id>``.
 
-    These are a format 1 file's keys too, so hooks and find_person read
+    These are a ``TYPED_IDS`` file's keys too, so hooks and find_person read
     both formats alike.
 
     Args:
@@ -455,8 +460,8 @@ def _load_people_format_2(path: Path) -> People:
         The people and the registered place IDs.
 
     Raises:
-        ConfigError: When the file does not load as format 2, lists no
-            places, or holds a name a format 1 file could not have.
+        ConfigError: When the file does not load as ``REGISTERED``, lists
+            no places, or holds a name a ``TYPED_IDS`` file could not have.
     """
     try:
         people_file = load_people_file(path)

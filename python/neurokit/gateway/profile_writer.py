@@ -158,7 +158,7 @@ def _list_channels(
 ) -> list[str]:
     """Returns the sorted channel IDs where the bot answers.
 
-    A format 2 people file's registered places replace channels and
+    A ``REGISTERED`` people file's places replace channels and
     channels_env. _check_app has refused an unset channels_env before
     start gets here. No message repeats the variable's value, which a
     mistyped name could point at a secret.
@@ -221,7 +221,7 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
 
     A chat app with channels also gets its first channel ID, in text
     order, as Hermes's home channel, whether it comes from channels,
-    channels_env or a format 2 file's places. write_profile calls it
+    channels_env or a ``REGISTERED`` file's places. write_profile calls it
     before any file is written, so a refused secret or channel stops the write.
 
     Args:
