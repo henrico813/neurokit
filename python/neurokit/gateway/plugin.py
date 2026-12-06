@@ -5,7 +5,7 @@ loads the plugin. Each tool body runs its command through the in-process
 server or on the command's MCP server, on the plugin's own event loop
 thread. A server command's files go out with the turn's reply, as
 ``gateway/files.py`` says. Read ``register_app`` first, then
-``make_tool_handler``.
+``_make_tool_handler``.
 """
 
 import asyncio
@@ -132,7 +132,7 @@ def register_app(ctx: object, settings_path: Path) -> None:
                 "description": definition["description"],
                 "parameters": definition["inputSchema"],
             },
-            handler=make_tool_handler(served, name, send=send, loop=loop),
+            handler=_make_tool_handler(served, name, send=send, loop=loop),
             description=definition["description"],
         )
     # Hooks go last, so after a failed load the plugin's fallback hook is
@@ -147,7 +147,7 @@ def register_app(ctx: object, settings_path: Path) -> None:
     )
 
 
-def make_tool_handler(
+def _make_tool_handler(
     served: ServedApp,
     command: str,
     *,

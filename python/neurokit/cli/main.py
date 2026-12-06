@@ -65,7 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             from neurokit.cli.run import run_with_flags
 
             return run_with_flags(
-                args[1:], read_version(), sys.stdout, sys.stderr
+                args[1:], _read_version(), sys.stdout, sys.stderr
             )
         case "call":
             from neurokit.cli.send import run_call
@@ -74,7 +74,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         case "help":
             from neurokit.cli.help import run_help
 
-            return run_help(args[1:], read_version(), sys.stdout, sys.stderr)
+            return run_help(args[1:], _read_version(), sys.stdout, sys.stderr)
         case "health":
             from neurokit.cli.send import run_health
 
@@ -91,7 +91,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 2
 
 
-def read_version() -> str:
+def _read_version() -> str:
     """Returns the installed neurokit-broker version, or "unknown".
 
     ``run`` and ``help`` print it.

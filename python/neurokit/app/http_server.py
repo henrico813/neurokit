@@ -5,7 +5,7 @@ the agent's process. Each call needs the bearer token, and runs in a
 handler process killed at its deadline. A command with ``returns_files``
 writes into a folder the server makes for that call under
 ``--output-dir``. Read ``run_mcp_command`` first, then
-``build_http_server``.
+``_build_http_server``.
 """
 
 import asyncio
@@ -50,7 +50,7 @@ from neurokit.tools import _RefusalError, load_tool_broker
 
 _PROG = "neurokit mcp"
 _PR_SET_DUMPABLE = 4
-USAGE = (
+_USAGE = (
     f"usage: {_PROG} --port <n> --token-env <VAR> [--host <addr>]"
     " [--output-dir <folder>] <tool file>..."
 )
@@ -60,7 +60,7 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     """Serves the tool files over HTTP until the process is stopped.
 
     The token comes from the variable --token-env names, never from a
-    flag. Returns 2 after USAGE and 1 after ``neurokit mcp: <reason>``,
+    flag. Returns 2 after _USAGE and 1 after ``neurokit mcp: <reason>``,
     such as an unset token variable or an output path that is not a
     folder.
 
@@ -81,7 +81,7 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     try:
         flags = parser.parse_args(list(args))
     except FlagError:
-        print(USAGE, file=stderr)
+        print(_USAGE, file=stderr)
         return 2
     if os.getpid() == 1:
         print(
@@ -108,7 +108,7 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
             (path.resolve(), load_tool_broker(path))
             for path in flags.tool_files
         ]
-        server = build_http_server(
+        server = _build_http_server(
             tool_files,
             token=token,
             log=JsonLog(sys.stderr),
@@ -137,7 +137,7 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     return 0
 
 
-def build_http_server(
+def _build_http_server(
     tool_files: Sequence[tuple[Path, Broker]],
     *,
     token: str,
@@ -166,7 +166,7 @@ def build_http_server(
 
     Example::
 
-        server = build_http_server([(path, broker)], token=token, log=log)
+        server = _build_http_server([(path, broker)], token=token, log=log)
         asyncio.run(server.run_http_async(transport="http", port=8000))
     """
     for _, broker in tool_files:
@@ -239,7 +239,7 @@ def _make_process_undumpable() -> None:
 class _ServedFile:
     """One tool file and the handler slots its commands share.
 
-    build_http_server makes one for each tool file. The file's commands
+    _build_http_server makes one for each tool file. The file's commands
     draw on the same slots, so its handlers together stay within
     max_handlers.
     """

@@ -29,7 +29,7 @@ from neurokit.answer import NOT_SENT, Fail
 if TYPE_CHECKING:
     from neurokit.app.calls import Request
 
-logger = logging.getLogger(__name__)
+_logger = logging.getLogger(__name__)
 _ASK_SECONDS = 300.0
 # The key of the ask in the round's input requests and in the answers.
 _ASK_KEY = "approval"
@@ -334,7 +334,7 @@ def build_elicitation_handler(
         except (ApprovalUnavailable, TimeoutError):
             return ElicitResult(action="cancel")
         except Exception:
-            logger.exception("asking for a yes to %s failed", command)
+            _logger.exception("asking for a yes to %s failed", command)
             return ElicitResult(action="cancel")
         if outcome is Outcome.YES:
             return ElicitResult(action="accept", content={"approve": True})

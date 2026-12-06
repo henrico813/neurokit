@@ -1,7 +1,7 @@
 """App provider mode, which runs an app for people in a chat app.
 
 It has four subcommands, ``check``, ``init``, ``start`` and
-``write-people``. Read ``main`` and ``check_app`` first, then
+``write-people``. Read ``main`` and ``_check_app`` first, then
 ``start_app`` in ``app_runtime``.
 """
 
@@ -118,7 +118,7 @@ _EXIT_USAGE_ERROR = 2
 
 
 @dataclass(frozen=True)
-class CheckReport:
+class _CheckReport:
     """The lines ``neurokit app-provider check`` prints, split by kind.
 
     The command exits 1 when ``refusals`` holds a line, and 0 otherwise,
@@ -129,7 +129,7 @@ class CheckReport:
     warnings: tuple[str, ...]
 
 
-def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
+def _check_app(app_dir: Path, install_path: Path | None) -> _CheckReport:
     """Returns one line per setup problem, each a refusal or a warning.
 
     Files are checked in order, and one that does not load ends the check
@@ -142,7 +142,7 @@ def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
             one under ~/.config/neurokit-apps/<app name>/.
 
     Returns:
-        A CheckReport with the refusals and the warnings.
+        A _CheckReport with the refusals and the warnings.
     """
     try:
         app = load_app_config(app_dir / "app.toml")
@@ -153,7 +153,7 @@ def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
         install = load_install_config(install_path)
         people = load_people(install.people)
     except ConfigError as error:
-        return CheckReport((str(error),), ())
+        return _CheckReport((str(error),), ())
     refusals = _find_chat_app_problems(install_path, install, people)
     refusals += _find_server_problems(app_dir, app)
     refusals += _find_output_folder_problems(
@@ -167,7 +167,7 @@ def check_app(app_dir: Path, install_path: Path | None) -> CheckReport:
             f"the {_MAX_INSTRUCTIONS_BYTES}-byte limit; the model reads "
             "them on every turn"
         )
-    return CheckReport(tuple(refusals), tuple(warnings))
+    return _CheckReport(tuple(refusals), tuple(warnings))
 
 
 def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
@@ -205,7 +205,7 @@ def main(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
 def _run_check(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
     """Runs ``app-provider check``; returns its exit code.
 
-    The start subcommand runs the same check_app call before it starts the
+    The start subcommand runs the same _check_app call before it starts the
     app.
 
     Args:
@@ -229,7 +229,7 @@ def _run_check(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
         print(f"{_CHECK_PROG}: {error}", file=stderr)
         print(_CHECK_USAGE, file=stderr)
         return _EXIT_USAGE_ERROR
-    report = check_app(flags.app_dir, flags.install)
+    report = _check_app(flags.app_dir, flags.install)
     return _print_report(_CHECK_PROG, flags.app_dir, report, stdout, stderr)
 
 
@@ -259,7 +259,7 @@ def _run_start(args: list[str], stdout: TextIO, stderr: TextIO) -> int:
         print(f"{_START_PROG}: {error}", file=stderr)
         print(_START_USAGE, file=stderr)
         return _EXIT_USAGE_ERROR
-    report = check_app(flags.app_dir, flags.install)
+    report = _check_app(flags.app_dir, flags.install)
     if _print_problems(_START_PROG, report, stderr):
         return _EXIT_REFUSAL
     return start_app(flags.app_dir, flags.install, stderr)
@@ -419,7 +419,7 @@ def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
         return _EXIT_REFUSAL
     if keeps_people:
         print(f"{_INIT_PROG}: keeping {people_path}", file=stdout)
-    report = check_app(app_dir, install_path)
+    report = _check_app(app_dir, install_path)
     return _print_report(_INIT_PROG, app_dir, report, stdout, stderr)
 
 
@@ -661,7 +661,7 @@ def _quote_toml_string(value: str) -> str:
 def _print_report(
     prog: str,
     app_dir: Path,
-    report: CheckReport,
+    report: _CheckReport,
     stdout: TextIO,
     stderr: TextIO,
 ) -> int:
@@ -687,7 +687,7 @@ def _print_report(
     return _EXIT_SUCCESS
 
 
-def _print_problems(prog: str, report: CheckReport, stderr: TextIO) -> bool:
+def _print_problems(prog: str, report: _CheckReport, stderr: TextIO) -> bool:
     """Prints a report's refusals and warnings; tells whether it refused.
 
     Warnings print but do not count as a refusal.

@@ -156,7 +156,7 @@ def _build_config(
 def _list_channels(name: str, chat_app: ChatAppInstall) -> list[str]:
     """Returns the sorted channel IDs from channels and channels_env.
 
-    check_app has refused an unset channels_env before start gets here.
+    _check_app has refused an unset channels_env before start gets here.
     No message repeats the variable's value, which a mistyped name could
     point at a secret.
 

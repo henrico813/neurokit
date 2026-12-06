@@ -37,16 +37,16 @@ from neurokit.server.wire import (
 
 # A broker replies change-unknown up to 2 s after a handler's deadline,
 # once it has stopped the handler, so the client waits longer than that.
-EXTRA_WAIT_SECONDS = 5
+_EXTRA_WAIT_SECONDS = 5
 # Room beside the handler's answer for the write field, the request ID
 # and the broker's message.
 REPLY_ENVELOPE_BYTES = 4 << 10
 
 
-class BadReply(Exception):
+class _BadReply(Exception):
     """The broker's reply was not one JSON reply that matches its status.
 
-    read_matching_reply raises it, and send_request reports it as a failure
+    _read_matching_reply raises it, and send_request reports it as a failure
     instead of letting it escape.
     """
 
@@ -120,7 +120,7 @@ def send_command(
 
     It sends the checked body, not the decoded arguments, because only
     the body still holds the approval label the broker audits. The
-    client waits the command's deadline plus EXTRA_WAIT_SECONDS for a
+    client waits the command's deadline plus _EXTRA_WAIT_SECONDS for a
     reply, and uses no proxy and no redirect. A body the manifest
     refuses raises ManifestError before anything is sent.
 
@@ -145,7 +145,7 @@ def send_command(
     if url is None:
         missing = ValueError(f"{manifest.broker_url_env} is not set")
         return describe_missing_reply(command.mutating, False, missing)
-    timeout = command.deadline_ms / 1000 + EXTRA_WAIT_SECONDS
+    timeout = command.deadline_ms / 1000 + _EXTRA_WAIT_SECONDS
     # The broker's JSON writer turns each <, > or & into six characters.
     cap = 6 * command.max_response_bytes + REPLY_ENVELOPE_BYTES
     reply, connected, failure = send_request(
@@ -159,7 +159,7 @@ def send_command(
     if failure is not None:
         return describe_missing_reply(command.mutating, connected, failure)
     if command.mutating:
-        return mark_unclear_reply_unknown(reply)
+        return _mark_unclear_reply_unknown(reply)
     return reply
 
 
@@ -235,16 +235,16 @@ def send_request(
         # The connection timeout only bounds one read, so a broker that
         # trickles bytes would reset it forever and end this exchange
         # only through this timer.
-        timer = threading.Timer(timeout, stop_exchange, (connection.sock,))
+        timer = threading.Timer(timeout, _stop_exchange, (connection.sock,))
         timer.start()
         path = parts.path or "/"
         connection.request(method, path, body=body, headers=headers)
-        reply = read_matching_reply(connection.getresponse(), cap)
+        reply = _read_matching_reply(connection.getresponse(), cap)
         return reply, True, None
     except (
         OSError,
         http.client.HTTPException,
-        BadReply,
+        _BadReply,
         ValueError,
     ) as failure:
         return Reply(), connected, failure
@@ -255,7 +255,7 @@ def send_request(
             connection.close()
 
 
-def stop_exchange(sock: socket.socket) -> None:
+def _stop_exchange(sock: socket.socket) -> None:
     """Ends a running exchange by shutting its socket down.
 
     A read cut this way fails or returns a partial body, so the caller
@@ -270,10 +270,12 @@ def stop_exchange(sock: socket.socket) -> None:
         pass
 
 
-def read_matching_reply(response: http.client.HTTPResponse, cap: int) -> Reply:
+def _read_matching_reply(
+    response: http.client.HTTPResponse, cap: int
+) -> Reply:
     """Reads at most cap bytes and returns the reply if it fits its status.
 
-    It raises BadReply for any other reply. Every 3xx is refused before
+    It raises _BadReply for any other reply. Every 3xx is refused before
     its body is read, which is stricter than Go's client, because
     following a redirect would send the request to another machine.
 
@@ -285,11 +287,11 @@ def read_matching_reply(response: http.client.HTTPResponse, cap: int) -> Reply:
         The reply, when its body is one reply that matches the status.
 
     Raises:
-        BadReply: When the status is a redirect, the body is over cap or
+        _BadReply: When the status is a redirect, the body is over cap or
             is not one reply, or the reply does not match the status.
     """
     if 300 <= response.status < 400:
-        raise BadReply(
+        raise _BadReply(
             "the broker replied with a redirect, which neurokit never follows"
         )
     data = response.read(cap + 1)
@@ -298,18 +300,18 @@ def read_matching_reply(response: http.client.HTTPResponse, cap: int) -> Reply:
             raise JsonError(f"JSON is larger than {cap} bytes")
         reply = decode_reply(data, cap)
     except (JsonError, ValueError) as decode_error:
-        raise BadReply(
+        raise _BadReply(
             f"HTTP {response.status} with a body that is not a reply: "
             f"{decode_error}"
         ) from decode_error
     mismatch = f"HTTP {response.status} with a reply that does not match it"
     if 200 <= response.status < 300:
         if reply.result is None or reply.error is not None:
-            raise BadReply(mismatch)
+            raise _BadReply(mismatch)
     elif (
         reply.error is None or not reply.error.code or reply.result is not None
     ):
-        raise BadReply(mismatch)
+        raise _BadReply(mismatch)
     return reply
 
 
@@ -347,7 +349,7 @@ def describe_missing_reply(
     return Reply(error=ErrorDetail("broker-unavailable", message))
 
 
-def mark_unclear_reply_unknown(reply: Reply) -> Reply:
+def _mark_unclear_reply_unknown(reply: Reply) -> Reply:
     """Turns a mutating reply with an unclear write into change-unknown.
 
     It applies the broker's unclear-change rule again, so an old or

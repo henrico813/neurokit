@@ -79,7 +79,7 @@ class JsonLog:
             msg: The message written in the line's msg field.
             **attrs: The entry's own attributes, after the bound ones.
         """
-        entry = {"time": format_now_text(), "level": str(level), "msg": msg}
+        entry = {"time": _format_now_text(), "level": str(level), "msg": msg}
         entry.update(self._bound)
         entry.update(attrs)
         line = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
@@ -91,7 +91,7 @@ class JsonLog:
             self._stream.flush()
 
 
-def format_now_text() -> str:
+def _format_now_text() -> str:
     """Returns the local time as slog's RFC3339Nano, to the microsecond.
 
     write_entry calls it for each line, so each entry has the time it was
