@@ -23,7 +23,7 @@ USAGE = """usage: neurokit app-provider check <app folder> [--install <file>]
        neurokit mcp --port <n> --token-env <VAR> [--host <addr>] <tool file>...
 
 app-provider  app provider mode: set up, check or start an app, or write people
-auth          at a terminal, pick a bot's places and add its people by proof
+auth          at a terminal, pick a bot's places and add people who post a code
 serve         start a broker, which runs a tool's commands for callers
 run           send one command to a broker, with flags
 call          send one command to a broker, with JSON arguments

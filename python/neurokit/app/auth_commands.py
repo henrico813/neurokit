@@ -212,7 +212,7 @@ def _prepare_command(
     """Parses the flags, checks for a terminal and reads install.toml.
 
     No command takes an account or place ID, so a copied ID cannot stand
-    in for a proof.
+    in for the posted code.
 
     Args:
         prog: The program name printed before each line.

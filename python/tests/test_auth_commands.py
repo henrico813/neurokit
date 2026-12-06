@@ -1,7 +1,7 @@
 """Tests for ``neurokit auth`` on the sample app.
 
 A fake chat app stands in for Discord. test_access_core.py tests the
-proof, places and roles behind these commands.
+claim, places and roles behind these commands.
 """
 
 import io
@@ -11,7 +11,7 @@ from typing import Literal
 
 import pytest
 
-from neurokit.access.facts import Bot
+from neurokit.access.adapter import Bot
 from neurokit.access.people_file import BotEntry, PeopleFile, PersonEntry
 from neurokit.app import auth_commands
 from neurokit.app.config import load_people

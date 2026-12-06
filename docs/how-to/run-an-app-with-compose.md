@@ -152,9 +152,9 @@ The log shows `wrote 2 people to /etc/app/people.toml`, then the gateway's lines
 
 To change who may use the bot or where it answers, edit `.env` and run `docker compose up -d` again. Compose starts a new gateway container, which writes the new list.
 
-## Register people by proof
+## Register people with a one-time code
 
-From v1.6.0, people can join the bot by proof instead of typed IDs. Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin.
+From v1.6.0, people can join the bot without typed IDs. Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin.
 
 Keep the people file on the host. In `compose.yaml`, take the three `write-people` lines out of the gateway's command, and add this line under its `volumes`:
 
@@ -172,7 +172,7 @@ docker compose run --rm tv-gateway \
   --install /opt/app/install.toml
 ```
 
-Give the bot the View Channel and Read Message History permissions in each place you pick. Without Read Message History, Discord shows the bot no messages, so `auth grant` finds no proof and gives up after 10 minutes.
+Give the bot the View Channel and Read Message History permissions in each place you pick. Without Read Message History, Discord shows the bot no messages, so `auth grant` never sees the code and gives up after 10 minutes.
 
 Add each person. The command shows a code, the person posts it in a registered place, and you type the account's shown name:
 
