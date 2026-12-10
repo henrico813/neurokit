@@ -91,6 +91,8 @@ def write_apps_file(path: Path, saved: AppsFile) -> None:
             if isinstance(value, list):
                 items = ", ".join(quote_toml_string(item) for item in value)
                 lines.append(f"{field} = [{items}]")
+            elif isinstance(value, int):
+                lines.append(f"{field} = {value}")
             else:
                 lines.append(f"{field} = {quote_toml_string(value)}")
         lines.append("")

@@ -36,6 +36,16 @@ class AppEntry(BaseModel):
     env_file: str | None = Field(
         None, description="env file on that host, passed as --env-file"
     )
+    admin_service: str | None = Field(
+        None,
+        description="the app's admin service, which runs auth and invite"
+        " left out to run the gateway service",
+    )
+    app_user: int | None = Field(
+        None,
+        description="the uid the app runs as in the gateway when status,"
+        " logs and restart commands run",
+    )
 
 
 class TransportError(Exception):
@@ -74,16 +84,18 @@ def compose_argv(
     return [*ssh, "-o", timeout, app.ssh, shlex.join(compose)]
 
 
-def build_image_command(
-    service: str, words: Sequence[str], tty: bool = False
+def build_admin_command(
+    app: AppEntry, words: Sequence[str], tty: bool = False
 ) -> list[str]:
     """Returns ``docker compose`` arguments to run neurokit in a new container.
 
     A service is one container entry in ``compose.yaml``. ``compose run``
-    starts a second copy of the service and deletes it when the command
-    ends. The copy keeps the service's environment, secrets and volumes.
-    It also runs the image's entrypoint, the program that runs first in
-    a container, such as one that loads the bot token from a file.
+    starts a second copy of the app's admin service, or of its gateway
+    service when the app names no admin service. It deletes the copy
+    when the command ends. The copy keeps the service's environment,
+    secrets and volumes. It also runs the image's entrypoint, the program
+    that runs first in a container, such as one that loads the bot token
+    from a file.
 
     ``neurokit`` and its words replace the service's ``command:``, so
     nothing in ``command:`` runs in the copy. A token read there, or a
@@ -93,7 +105,7 @@ def build_image_command(
     miss a token the entrypoint loads.
 
     Args:
-        service: The app's gateway service.
+        app: The saved app.
         words: The words after ``neurokit``, such as ``["status"]``.
         tty: Whether the command needs a terminal, as auth's questions do.
             Pass the same value to ``ComposeTransport.run``, which gives
@@ -102,10 +114,43 @@ def build_image_command(
 
     Returns:
         The ``docker compose`` arguments, such as ``["run", "--rm",
-        "--no-deps", "-T", "gateway", "neurokit", "status"]``.
+        "--no-deps", "-T", "admin", "neurokit", "status"]``.
     """
     no_tty = [] if tty else ["-T"]
+    service = app.admin_service or app.service
     return ["run", "--rm", "--no-deps", *no_tty, service, "neurokit", *words]
+
+
+def build_exec_command(app: AppEntry, words: Sequence[str]) -> list[str]:
+    """Returns the compose words that run neurokit in the running gateway.
+
+    The exec runs as the app's user, the only one that reads the
+    gateway's log, since the container's root holds no capabilities.
+
+    Args:
+        app: The saved app.
+        words: The words after ``neurokit``, such as ``["status"]``.
+
+    Returns:
+        The words, such as ``["exec", "-T", "-u", "1000", "gateway",
+        "neurokit", "status"]``.
+
+    Raises:
+        TransportError: When the app sets no app_user.
+    """
+    if app.app_user is None:
+        raise TransportError(
+            "this app sets no app_user; add app_user to apps.toml"
+        )
+    return [
+        "exec",
+        "-T",
+        "-u",
+        str(app.app_user),
+        app.service,
+        "neurokit",
+        *words,
+    ]
 
 
 class ComposeTransport:

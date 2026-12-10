@@ -32,8 +32,9 @@ drop its comments.
 
   add <name> (--ssh <host> | --local)
       --compose <project> --service <service>
+      [--admin-service <service>] [--app-user <uid>]
       [--compose-file <path>]... [--env-file <path>]
-                  save an app; --local saves each
+                  save an app and --local saves each
                   path as an absolute path
   list            saved apps; * marks the default
   show <name>     one app's settings, and the main docker
@@ -63,8 +64,8 @@ Each restarts the gateway at the end when it runs
 The app starts only once it has picked channels and
 an admin.""",
     "status": """usage: neurokit status [--json]
-Shows the gateway and tool server state, whether the
-bot reached Discord, and the servers it is in.
+Shows the gateway and tool server state and
+whether the bot reached Discord.
 Exits 1 when something is down.""",
     "logs": """usage: neurokit logs [-n <lines>] [-f]
 Prints the gateway's container output and the chat
