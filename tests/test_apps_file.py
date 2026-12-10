@@ -48,6 +48,37 @@ def test_app_add_keeps_settings_and_default(tmp_path: Path) -> None:
     assert listed.splitlines()[0].startswith("* notes")
 
 
+def test_app_add_saves_admin_fields(tmp_path: Path) -> None:
+    """The admin service name and the app user round-trip unchanged.
+
+    The admin service runs auth and invite and the exec reads the log
+    as the app user, so a lost or quoted value, which pydantic refuses
+    as an int, sends every command to the wrong container.
+    """
+    path = tmp_path / "apps.toml"
+
+    _run(
+        path,
+        "add",
+        "notes",
+        "--ssh",
+        "myserver",
+        "--compose",
+        "ai",
+        "--service",
+        "gateway",
+        "--admin-service",
+        "admin",
+        "--app-user",
+        "1000",
+    )
+
+    saved = pick_app(None, path)
+    assert saved.admin_service == "admin"
+    assert saved.app_user == 1000
+    assert "app_user = 1000" in path.read_text(encoding="utf-8")
+
+
 def test_app_add_local_saves_absolute_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

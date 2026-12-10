@@ -1,7 +1,7 @@
 """``neurokit status``: whether the app runs and reaches its chat.
 
 On the host, ``run_on_host`` asks docker compose for each service's
-state and the gateway's image for its sign-in. In the image,
+state and the running gateway for its sign-in. In the image,
 ``run_in_image`` answers that question as JSON.
 """
 
@@ -11,9 +11,13 @@ from collections.abc import Sequence
 from typing import TextIO
 
 from neurokit.app.config import InstallConfig, load_image_install
-from neurokit.auth.command import make_discord_adapter
 from neurokit.cli.commands import USAGES
-from neurokit.cli.transport import AppEntry, ComposeTransport, TransportError
+from neurokit.cli.transport import (
+    AppEntry,
+    ComposeTransport,
+    TransportError,
+    build_exec_command,
+)
 from neurokit.gateway.profile import GATEWAY_LOG
 from neurokit.restart import read_image_status
 
@@ -69,7 +73,7 @@ def run_in_image(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
 def _show_status(
     as_json: bool, app: AppEntry, transport: ComposeTransport, stdout: TextIO
 ) -> int:
-    """Prints each service's state, the chat sign-in and the servers.
+    """Prints each service's state and the chat sign-in.
 
     The tool servers are the services the gateway depends on in the
     compose file.
@@ -85,10 +89,12 @@ def _show_status(
         gateway waits on, and the bot reached its chat; else 1.
 
     Raises:
-        TransportError: When a compose call fails or the compose file
-            has no such service. json.loads raises ValueError when
-            compose prints something other than JSON.
+        TransportError: When a compose call fails, the compose file has
+            no such service, or the app sets no app_user. json.loads
+            raises ValueError when compose prints something other than
+            JSON.
     """
+    status_words = build_exec_command(app, ["status", "--json"])
     # --no-interpolate keeps .env values, such as tokens, out of the output.
     config = json.loads(
         "\n".join(
@@ -116,22 +122,15 @@ def _show_status(
     services = {name: found.get(name, "missing") for name in names}
     image = {}
     if services[app.service] == "running":
-        image = read_image_status(app, transport)
+        image = read_image_status(status_words, transport)
     connected = image.get("connected_as")
-    found_servers = image.get("servers")
-    servers = found_servers if isinstance(found_servers, list) else []
     if as_json:
-        report = {
-            "services": services,
-            "connected_as": connected,
-            "servers": servers,
-        }
+        report = {"services": services, "connected_as": connected}
         print(json.dumps(report), file=stdout)
     else:
         for name, state in services.items():
             print(f"{name}  {state}", file=stdout)
         print(f"Connected as {connected or '(not yet)'}", file=stdout)
-        print(f"Servers: {', '.join(servers) or '(none)'}", file=stdout)
     is_up = all(
         state in ("running", _COMPLETED) for state in services.values()
     )
@@ -169,11 +168,12 @@ def _read_states(lines: list[str], one_shots: set[str]) -> dict[str, str]:
 
 
 def _print_status(install: InstallConfig, stdout: TextIO) -> int:
-    """Prints the newest "Connected as" text and the bot's servers as JSON.
+    """Prints the newest "Connected as" text as JSON.
 
-    For example ``{"connected_as": "notes#1", "servers": ["home"]}``.
-    connected_as is null until Hermes signs in after its last start,
-    since start moves the older log aside.
+    For example ``{"connected_as": "notes#1"}``. connected_as is null
+    until Hermes signs in after its last start, since start moves the
+    older log aside. No chat app is asked, so this runs inside the
+    running gateway as the app's user, with no bot token.
 
     Args:
         install: The image's install.toml.
@@ -189,7 +189,6 @@ def _print_status(install: InstallConfig, stdout: TextIO) -> int:
         for line in text.splitlines():
             if _CONNECTED in line:
                 connected = line.partition(_CONNECTED)[2].strip()
-    servers = sorted(make_discord_adapter(install).list_servers().values())
-    report = {"connected_as": connected, "servers": servers}
+    report = {"connected_as": connected}
     print(json.dumps(report), file=stdout)
     return 0

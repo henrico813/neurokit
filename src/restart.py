@@ -14,7 +14,7 @@ from neurokit.cli.transport import (
     AppEntry,
     ComposeTransport,
     TransportError,
-    build_image_command,
+    build_exec_command,
 )
 
 # Hermes signs in to Discord within seconds; 120 s also covers a slow
@@ -50,11 +50,15 @@ def run_on_host(
     if list(args):
         print(USAGES["restart"], file=stderr)
         return 2
-    return restart_gateway(app, transport, stdout, stderr, sleep, monotonic)
+    status_words = build_exec_command(app, ["status", "--json"])
+    return restart_gateway(
+        app, status_words, transport, stdout, stderr, sleep, monotonic
+    )
 
 
 def restart_gateway(
     app: AppEntry,
+    status_words: list[str],
     transport: ComposeTransport,
     stdout: TextIO,
     stderr: TextIO,
@@ -65,6 +69,7 @@ def restart_gateway(
 
     Args:
         app: The saved app.
+        status_words: The exec words that read the gateway's status.
         transport: Runs the compose calls.
         stdout: Where the Connected as line is printed.
         stderr: Where a failed restart or the time limit is printed.
@@ -83,7 +88,9 @@ def restart_gateway(
         # Sleep before the first poll, so start usually has moved the old
         # log aside; a slower start can still show the old Connected as line.
         sleep(_POLL_S)
-        connected = read_image_status(app, transport).get("connected_as")
+        connected = read_image_status(status_words, transport).get(
+            "connected_as"
+        )
         if connected:
             print(f"Connected as {connected}", file=stdout)
             return 0
@@ -96,7 +103,7 @@ def restart_gateway(
 
 
 def read_image_status(
-    app: AppEntry, transport: ComposeTransport
+    status_words: list[str], transport: ComposeTransport
 ) -> dict[str, object]:
     """Returns the gateway's own ``neurokit status --json``, or {}.
 
@@ -104,17 +111,15 @@ def read_image_status(
     waiting while the gateway starts.
 
     Args:
-        app: The saved app.
+        status_words: The exec words that read the gateway's status.
         transport: Runs the compose calls.
 
     Returns:
-        The parsed object, such as ``{"connected_as": "notes#1",
-        "servers": ["Home"]}``, or {} when the call or parse fails.
+        The parsed object, such as ``{"connected_as": "notes#1"}``, or
+        {} when the call or parse fails.
     """
     try:
-        lines = transport.read_output_lines(
-            build_image_command(app.service, ["status", "--json"])
-        )
+        lines = transport.read_output_lines(status_words)
         return json.loads("\n".join(lines))
     except (TransportError, ValueError):
         return {}

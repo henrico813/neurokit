@@ -36,6 +36,16 @@ class AppEntry(BaseModel):
     env_file: str | None = Field(
         None, description="env file on that host, passed as --env-file"
     )
+    admin_service: str | None = Field(
+        None,
+        description="the app's admin service, which runs auth and invite"
+        " left out to run the gateway service",
+    )
+    app_user: int | None = Field(
+        None,
+        description="the uid the app runs as in the gateway when status,"
+        " logs and restart commands run",
+    )
 
 
 class TransportError(Exception):
@@ -73,26 +83,55 @@ def compose_argv(
     return [*ssh, "-o", timeout, app.ssh, shlex.join(compose)]
 
 
-def build_image_command(
-    service: str, words: Sequence[str], tty: bool = False
+def build_admin_command(
+    app: AppEntry, words: Sequence[str], tty: bool = False
 ) -> list[str]:
-    """Returns the compose words that run neurokit in a new container.
-
-    The new container starts through the image's entrypoint, so the
-    command gets the secrets the gateway gets, even one the entrypoint
-    reads from a file. ``compose exec`` skips the entrypoint.
+    """Builds admin commands.
 
     Args:
-        service: The app's gateway service.
+        app: The saved app.
         words: The words after ``neurokit``, such as ``["status"]``.
         tty: Whether the command needs a terminal, as auth's questions do.
 
     Returns:
         The words, such as ``["run", "--rm", "--no-deps", "-T",
-        "gateway", "neurokit", "status"]``.
+        "admin", "neurokit", "status"]``.
     """
     no_tty = [] if tty else ["-T"]
+    service = app.admin_service or app.service
     return ["run", "--rm", "--no-deps", *no_tty, service, "neurokit", *words]
+
+
+def build_exec_command(app: AppEntry, words: Sequence[str]) -> list[str]:
+    """Returns the compose words that run neurokit in the running gateway.
+
+    The exec runs as the app's user, the only one that reads the
+    gateway's log, since the container's root holds no capabilities.
+
+    Args:
+        app: The saved app.
+        words: The words after ``neurokit``, such as ``["status"]``.
+
+    Returns:
+        The words, such as ``["exec", "-T", "-u", "1000", "gateway",
+        "neurokit", "status"]``.
+
+    Raises:
+        TransportError: When the app sets no app_user.
+    """
+    if app.app_user is None:
+        raise TransportError(
+            "this app sets no app_user; add app_user to apps.toml"
+        )
+    return [
+        "exec",
+        "-T",
+        "-u",
+        str(app.app_user),
+        app.service,
+        "neurokit",
+        *words,
+    ]
 
 
 class ComposeTransport:
