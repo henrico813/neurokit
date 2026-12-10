@@ -1,7 +1,7 @@
 """``neurokit invite``: the bot's invite link, or a check of its rights.
 
-On the host, ``run_on_host`` runs this command in a new container of
-the app's image. There, ``run_in_image`` asks Discord with the bot's
+On the host, ``run_on_host`` runs this command in the app's
+admin service. There, ``run_in_image`` asks Discord with the bot's
 token.
 """
 
@@ -16,7 +16,7 @@ from neurokit.cli.commands import USAGES
 from neurokit.cli.transport import (
     AppEntry,
     ComposeTransport,
-    build_image_command,
+    build_admin_command,
 )
 
 # No permissions, so Discord makes no bot role in the server.
@@ -40,7 +40,7 @@ def run_on_host(
     stdout: TextIO,
     stderr: TextIO,
 ) -> int:
-    """Runs ``neurokit invite`` in a new container of the app's image.
+    """Runs ``neurokit invite`` in the app's admin service.
 
     Args:
         args: The words after ``invite``, with ``--app`` removed.
@@ -56,7 +56,7 @@ def run_on_host(
     if words not in ([], ["check"]):
         print(USAGES["invite"], file=stderr)
         return 2
-    return transport.run(build_image_command(app.service, ["invite", *words]))
+    return transport.run(build_admin_command(app, ["invite", *words]))
 
 
 def run_in_image(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:

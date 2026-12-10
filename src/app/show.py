@@ -17,11 +17,12 @@ def show_app(name: str, app: AppEntry, stdout: TextIO) -> None:
     print(f"[apps.{name}]", file=stdout)
     for field, value in app.model_dump(exclude_none=True).items():
         print(f"{field} = {value}", file=stdout)
+    admin = app.admin_service or app.service
     calls = {
         "status": ["ps", "--format", "json"],
         "logs": ["logs", "--no-log-prefix", "--tail", "50", app.service],
         "restart": ["restart", app.service],
-        "auth": ["run", "--rm", "--no-deps", app.service, "neurokit"],
+        "auth": ["run", "--rm", "--no-deps", admin, "neurokit"],
     }
     for command, words in calls.items():
         argv = shlex.join(compose_argv(app, words))

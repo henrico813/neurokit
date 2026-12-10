@@ -116,8 +116,29 @@ services:
       TV_SERVER_URL: http://tv-server:8000/mcp
     volumes:
       - ./tv-app:/opt/app:ro
-      - ./people:/etc/app
+      - ./people:/etc/app:ro
       - tv-gateway-data:/data
+  # The app's admin service: neurokit auth
+  # and invite run in it, as root, with the
+  # bot token, the app folder and the people
+  # folder, which only this service writes.
+  tv-admin:
+    build:
+      context: ./neurokit
+      dockerfile: docker/gateway/Dockerfile
+      args:
+        HERMES_IMAGE: >-
+          nousresearch/hermes-agent:v2026.8.19
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN}
+    volumes:
+      - ./tv-app:/opt/app:ro
+      - ./people:/etc/app
 volumes:
   tv-gateway-data:
 secrets:
@@ -132,6 +153,8 @@ secrets:
 - `depends_on` names the tool server, so `neurokit status` shows its state too.
 - `setpriv` runs `gateway start` as the image's `hermes` user, 10000, which owns `/data`. Keep it: the image's `hermes` command drops root, so a `start` run as root writes a profile the gateway cannot read.
 - `init: true` gives each container a small init process, so `start` and the server are not PID 1.
+- The gateway mounts `./people` read-only, so a chat message that takes over the model cannot change who may use the bot.
+- `tv-admin` is the app's admin service: `neurokit auth` and `neurokit invite` run in it as root, and it is the only service that writes the people folder. `docker compose up -d` starts it once and it exits. Each `neurokit auth` or `invite` starts it again for one command.
 
 ## Pick the hermes-agent version
 
@@ -147,6 +170,7 @@ From the folder that holds `compose.yaml`, build the images and save the app, so
 docker compose build
 neurokit app add tv --local \
   --compose tv --service tv-gateway \
+  --admin-service tv-admin --app-user 10000 \
   --compose-file "$PWD/compose.yaml"
 ```
 
@@ -154,7 +178,7 @@ On another machine, `--ssh <host>` in place of `--local` runs each command there
 
 ## Register people with a one-time code
 
-Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin. Each command runs as root in a one-off gateway container that holds the bot token.
+Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin. Each command runs as root in the app's admin service, which holds the bot token and writes the people folder.
 
 Pick the places where the bot answers. The command lists the places the bot can see, and you type their numbers:
 
@@ -190,6 +214,6 @@ neurokit logs -f
 
 `status` shows each service's state and the `Connected as` line once the bot reaches Discord. When `gateway start` refuses, the container stops and its last log line says why, such as `DISCORD_TOKEN is unset or empty`.
 
-`status`, `logs`, `restart` and `invite` read the bot token and the gateway's log as root in a one-off gateway container, as `auth` does. If you drop the gateway's capabilities with `cap_drop: [ALL]`, add `DAC_READ_SEARCH` back, so root there can read the log in the gateway user's folder.
+`status`, `logs` and `restart` read the gateway's log inside the running gateway as the user `--app-user` names, so they start no container. `invite` runs in the admin service, as `auth` does. If you drop the gateway's capabilities with `cap_drop: [ALL]`, add `SETUID` and `SETGID` back: `setpriv` needs them to run the app as the image's user.
 
 To move the bot to another server or channel, add the bot to the new server in Discord, then run `neurokit auth place` again and pick the new places. The people keep their registration.

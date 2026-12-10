@@ -37,6 +37,8 @@ def add_app(
     parser.add_argument("--service", required=True)
     parser.add_argument("--compose-file", action="append", default=[])
     parser.add_argument("--env-file")
+    parser.add_argument("--admin-service")
+    parser.add_argument("--app-user", type=int)
     try:
         flags = parser.parse_args(args)
     except FlagError as error:
@@ -64,6 +66,8 @@ def add_app(
         service=flags.service,
         compose_files=compose_files,
         env_file=env_file,
+        admin_service=flags.admin_service,
+        app_user=flags.app_user,
     )
     write_apps_file(
         path,

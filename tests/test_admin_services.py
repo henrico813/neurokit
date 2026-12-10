@@ -1,4 +1,4 @@
-"""Tests for the operator commands, with a fake compose project.
+"""Tests for the admin commands, with a fake compose project.
 
 The fake answers each compose call as a test sets it, including a
 non-zero exit and a failed ssh connection. No docker or ssh runs.
@@ -14,7 +14,9 @@ from neurokit.auth import command as auth
 from neurokit.cli.main import run_host_command
 from neurokit.cli.transport import AppEntry, TransportError, compose_argv
 
-_APP = AppEntry(ssh="myserver", compose_project="ai", service="gateway")
+_APP = AppEntry(
+    ssh="myserver", compose_project="ai", service="gateway", app_user=1000
+)
 _CONFIG = json.dumps({"services": {"gateway": {"depends_on": {"mcp": {}}}}})
 # A gateway that waits for a one-shot job, such as one that makes its
 # model key, to finish.
@@ -130,7 +132,7 @@ def test_auth_forwards_then_restarts_running_gateway(
     """
     compose = _FakeCompose(
         codes={"run": forward_code},
-        lines={"ps": running, "run": [_CONNECTED]},
+        lines={"ps": running, "exec": [_CONNECTED]},
     )
 
     code = _run("auth", ["grant", "alice"], compose)
@@ -171,24 +173,25 @@ def test_restart_fails_when_compose_restart_fails(command, args) -> None:
     """
     compose = _FakeCompose(
         codes={"restart": 1},
-        lines={"ps": ["abc"], "run": [_CONNECTED]},
+        lines={"ps": ["abc"], "exec": [_CONNECTED]},
     )
 
     assert _run(command, args, compose) == 1
 
 
-def test_host_commands_reach_image_through_run() -> None:
-    """Status, logs and restart run the image's neurokit in a new container.
+def test_host_commands_read_gateway_through_exec() -> None:
+    """Status, logs and restart run neurokit in the running gateway.
 
-    compose exec skips the image's entrypoint. An image that reads the
-    bot token from a secret file there gives an exec'd command no token,
-    so status and restart never see the bot connected.
+    A new container would be a second copy of the gateway that reads
+    the app's log as root, so the gateway had to keep a capability it
+    was told to drop. The exec runs as the app's user, which reads its
+    own log.
     """
     compose = _FakeCompose(
         lines={
             "config": [_CONFIG],
             "ps": [_OLDER_COMPOSE_PS],
-            "run": [_CONNECTED],
+            "exec": [_CONNECTED],
         }
     )
     out = io.StringIO()
@@ -197,17 +200,67 @@ def test_host_commands_reach_image_through_run() -> None:
     run_host_command("logs", ["-n", "5"], _APP, compose, out, io.StringIO())
     _run("restart", [], compose)
 
-    image_calls = [call[:2] for call in compose.calls if "neurokit" in call]
-    assert image_calls == [["run", "--rm"]] * 3
+    image_calls = [call[:5] for call in compose.calls if "neurokit" in call]
+    assert image_calls == [["exec", "-T", "-u", "1000", "gateway"]] * 3
+
+
+def test_auth_runs_admin_service_when_set() -> None:
+    """Auth runs the app's admin service when one is named.
+
+    The admin service alone mounts the people folder writable, so the
+    gateway keeps that folder read-only and a chat takeover cannot
+    change who may use the bot.
+    """
+    app = AppEntry(
+        ssh="myserver",
+        compose_project="ai",
+        service="gateway",
+        admin_service="admin",
+        app_user=1000,
+    )
+    compose = _FakeCompose()
+
+    auth.run_on_host(["place"], app, compose, io.StringIO(), io.StringIO())
+
+    words, tty = compose.runs[0]
+    assert words[3] == "admin"
+    assert words[-3:] == ["neurokit", "auth", "place"]
+    assert compose_argv(app, words, tty)[:2] == ["ssh", "-t"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("status", id="status"),
+        pytest.param("logs", id="logs"),
+        pytest.param("restart", id="restart"),
+    ],
+)
+def test_host_command_refuses_missing_app_user(command) -> None:
+    """Status, logs and restart refuse before any compose call runs.
+
+    The exec runs as the app user. Without it docker would run root,
+    which the gateways' dropped capabilities keep out of the app's
+    log, and a silent empty answer would report every bot as down.
+    """
+    app = AppEntry(compose_project="ai", service="gateway")
+    compose = _FakeCompose()
+    stderr = io.StringIO()
+
+    code = run_host_command(command, [], app, compose, io.StringIO(), stderr)
+
+    assert code == 1
+    assert "no app_user" in stderr.getvalue()
+    assert compose.calls == []
 
 
 def test_restart_gives_up_after_time_limit() -> None:
     """Restart exits 1 once 120 s pass with no Connected as line.
 
-    A restart that waits forever hangs the operator's terminal and
+    A restart that waits forever hangs the terminal and
     every auth command after it.
     """
-    compose = _FakeCompose(lines={"run": [_UNCONNECTED]})
+    compose = _FakeCompose(lines={"exec": [_UNCONNECTED]})
     clock = _Clock()
 
     code = _run("restart", [], compose, clock)
@@ -226,7 +279,7 @@ def test_restart_gives_up_after_time_limit() -> None:
                     _make_ps_line("gateway", "running"),
                     _make_ps_line("mcp", "running"),
                 ],
-                "run": [_CONNECTED],
+                "exec": [_CONNECTED],
             },
             0,
             id="all-up",
@@ -235,7 +288,7 @@ def test_restart_gives_up_after_time_limit() -> None:
             {
                 "config": [_CONFIG],
                 "ps": [_OLDER_COMPOSE_PS],
-                "run": [_CONNECTED],
+                "exec": [_CONNECTED],
             },
             0,
             id="older-compose-array",
@@ -247,7 +300,7 @@ def test_restart_gives_up_after_time_limit() -> None:
                     _make_ps_line("gateway", "running"),
                     _make_ps_line("mcp", "exited"),
                 ],
-                "run": [_CONNECTED],
+                "exec": [_CONNECTED],
             },
             1,
             id="tool-server-down",
@@ -260,7 +313,7 @@ def test_restart_gives_up_after_time_limit() -> None:
                     _make_ps_line("mcp", "running"),
                     _make_ps_line("key-init", "exited", 0),
                 ],
-                "run": [_CONNECTED],
+                "exec": [_CONNECTED],
             },
             0,
             id="key-job-completed",
@@ -272,7 +325,7 @@ def test_restart_gives_up_after_time_limit() -> None:
                     _make_ps_line("gateway", "running"),
                     _make_ps_line("mcp", "running"),
                 ],
-                "run": [_UNCONNECTED],
+                "exec": [_UNCONNECTED],
             },
             1,
             id="not-connected",
@@ -287,7 +340,7 @@ def test_restart_gives_up_after_time_limit() -> None:
 def test_status_exits_zero_only_when_healthy(lines, expected_code) -> None:
     """Status exits 0 only when every service runs and the bot signed in.
 
-    Scripts and the operator read the exit code. A 0 for a stopped
+    Scripts and the user read the exit code. A 0 for a stopped
     tool server, no sign-in or no host would report a bot that cannot
     answer as healthy, and a 1 for a healthy app hides real outages.
     Older compose prints ``ps`` as one JSON array, which must read the

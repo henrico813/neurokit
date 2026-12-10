@@ -1,8 +1,8 @@
 """``neurokit logs``: the gateway's output and its own log file.
 
-On the host, ``run_on_host`` prints the container's output, then runs
-this command in a new container of the image. There, ``run_in_image`` tails the log file
-the gateway writes.
+On the host, ``run_on_host`` prints the container's output, then reads
+the log file inside the running gateway as the app's user. There,
+``run_in_image`` tails the log file the gateway writes.
 """
 
 import os
@@ -15,7 +15,7 @@ from neurokit.cli.flags import FlagError, FlagParser
 from neurokit.cli.transport import (
     AppEntry,
     ComposeTransport,
-    build_image_command,
+    build_exec_command,
 )
 from neurokit.gateway.profile import GATEWAY_LOG
 
@@ -43,15 +43,16 @@ def run_on_host(
     if flags is None:
         return 2
     lines = str(flags.n)
+    follow = ["-f"] if flags.f else []
+    # Built before the first call, so an app with no app_user refuses
+    # before any output.
+    exec_words = build_exec_command(app, ["logs", "-n", lines, *follow])
     code = transport.run(
         ["logs", "--no-log-prefix", "--tail", lines, app.service]
     )
     if code != 0:
         return code
-    follow = ["-f"] if flags.f else []
-    return transport.run(
-        build_image_command(app.service, ["logs", "-n", lines, *follow])
-    )
+    return transport.run(exec_words)
 
 
 def run_in_image(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:

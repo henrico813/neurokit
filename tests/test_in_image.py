@@ -1,6 +1,6 @@
 """Tests for the commands an app's image runs for the host.
 
-A fake Discord stands in for the bot's servers and channel rights.
+A fake Discord stands in for the bot's channel rights.
 """
 
 import io
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from neurokit import invite, status
+from neurokit import invite
 from neurokit.cli.main import run_image_command
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
@@ -71,11 +71,10 @@ def _set_image_variables(tmp_path, monkeypatch) -> None:
     (tmp_path / "install.toml").write_text(_INSTALL)
     monkeypatch.setenv("NEUROKIT_APP", str(_SAMPLE_APP))
     monkeypatch.setenv("NEUROKIT_INSTALL", str(tmp_path / "install.toml"))
-    # status and invite each import the function, so both are replaced.
-    for module in (status, invite):
-        monkeypatch.setattr(
-            module, "make_discord_adapter", lambda install: _FakeDiscord()
-        )
+    # Only invite still imports the function. Status reads just the log.
+    monkeypatch.setattr(
+        invite, "make_discord_adapter", lambda install: _FakeDiscord()
+    )
 
 
 def _run(command: str, args: list[str]) -> tuple[int, str]:
@@ -88,9 +87,9 @@ def _run(command: str, args: list[str]) -> tuple[int, str]:
 def test_status_reads_newest_connected_as_line(tmp_path) -> None:
     """Status prints the newest "Connected as" text in the host's keys.
 
-    The host's status and restart read connected_as and servers from
-    this JSON; another key or an older sign-in line would report a bot
-    that is not connected as connected.
+    The host's status and restart read connected_as from this JSON, and
+    an older sign-in line would report a bot that is not connected as
+    connected. Asking no chat app keeps the exec free of the bot token.
     """
     log = tmp_path / "data" / "hermes" / "logs" / "gateway.log"
     log.parent.mkdir(parents=True)
@@ -103,7 +102,7 @@ def test_status_reads_newest_connected_as_line(tmp_path) -> None:
     code, out = _run("status", ["--json"])
 
     assert code == 0
-    assert json.loads(out) == {"connected_as": "tvbot#2", "servers": ["home"]}
+    assert json.loads(out) == {"connected_as": "tvbot#2"}
 
 
 def test_invite_check_names_channel_lacking_rights(tmp_path) -> None:
