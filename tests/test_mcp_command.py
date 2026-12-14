@@ -16,13 +16,14 @@ import subprocess
 import sys
 import time
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
+from fastmcp import Client
 
 from neurokit.answer import Fail
-from neurokit.app.calls import Request
+from neurokit.app.calls import REQUEST_META_KEY, Request
 from neurokit.app.config import ToolRef
 from neurokit.app.server_calls import call_server_command, load_server_tool
 from neurokit.app.state import StateStore
@@ -127,6 +128,22 @@ tool = Tool("lights", max_handlers=1)
 def dim() -> str:
     """Dims the lights."""
     return "dimmed"
+'''
+WHO_TOOL = '''
+from neurokit import Call, Tool
+
+tool = Tool("who", max_handlers=1)
+
+
+@tool.command(
+    title="Say who asked",
+    deadline_ms=5_000,
+    max_body_bytes=1_000,
+    max_response_bytes=1_000,
+)
+def who_asked(call: Call) -> dict:
+    """Returns the person and app the call runs as."""
+    return {"person": call.person, "app": call.app}
 '''
 
 
@@ -597,6 +614,70 @@ class TestMcpFiles:
 
         assert first.result == {"person": "person-1", "app": "tv-app"}
         assert second.result == {"person": "person-2", "app": "tv-app"}
+
+
+@pytest.fixture
+def owner_server_url(tmp_path):
+    """The URL of a running neurokit mcp for WHO_TOOL, fixed to person owner."""
+    tool_file = tmp_path / "who.py"
+    tool_file.write_text(WHO_TOOL)
+    port = _find_free_port()
+    env = {**os.environ, "WHO_SERVER_TOKEN": TOKEN}
+    argv = [
+        sys.executable,
+        "-m",
+        "neurokit.cli",
+        "mcp",
+        "--port",
+        str(port),
+        "--token-env",
+        "WHO_SERVER_TOKEN",
+        "--person",
+        "owner",
+        "--app",
+        "hermes",
+        str(tool_file),
+    ]
+    with open(tmp_path / "who-server.log", "wb") as log:
+        process = subprocess.Popen(argv, cwd=tmp_path, env=env, stderr=log)
+    try:
+        _wait_for_port(port, process)
+        yield f"http://127.0.0.1:{port}/mcp"
+    finally:
+        process.terminate()
+        process.wait(10)
+
+
+class TestMcpFixedPerson:
+    """``neurokit mcp --person`` called by an MCP client with no plugin."""
+
+    @pytest.mark.parametrize(
+        "meta",
+        [
+            pytest.param(None, id="no-meta"),
+            pytest.param(
+                {REQUEST_META_KEY: asdict(REQUEST)}, id="other-person-in-meta"
+            ),
+        ],
+    )
+    def test_call_runs_as_fixed_person(self, owner_server_url, meta):
+        """A call with the token runs as --person through --app.
+
+        An agent such as Hermes sends no NeuroKit meta, so it could not
+        call a tool otherwise. A person named in the meta is ignored, so
+        the token cannot act as anyone else.
+        """
+
+        async def call_who_asked():
+            """Calls who_asked as a plain MCP client, with meta as given."""
+            async with Client(owner_server_url, auth=TOKEN) as client:
+                return await client.call_tool("who_asked", {}, meta=meta)
+
+        result = asyncio.run(call_who_asked())
+
+        assert result.structured_content == {
+            "result": {"person": "owner", "app": "hermes"}
+        }
 
 
 class TestMcpStart:

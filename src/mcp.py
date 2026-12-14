@@ -4,7 +4,9 @@ The server runs in its own container, so the tools' secrets stay out of
 the agent's process. Each call needs the bearer token, and runs in a
 handler process killed at its deadline. A command with ``returns_files``
 writes into a folder the server makes for that call under
-``--output-dir``. Read ``run_mcp_command`` first, then
+``--output-dir``. With ``--person`` and ``--app``, every call runs as
+that one person, so an MCP client with no NeuroKit plugin, such as a
+Hermes agent, can call it. Read ``run_mcp_command`` first, then
 ``_build_http_server``.
 """
 
@@ -31,6 +33,7 @@ from mcp.types import TextContent, ToolAnnotations
 from pydantic import PrivateAttr
 
 from neurokit.answer import Fail
+from neurokit.app.calls import Request
 from neurokit.app.mcp_server import ToolSet, _read_request
 from neurokit.app.server_calls import DEADLINE_META_KEY
 from neurokit.cli.commands import MCP_USAGE
@@ -58,9 +61,9 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     """Serves the tool files over HTTP until the process is stopped.
 
     The token comes from the variable --token-env names, never from a
-    flag. Returns 2 after MCP_USAGE and 1 after ``neurokit mcp: <reason>``,
-    such as an unset token variable or an output path that is not a
-    folder.
+    flag. Returns 2 after MCP_USAGE, or when only one of --person and
+    --app is given or either is empty, and 1 after ``neurokit mcp: <reason>``, such as an unset token variable
+    or an output path that is not a folder.
 
     Args:
         args: The flags and tool file paths to parse.
@@ -75,11 +78,30 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
     parser.add_argument("--token-env", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--person")
+    parser.add_argument("--app")
     parser.add_argument("tool_files", nargs="+", type=Path)
     try:
         flags = parser.parse_args(list(args))
     except FlagError:
         print(MCP_USAGE, file=stderr)
+        return 2
+    if flags.person is None and flags.app is None:
+        fixed_request = None
+    elif flags.person and flags.app:
+        fixed_request = Request(
+            person=flags.person,
+            app=flags.app,
+            platform="mcp",
+            conversation="mcp",
+            way_in="chat",
+        )
+    else:
+        print(
+            f"{_PROG}: --person and --app go together, and neither may be"
+            " empty",
+            file=stderr,
+        )
         return 2
     if os.getpid() == 1:
         print(
@@ -110,6 +132,7 @@ def run_mcp_command(args: Sequence[str], stderr: TextIO) -> int:
             token=token,
             log=JsonLog(sys.stderr),
             output_dir=output_dir,
+            fixed_request=fixed_request,
         )
     except (_RefusalError, ValueError) as error:
         print(f"{_PROG}: {error}", file=stderr)
@@ -140,6 +163,7 @@ def _build_http_server(
     token: str,
     log: JsonLog,
     output_dir: Path | None = None,
+    fixed_request: Request | None = None,
 ) -> FastMCP:
     """Returns a server of one MCP tool per command, only for calls with token.
 
@@ -153,6 +177,8 @@ def _build_http_server(
         log: Where each call's log entry is written.
         output_dir: The resolved folder that holds each files command's
             call folders, or None when the server was given none.
+        fixed_request: The Request every call runs as, from --person and
+            --app, or None to read each call's Request from its meta.
 
     Returns:
         The FastMCP server with one tool for each command.
@@ -211,6 +237,7 @@ def _build_http_server(
         # The tool names add_note add-note.
         mcp_tool._file = by_route[name.replace("_", "-")]
         mcp_tool._log = log
+        mcp_tool._fixed_request = fixed_request
         if definition["result"] == "files":
             mcp_tool._output_dir = output_dir
         server.add_tool(mcp_tool)
@@ -252,12 +279,14 @@ class _ServedTool(McpTool):
     A refusal reaches the client as an error result whose structured
     content holds its code and write, as ``build_server``'s tools send.
     ``_output_dir`` is set only for a command that returns files.
+    ``_fixed_request`` is set only when the server runs as one person.
     """
 
     _tools: ToolSet | None = PrivateAttr(default=None)
     _file: _ServedFile | None = PrivateAttr(default=None)
     _log: JsonLog | None = PrivateAttr(default=None)
     _output_dir: Path | None = PrivateAttr(default=None)
+    _fixed_request: Request | None = PrivateAttr(default=None)
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         """Runs one call and returns its result or its refusal.
@@ -279,9 +308,16 @@ class _ServedTool(McpTool):
         log = self._log.bind(request_id=request_id, command=self.name)
         files: list[dict] = []
         try:
-            request = _read_request(meta)
+            # A fixed server's caller, such as an agent outside NeuroKit,
+            # sends no NeuroKit meta. Any person it names is ignored, so
+            # the token acts only as --person.
+            fixed = self._fixed_request
+            request = fixed if fixed is not None else _read_request(meta)
             log = log.bind(person=request.person, app=request.app)
-            left_ms = _read_time_left(meta)
+            if fixed is not None:
+                left_ms = limits.deadline_ms
+            else:
+                left_ms = _read_time_left(meta)
             self._tools._check_args(self.name, arguments)
         except Fail as failure:
             reply = refuse_before_run(limits, failure.code, failure.message)
