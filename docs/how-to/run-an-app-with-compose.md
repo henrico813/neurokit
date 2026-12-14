@@ -155,6 +155,7 @@ secrets:
 - `init: true` gives each container a small init process, so `start` and the server are not PID 1.
 - The gateway mounts `./people` read-only, so a chat message that takes over the model cannot change who may use the bot.
 - `tv-admin` is the app's admin service: `neurokit auth` and `neurokit invite` run in it as root, and it is the only service that writes the people folder. `docker compose up -d` starts it once and it exits. Each `neurokit auth` or `invite` starts it again for one command.
+- `cap_drop: [ALL]` leaves root in `tv-admin` able to write only into a folder that root owns. When `./people` does not exist, `docker compose up` creates it as root. If you made it yourself, run `sudo chown root: people` first, or `neurokit auth` cannot write the people file.
 
 ## Pick the hermes-agent version
 
