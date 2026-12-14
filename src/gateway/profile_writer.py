@@ -146,7 +146,7 @@ def _build_config(
         block = dict(CHAT_APP_BLOCKS[name].config)
         channels = _list_channels(name, chat_app, people)
         if channels:
-            block["allowed_channels"] = channels
+            block[CHAT_APP_BLOCKS[name].places_key] = channels
         config[name] = block
         for key, value in CHAT_APP_BLOCKS[name].extra_keys.items():
             _set_key(config, key, value)
@@ -217,7 +217,7 @@ def _build_model(install: InstallConfig) -> dict:
 
 
 def _build_env(install: InstallConfig, people: People) -> list[str]:
-    """Returns .env's lines: bot tokens, allow lists, model URL and key.
+    """Returns .env's lines: tokens, allow lists, settings, model URL and key.
 
     A chat app with channels also gets its first channel ID, in text
     order, as Hermes's home channel, whether it comes from channels,
@@ -232,7 +232,8 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
         The lines, each as NAME=value with no newline.
 
     Raises:
-        ConfigError: When the home channel ID holds a line break.
+        ConfigError: When the home channel ID or a chat app setting holds a
+            line break.
     """
     lines = []
     for name, chat_app in sorted(install.gateway.chat_apps.items()):
@@ -246,6 +247,15 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
             if "\n" in home or "\r" in home:
                 raise ConfigError(f"{name}: a channel holds a line break")
             lines.append(f"{CHAT_APPS[name].home_channel_env}={home}")
+        block = CHAT_APP_BLOCKS[name]
+        # _check_app has refused a table that leaves out a setting.
+        for key, variable in block.settings_env.items():
+            value = getattr(chat_app, key)
+            if "\n" in value or "\r" in value:
+                raise ConfigError(f"{name}: {key} holds a line break")
+            lines.append(f"{variable}={value}")
+        for variable, value in block.fixed_env.items():
+            lines.append(f"{variable}={value}")
     for model_env in (install.model_url_env, install.gateway.model_key_env):
         if model_env is not None:
             lines.append(f"{model_env}={_read_secret(model_env)}")

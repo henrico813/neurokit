@@ -102,21 +102,31 @@ class Adapter(Protocol):
         ...
 
     def list_places(self) -> list[Place]:
-        """Returns the places the bot can see.
+        """Returns the places the bot can see or is invited to.
 
         Returns:
             The places.
         """
         ...
 
-    def mark_newest_message(self, place_id: str) -> Mark:
+    def join_place(self, place_id: str) -> None:
+        """Joins a place from list_places that the bot is only invited to.
+
+        Args:
+            place_id: The place to join. A place the bot is in already
+                stays as it is.
+        """
+        ...
+
+    def mark_newest_message(self, place_id: str) -> Mark | None:
         """Reads where the place's messages end, before the code is shown.
 
         Args:
             place_id: The place to mark.
 
         Returns:
-            The mark.
+            The mark, or None when neurokit cannot read the place's
+            messages, such as in an encrypted Matrix room.
         """
         ...
 

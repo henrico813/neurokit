@@ -42,7 +42,7 @@ neurokit init notes-app \
   --chat-app discord --token-env NOTES_BOT_TOKEN
 ```
 
-- `--chat-app` names a chat app neurokit supports. This version supports `discord`.
+- `--chat-app` names a chat app neurokit supports. This version supports `discord` and `matrix`, and `matrix` also needs `--homeserver` and `--bot-id`, as [Run an app on Matrix](run-an-app-on-matrix.md) shows.
 - `--token-env` names the variable that holds the bot token, never the token itself.
 - `--install <file>` puts `install.toml` somewhere other than `~/.config/neurokit-apps/<app name>/install.toml`. Pass the same `--install` to `gateway start` later, which does not learn it from init.
 - init names the app after the folder, and creates the folder when it is missing.
@@ -59,7 +59,7 @@ neurokit init notes-app \
 - A line with `warning:` refuses nothing, so the start goes on.
 - A usage mistake, such as leaving out the app folder, exits 2 and prints the usage line. `--help` prints it too.
 - The check reads files in order and stops at the first that does not load, such as one with a bad name, an unknown field or a newer format.
-- It also refuses an `install.toml` with no chat app table, a chat app this version does not support, a token variable that is unset or empty, and a chat app with no admin ID in `people.toml`.
+- It also refuses an `install.toml` with no chat app table, a chat app this version does not support, a token variable that is unset or empty, a `matrix` table without `homeserver` or `bot_id`, and a chat app with no admin ID in `people.toml`.
 - It refuses a `server_url_env` or `server_token_env` variable that is unset or empty too. [Serve a tool over MCP](serve-a-tool-over-mcp.md) sets up the server and its variables.
 
 ## The three files
@@ -113,7 +113,7 @@ ids = ["discord:222"]
 
 - `name` starts with a lowercase letter and uses only `a-z`, `0-9` and `-`, like the app's name, and each name appears once.
 - `role` is `admin` or `user`. For each chat app in `install.toml`, the check refuses a file with no admin ID on that chat app, since Hermes then lets everyone there use the approval commands `/yolo` and `/approvals`.
-- `ids` holds each chat app ID as `<platform>:<id>`, such as `discord:111`. An ID belongs to one person only.
+- `ids` holds each chat app ID as `<platform>:<id>`, such as `discord:111` or `matrix:@sam:example.org`. An ID belongs to one person only.
 
 ### Edit install.toml
 
@@ -130,8 +130,9 @@ channels = []
 ```
 
 - `people` is the path to `people.toml`, by default `~/.config/neurokit/people.toml`; `data_dir` is the folder for the app's own data, kept outside the app folder.
-- Each `[gateway.chat_apps.<name>]` table turns on one chat app, by Hermes's name for it. This version supports `discord`.
+- Each `[gateway.chat_apps.<name>]` table turns on one chat app, by Hermes's name for it. This version supports `discord` and `matrix`.
 - `token_env` names the variable that holds the bot token, never the token itself. The check refuses a value that is not a variable name, such as a pasted token, without printing it. `channels` lists channel IDs where the bot answers, beside the places `neurokit auth place` registers.
 - `channels_env` names a variable that holds more channel IDs, comma-separated, such as `channels_env = "DISCORD_CHANNEL_ID"`. Its IDs join `channels`, and the check refuses it when the variable is unset or empty. start also refuses an item that is not a channel ID.
+- A `matrix` table also sets `homeserver`, the URL clients connect to, and `bot_id`, the bot's Matrix ID, such as `@notes:example.org`.
 - `model` and `model_url_env` go at the top of the file, and `model_key_env` goes in the `[gateway]` table. The check accepts the file with or without these three settings, but `neurokit gateway start` needs `model`.
 - `[tool_output_dirs]` names the output folder of each tool that returns files. [Send its files to the chat](serve-a-tool-over-mcp.md#send-its-files-to-the-chat) shows how to set it.

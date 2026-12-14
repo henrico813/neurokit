@@ -16,6 +16,9 @@ from neurokit.cli import commands, main
 from neurokit.tools import build_tools_file, load_tool
 
 _SAMPLE_APP = Path(__file__).parent / "sample-app"
+_HOMESERVER = "https://matrix.example.org"
+# A Matrix access token pasted into the wrong flag.
+_PASTED_TOKEN = "pasted.access.token"
 _PEOPLE = """format = 1
 
 [[people]]
@@ -70,6 +73,8 @@ def _init_args(
     chat_app: str = "discord",
     token_env: str = "SAMPLE_BOT_TOKEN",
     install: Path | None = None,
+    homeserver: str | None = None,
+    bot_id: str | None = None,
 ) -> list[str]:
     """The arguments of a good init run, with any one value replaced."""
     args = [
@@ -82,6 +87,10 @@ def _init_args(
     ]
     if install is not None:
         args += ["--install", str(install)]
+    if homeserver is not None:
+        args += ["--homeserver", homeserver]
+    if bot_id is not None:
+        args += ["--bot-id", bot_id]
     return args
 
 
@@ -269,6 +278,27 @@ class TestAppCheck:
         assert err.count("\n") == 1
         assert "NEVER_SET_CHANNELS is unset or empty" in err
 
+    def test_check_app_refuses_matrix_without_homeserver(
+        self, tmp_path, capsys
+    ):
+        """A matrix table with no homeserver is refused, by key.
+
+        Hermes reads the homeserver only from .env, so a bot started
+        without it never reaches Matrix and the admin sees a silent bot.
+        """
+        install = _write_install(
+            tmp_path,
+            people=_PEOPLE.replace("discord:111", "matrix:@ana:example.org"),
+            chat_app="matrix",
+        )
+        install.write_text(install.read_text() + 'bot_id = "@n:example.org"\n')
+
+        code, out, err = _run_check(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert err.count("\n") == 1
+        assert "chat app matrix: homeserver is not set" in err
+
 
 class TestInit:
     """The command that writes an app's files for a chat app."""
@@ -342,6 +372,29 @@ class TestInit:
             pytest.param(
                 "--chat-app", {"chat_app": "telegram"}, id="unsupported-app"
             ),
+            pytest.param(
+                "--bot-id",
+                {"chat_app": "matrix", "homeserver": _HOMESERVER},
+                id="matrix-without-bot-id",
+            ),
+            pytest.param(
+                "--homeserver",
+                {
+                    "chat_app": "matrix",
+                    "homeserver": "matrix.example.org",
+                    "bot_id": "@notes:example.org",
+                },
+                id="homeserver-without-scheme",
+            ),
+            pytest.param(
+                "--bot-id",
+                {
+                    "chat_app": "matrix",
+                    "homeserver": _HOMESERVER,
+                    "bot_id": "notes:example.org",
+                },
+                id="bot-id-without-at",
+            ),
         ],
     )
     def test_init_refuses_bad_flag_writing_nothing(
@@ -390,6 +443,35 @@ class TestInit:
         assert "--token-env" in captured.err
         assert token_env not in captured.out + captured.err
 
+    @pytest.mark.parametrize(
+        "flag, overrides",
+        [
+            pytest.param(
+                "--homeserver", {"homeserver": _PASTED_TOKEN}, id="homeserver"
+            ),
+            pytest.param("--bot-id", {"bot_id": _PASTED_TOKEN}, id="bot-id"),
+        ],
+    )
+    def test_init_refuses_without_echoing_matrix_flags(
+        self, flag, overrides, tmp_path, capsys
+    ):
+        """A bad --homeserver or --bot-id is refused without its text.
+
+        A pasted access token can land in either flag, and init's output
+        can land in a terminal log or CI output.
+        """
+        flags = {"homeserver": _HOMESERVER, "bot_id": "@notes:example.org"}
+        app_dir = tmp_path / "notes-app"
+
+        code = main.main(
+            _init_args(app_dir, chat_app="matrix", **(flags | overrides))
+        )
+        captured = capsys.readouterr()
+
+        assert code == 1
+        assert flag in captured.err
+        assert _PASTED_TOKEN not in captured.out + captured.err
+
     def test_init_prints_auth_steps_without_check(
         self, tmp_path, capsys, monkeypatch
     ):
@@ -412,6 +494,29 @@ class TestInit:
         install = tmp_path / ".config/neurokit-apps/notes-app/install.toml"
         assert load_install_config(install).people.name == "people.toml"
         assert not (tmp_path / ".config/neurokit/people.toml").exists()
+
+    def test_init_writes_matrix_settings_to_install(self, tmp_path):
+        """``init`` writes --homeserver and --bot-id into the matrix table.
+
+        start refuses a matrix table without them, and Hermes needs both
+        to sign in, so an init that dropped one would leave an app that
+        never starts.
+        """
+        install = tmp_path / "install.toml"
+        args = _init_args(
+            tmp_path / "notes-app",
+            chat_app="matrix",
+            install=install,
+            homeserver=_HOMESERVER,
+            bot_id="@notes:example.org",
+        )
+
+        code = main.main(args)
+
+        assert code == 0
+        matrix = load_install_config(install).gateway.chat_apps["matrix"]
+        assert matrix.homeserver == _HOMESERVER
+        assert matrix.bot_id == "@notes:example.org"
 
     def test_init_writes_install_file_at_flag(self, tmp_path):
         """--install places install.toml at the named file.

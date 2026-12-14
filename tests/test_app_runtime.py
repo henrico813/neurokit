@@ -78,6 +78,20 @@ model = "sample-model"
 [gateway.chat_apps.discord]
 token_env = "SAMPLE_BOT_TOKEN"
 """
+_MATRIX_INSTALL = """format = 1
+people = "people.toml"
+data_dir = "data"
+model = "sample-model"
+
+[gateway.chat_apps.matrix]
+token_env = "SAMPLE_BOT_TOKEN"
+homeserver = "https://matrix.example.org"
+bot_id = "@notes:example.org"
+channels = ["!room:example.org"]
+"""
+_MATRIX_PEOPLE = _PEOPLE.replace(
+    "discord:111", "matrix:@ana:example.org"
+).replace("discord:222", "matrix:@sam:example.org")
 _FAKE_HERMES = """#!PYTHON
 import json, os, signal, sys, time
 
@@ -133,6 +147,7 @@ def _add_other_chat_app(
             admin_keys=(),
             own_toolsets=(),
             max_file_bytes=1024,
+            connected_pattern="otherchat is up",
         ),
     )
     monkeypatch.setitem(
@@ -142,6 +157,7 @@ def _add_other_chat_app(
             token_env="OTHER_BOT_TOKEN",
             config={},
             id_pattern="[a-z]+",
+            places_key="allowed_channels",
         ),
     )
     _write_fake_hermes(tmp_path)
@@ -257,6 +273,42 @@ class TestStart:
         assert "DISCORD_ALLOWED_USERS=111,222" in lines
         assert "DISCORD_BOT_TOKEN=sample-token" in lines
 
+    def test_start_writes_profile_for_matrix(self, tmp_path, capsys):
+        """The Matrix profile limits the rooms and requires encryption.
+
+        Without allowed_rooms the bot answers in every room it is in, and
+        without the encryption mode the gateway could run without
+        encryption and read nothing in an encrypted room. Hermes reads the
+        homeserver and the bot ID only from .env.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(_MATRIX_INSTALL)
+        (tmp_path / "people.toml").write_text(_MATRIX_PEOPLE)
+        profile = tmp_path / "data" / "hermes"
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        config = json.loads((profile / "config.yaml").read_text())
+        assert config["matrix"] == {
+            "require_mention": True,
+            "auto_thread": False,
+            "allowed_rooms": ["!room:example.org"],
+        }
+        extra = config["platforms"]["matrix"]["extra"]
+        assert extra["thread_require_mention"] is True
+        assert extra["allow_admin_from"] == ["@ana:example.org"]
+        lines = (profile / ".env").read_text().splitlines()
+        assert "MATRIX_ACCESS_TOKEN=sample-token" in lines
+        assert "MATRIX_HOMESERVER=https://matrix.example.org" in lines
+        assert "MATRIX_USER_ID=@notes:example.org" in lines
+        assert "MATRIX_E2EE_MODE=required" in lines
+        assert "MATRIX_HOME_ROOM=!room:example.org" in lines
+        assert (
+            "MATRIX_ALLOWED_USERS=@ana:example.org,@sam:example.org" in lines
+        )
+
     def test_start_turns_off_hermes_setup_prompts(self, tmp_path, capsys):
         """Hermes gets a home channel and no profile offer.
 
@@ -294,6 +346,28 @@ class TestStart:
 
         assert code == 1
         assert "discord: a channel holds a line break" in err
+        assert not (tmp_path / "data" / "hermes" / ".env").exists()
+
+    def test_start_refuses_multiline_bot_id(self, tmp_path, capsys):
+        """A Matrix bot ID with a line break is refused before .env is written.
+
+        start copies the bot ID into .env, so a line break could add a
+        line such as one that opens the bot to everyone.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(
+            _MATRIX_INSTALL.replace(
+                '"@notes:example.org"',
+                '"@notes:example.org\\nMATRIX_ALLOWED_USERS=*"',
+            )
+        )
+        (tmp_path / "people.toml").write_text(_MATRIX_PEOPLE)
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert "matrix: bot_id holds a line break" in err
         assert not (tmp_path / "data" / "hermes" / ".env").exists()
 
     def test_start_resets_env_to_owner_only(self, tmp_path, capsys):

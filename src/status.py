@@ -12,6 +12,7 @@ makes a model key. The gateway's ``depends_on`` waits for it with
 
 import json
 import os
+import re
 from collections.abc import Sequence
 from typing import TextIO
 
@@ -23,10 +24,8 @@ from neurokit.cli.transport import (
     TransportError,
     require_app_user,
 )
-from neurokit.gateway.profile import GATEWAY_LOG
+from neurokit.gateway.profile import CHAT_APPS, GATEWAY_LOG
 from neurokit.restart import read_image_status
-
-_CONNECTED = "Connected as "
 
 
 def run_on_host(
@@ -173,7 +172,7 @@ def _read_states(lines: list[str], one_shot_jobs: set[str]) -> dict[str, str]:
 
 
 def _print_status(install: InstallConfig, stdout: TextIO) -> int:
-    """Prints the newest "Connected as" text as JSON.
+    """Prints the bot's name from the newest sign-in line as JSON.
 
     For example ``{"connected_as": "notes#1"}``. connected_as is null
     until Hermes signs in after its last start, since start moves the
@@ -192,8 +191,32 @@ def _print_status(install: InstallConfig, stdout: TextIO) -> int:
     if log.exists():
         text = log.read_text(encoding="utf-8", errors="replace")
         for line in text.splitlines():
-            if _CONNECTED in line:
-                connected = line.partition(_CONNECTED)[2].strip()
+            connected = _find_bot_name(line, install) or connected
     report = {"connected_as": connected}
     print(json.dumps(report), file=stdout)
     return 0
+
+
+def _find_bot_name(line: str, install: InstallConfig) -> str | None:
+    """Returns the bot's name when line is a chat app's sign-in line.
+
+    Each chat app's connected_pattern finds its line. A pattern with no
+    group, such as Matrix's, gives the bot_id from install.toml.
+
+    Args:
+        line: One gateway.log line.
+        install: The image's install.toml, which names the chat apps.
+
+    Returns:
+        The bot's name or ID, or None when line is no sign-in line.
+    """
+    for name, chat_app in install.gateway.chat_apps.items():
+        if name not in CHAT_APPS:
+            continue
+        found = re.search(CHAT_APPS[name].connected_pattern, line)
+        if found is None:
+            continue
+        if found.groups():
+            return found.group(1).strip()
+        return chat_app.bot_id or name
+    return None

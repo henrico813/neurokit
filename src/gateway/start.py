@@ -28,7 +28,7 @@ from neurokit.app.config import (
 )
 from neurokit.cli.commands import GATEWAY_START_USAGE
 from neurokit.cli.flags import FlagError, FlagParser
-from neurokit.gateway.profile import CHAT_APPS, GATEWAY_LOG
+from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS, GATEWAY_LOG
 from neurokit.gateway.profile_writer import write_profile
 
 _PROG = "neurokit gateway start"
@@ -270,7 +270,8 @@ def _find_chat_app_problems(
 
     It refuses an install.toml with no chat app table, and a chat app that
     is not in CHAT_APPS, has an unset or empty token or channels
-    variable, or has no admin ID in people.toml.
+    variable, leaves out a setting its CHAT_APP_BLOCKS entry names, or has
+    no admin ID in people.toml.
 
     Args:
         install_path: The install.toml path, named in each line.
@@ -304,6 +305,12 @@ def _find_chat_app_problems(
                 f"{install_path}: chat app {name}: {chat_app.token_env} is "
                 "unset or empty, so Hermes cannot sign in the bot"
             )
+        for key in CHAT_APP_BLOCKS[name].settings_env:
+            if not getattr(chat_app, key):
+                problems.append(
+                    f"{install_path}: chat app {name}: {key} is not set, "
+                    "so Hermes cannot sign in the bot"
+                )
         channels_env = chat_app.channels_env
         if channels_env is not None and not os.environ.get(channels_env):
             problems.append(

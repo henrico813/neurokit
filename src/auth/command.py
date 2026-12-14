@@ -15,6 +15,7 @@ from collections.abc import Callable, Sequence
 from typing import TextIO
 
 from neurokit.access.discord import DiscordAdapter
+from neurokit.access.matrix import MatrixAdapter
 from neurokit.access.people_file import PeopleFile
 from neurokit.access.rules import Refusal
 from neurokit.app.config import ConfigError, InstallConfig, load_image_install
@@ -218,33 +219,44 @@ def call_register(
     return result
 
 
-def make_discord_adapter(install: InstallConfig) -> DiscordAdapter:
+def make_chat_app_adapter(
+    install: InstallConfig,
+) -> DiscordAdapter | MatrixAdapter:
     """Builds the adapter for install.toml's one chat app.
 
-    The image's status and invite commands use it too.
+    The image's invite command uses it too.
 
     Args:
         install: The parsed install.toml.
 
     Returns:
-        The Discord adapter, holding the bot token.
+        The Discord or Matrix adapter, holding the bot token.
 
     Raises:
         ConfigError: When install.toml does not set exactly one chat app,
-            discord, or its token variable is unset or empty.
+            discord or matrix, its token variable is unset or empty, or a
+            matrix table leaves out homeserver or bot_id.
     """
     chat_apps = install.gateway.chat_apps
-    if list(chat_apps) != ["discord"]:
+    if len(chat_apps) != 1 or not chat_apps.keys() <= {"discord", "matrix"}:
         raise ConfigError(
-            "neurokit auth needs install.toml to set one chat app, discord"
+            "neurokit auth needs install.toml to set one chat app, discord "
+            "or matrix"
         )
-    token_env = chat_apps["discord"].token_env
-    token = os.environ.get(token_env)
+    ((name, chat_app),) = chat_apps.items()
+    token = os.environ.get(chat_app.token_env)
     if not token:
         raise ConfigError(
-            f"{token_env} is unset or empty, so neurokit cannot ask discord"
+            f"{chat_app.token_env} is unset or empty, so neurokit cannot "
+            f"ask {name}"
         )
-    return DiscordAdapter(token)
+    if name == "discord":
+        return DiscordAdapter(token)
+    if chat_app.homeserver is None or chat_app.bot_id is None:
+        raise ConfigError(
+            "install.toml's matrix table needs homeserver and bot_id"
+        )
+    return MatrixAdapter(token, chat_app.homeserver, chat_app.bot_id)
 
 
 def _ask_for_line(stdin: TextIO, stdout: TextIO, prompt: str) -> str:

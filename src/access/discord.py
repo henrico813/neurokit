@@ -107,6 +107,13 @@ class DiscordAdapter:
                         )
         return places
 
+    def join_place(self, place_id: str) -> None:
+        """Does nothing, since list_places lists only servers the bot is in.
+
+        Args:
+            place_id: The channel's ID.
+        """
+
     def mark_newest_message(self, place_id: str) -> Mark:
         """Reads where a channel's messages end, before the code is shown.
 

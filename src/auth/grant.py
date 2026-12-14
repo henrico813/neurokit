@@ -8,7 +8,7 @@ from neurokit.access.register import register_person
 from neurokit.auth.command import (
     TAKES_EFFECT,
     call_register,
-    make_discord_adapter,
+    make_chat_app_adapter,
     prepare_command,
 )
 
@@ -39,7 +39,7 @@ def run_grant(
         prog,
         lambda: register_person(
             install.people,
-            make_discord_adapter(install),
+            make_chat_app_adapter(install),
             flags.name,
             ask,
             tell,

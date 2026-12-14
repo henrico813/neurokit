@@ -72,6 +72,7 @@ ALLOWED = {
     "access": (),
     "access.adapter": (),
     "access.discord": ("access.adapter",),
+    "access.matrix": ("access.adapter",),
     "access.people_file": (),
     "access.register": ("access.*",),
     "access.rules": ("access.adapter",),
