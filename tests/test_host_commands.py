@@ -179,8 +179,8 @@ def test_restart_fails_when_compose_restart_fails(command, args) -> None:
     assert _run(command, args, compose) == 1
 
 
-def test_host_commands_read_gateway_through_exec() -> None:
-    """Status, logs and restart run neurokit in the running gateway.
+def test_host_commands_exec_as_app_user() -> None:
+    """Status, logs and restart run neurokit in the gateway as the app user.
 
     ``compose run`` would start a second copy of the gateway, which
     reads the app's log as root, so the gateway had to keep a capability

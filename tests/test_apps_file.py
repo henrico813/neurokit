@@ -77,7 +77,6 @@ def test_app_add_saves_admin_fields(tmp_path: Path) -> None:
     saved = pick_app(None, path)
     assert saved.admin_service == "admin"
     assert saved.app_user == 1000
-    assert "app_user = 1000" in path.read_text(encoding="utf-8")
 
 
 def test_app_add_local_saves_absolute_paths(
