@@ -29,7 +29,7 @@ ssh = "myserver"
 compose_project = "ai"
 service = "notes-gateway"
 admin_service = "notes-admin"
-app_user = 1000
+app_user = 10000
 compose_files = ["/srv/ai/compose.yaml"]
 env_file = "/srv/ai/.env"
 """

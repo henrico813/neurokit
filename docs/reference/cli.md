@@ -218,8 +218,8 @@ Each `[apps.<name>]` table has these keys:
 - `service` (required): the app's gateway service.
 - `compose_files` (optional): compose files on that host, each passed as -f.
 - `env_file` (optional): env file on that host, passed as --env-file.
-- `admin_service` (optional): the app's admin service, which runs auth and invite left out to run the gateway service.
-- `app_user` (optional): the uid the app runs as in the gateway when status, logs and restart commands run.
+- `admin_service` (optional): the admin service, where auth and invite run. When it is not set, they run in the gateway service.
+- `app_user` (optional): the user ID (uid) the gateway's app runs as, such as 10000 for the Hermes image's hermes user. The status, logs and restart commands run inside the gateway as this user.
 
 For example:
 
@@ -231,7 +231,7 @@ ssh = "myserver"
 compose_project = "ai"
 service = "notes-gateway"
 admin_service = "notes-admin"
-app_user = 1000
+app_user = 10000
 compose_files = ["/srv/ai/compose.yaml"]
 env_file = "/srv/ai/.env"
 ```

@@ -38,13 +38,14 @@ class AppEntry(BaseModel):
     )
     admin_service: str | None = Field(
         None,
-        description="the app's admin service, which runs auth and invite"
-        " left out to run the gateway service",
+        description="the admin service, where auth and invite run."
+        " When it is not set, they run in the gateway service",
     )
     app_user: int | None = Field(
         None,
-        description="the uid the app runs as in the gateway when status,"
-        " logs and restart commands run",
+        description="the user ID (uid) the gateway's app runs as, such as"
+        " 10000 for the Hermes image's hermes user. The status, logs and"
+        " restart commands run inside the gateway as this user",
     )
 
 
