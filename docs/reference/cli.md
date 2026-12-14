@@ -65,15 +65,16 @@ neurokit init notes --chat-app discord --token-env NOTES_BOT_TOKEN
 
 ### auth
 
-Pick the bot's channels; add people who post a code.
+Pick the bot's channels; add and remove people.
 
 ```text
-usage: neurokit auth <place|grant|admin> ...
+usage: neurokit auth <place|grant|admin|revoke> ...
   place            pick the channels the bot answers in,
                    from every server it is in
   grant <person>   show a code; the person posts it in a
                    picked channel, mentioning the bot
   admin <person>   make a signed-up person the admin
+  revoke <person>  remove a person; asks nothing
 Each restarts the gateway at the end when it runs
 (temporary, until the no-restart reload).
 The app starts only once it has picked channels and
