@@ -21,11 +21,20 @@ RATE_LIMITED = {
     "retry_after": 1.5,
     "global": False,
 }
+ADMINISTRATOR = 1 << 3
 VIEW_CHANNEL = 1 << 10
 SEND_MESSAGES = 1 << 11
-# View Channel, Send Messages, Embed Links, Attach Files and Read
-# Message History, the rights invite check asks for.
-NEEDED_RIGHTS = 117760
+EMBED_LINKS = 1 << 14
+ATTACH_FILES = 1 << 15
+READ_MESSAGE_HISTORY = 1 << 16
+# The rights invite check asks for, as src/invite.py lists them.
+NEEDED_RIGHTS = (
+    VIEW_CHANNEL
+    | SEND_MESSAGES
+    | EMBED_LINKS
+    | ATTACH_FILES
+    | READ_MESSAGE_HISTORY
+)
 
 
 class FakeDiscord(BaseHTTPRequestHandler):
@@ -91,14 +100,46 @@ def make_message(message_id, author, content, mentions=("999",), **extra):
     }
 
 
-def make_overwrite(target_id, kind, allow=0, deny=0):
-    """Returns a channel overwrite; kind 0 is a role, 1 a member."""
+def role_overwrite(role_id, allow=0, deny=0):
+    """Returns a channel overwrite that sets one role's rights."""
+    return {"id": role_id, "type": 0, "allow": str(allow), "deny": str(deny)}
+
+
+def member_overwrite(member_id, allow=0, deny=0):
+    """Returns a channel overwrite that sets one member's rights."""
     return {
-        "id": target_id,
-        "type": kind,
+        "id": member_id,
+        "type": 1,
         "allow": str(allow),
         "deny": str(deny),
     }
+
+
+def serve_channel(server, overwrites, bot_roles):
+    """Fills in channel 444 of server 555, where @everyone has NEEDED_RIGHTS.
+
+    bot_roles maps each role the bot, 999, holds to that role's rights,
+    such as ``{"777": ADMINISTRATOR}``.
+    """
+    everyone = {"id": "555", "permissions": str(NEEDED_RIGHTS)}
+    roles = [
+        {"id": role_id, "permissions": str(rights)}
+        for role_id, rights in bot_roles.items()
+    ]
+    server.answers.update(
+        {
+            "/channels/444": (
+                200,
+                {
+                    "id": "444",
+                    "guild_id": "555",
+                    "permission_overwrites": overwrites,
+                },
+            ),
+            "/guilds/555/roles": (200, [everyone, *roles]),
+            "/guilds/555/members/999": (200, {"roles": list(bot_roles)}),
+        }
+    )
 
 
 class TestDiscordAdapter:
@@ -211,53 +252,70 @@ class TestDiscordAdapter:
         assert "secret" not in str(caught.value)
 
     @pytest.mark.parametrize(
-        ("overwrites", "held"),
+        ("overwrites", "bot_roles", "held"),
         [
             pytest.param(
-                [make_overwrite("999", 1, allow=VIEW_CHANNEL)],
+                [member_overwrite("999", allow=VIEW_CHANNEL)],
+                {},
                 NEEDED_RIGHTS,
                 id="rights-from-everyone-role",
             ),
             pytest.param(
-                [make_overwrite("555", 0, deny=SEND_MESSAGES)],
+                [role_overwrite("555", deny=SEND_MESSAGES)],
+                {},
                 NEEDED_RIGHTS - SEND_MESSAGES,
                 id="channel-denies-everyone",
             ),
             pytest.param(
                 [
-                    make_overwrite("555", 0, deny=SEND_MESSAGES),
-                    make_overwrite("999", 1, allow=SEND_MESSAGES),
+                    role_overwrite("555", deny=SEND_MESSAGES),
+                    member_overwrite("999", allow=SEND_MESSAGES),
                 ],
+                {},
                 NEEDED_RIGHTS,
                 id="bot-overwrite-beats-everyone-deny",
             ),
+            pytest.param(
+                [
+                    role_overwrite("555", deny=SEND_MESSAGES),
+                    role_overwrite("777", deny=SEND_MESSAGES),
+                    role_overwrite("778", allow=SEND_MESSAGES),
+                ],
+                {"778": 0, "777": 0},
+                NEEDED_RIGHTS,
+                id="bot-role-allow-beats-bot-role-deny",
+            ),
         ],
     )
-    def test_read_bot_channel_rights_counts_roles(
-        self, overwrites, held, discord
+    def test_channel_rights_apply_roles_then_overwrites(
+        self, overwrites, bot_roles, held, discord
     ):
-        """The bot's rights add the server's roles to the channel overwrites.
+        """The bot's rights start from its roles, then take each overwrite.
 
-        invite check reads these rights. Counting only the bot's own
-        overwrite fails a channel where @everyone lets the bot post, and
-        skipping the overwrites passes a channel that denies it.
+        invite check reads these rights. Discord applies the overwrites
+        for @everyone, then for the bot's roles, then for the bot, and
+        within one step every deny before any allow. A wrong order makes
+        invite check report a right the bot lacks, or miss one it holds.
         """
-        everyone = {"id": "555", "permissions": str(NEEDED_RIGHTS)}
-        discord.answers.update(
-            {
-                "/channels/444": (
-                    200,
-                    {
-                        "id": "444",
-                        "guild_id": "555",
-                        "permission_overwrites": overwrites,
-                    },
-                ),
-                "/guilds/555/roles": (200, [everyone]),
-                "/guilds/555/members/999": (200, {"roles": []}),
-            }
-        )
+        serve_channel(discord, overwrites, bot_roles)
 
         rights = connect(discord).read_bot_channel_rights("444")
 
         assert rights & NEEDED_RIGHTS == held
+
+    def test_channel_rights_hold_everything_with_administrator(self, discord):
+        """A bot role with Administrator holds every right, despite overwrites.
+
+        Discord ignores channel overwrites for an administrator. Without
+        this rule, invite check reports rights such a bot already holds
+        as missing.
+        """
+        overwrites = [
+            role_overwrite("555", deny=SEND_MESSAGES),
+            member_overwrite("999", deny=VIEW_CHANNEL),
+        ]
+        serve_channel(discord, overwrites, {"777": ADMINISTRATOR})
+
+        rights = connect(discord).read_bot_channel_rights("444")
+
+        assert rights & NEEDED_RIGHTS == NEEDED_RIGHTS
