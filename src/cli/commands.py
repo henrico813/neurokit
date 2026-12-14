@@ -58,10 +58,9 @@ people file. Then prints the auth commands the app needs before it
 starts."""
 USAGES = {
     "auth": """usage: neurokit auth <place|grant|admin> ...
-  place            pick the channels or rooms the bot
-                   answers in, from every Discord server
-                   it is in, or Matrix room it is in or
-                   invited to
+  place            pick where the bot answers: channels
+                   in its Discord servers, or Matrix
+                   rooms it is in or invited to
   grant <person>   show a code; the person posts it in a
                    picked channel, mentioning the bot;
                    on Matrix, in a room without

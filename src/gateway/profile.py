@@ -5,6 +5,9 @@ Supporting another chat app Hermes knows takes one CHAT_APPS entry, one
 CHAT_APP_BLOCKS entry and one install.toml table. ``neurokit auth`` and
 ``neurokit invite`` also need an adapter for it in ``neurokit.access``,
 a case in make_chat_app_adapter and a branch in ``neurokit.invite``.
+``neurokit init`` needs a flag for each setting the table adds, as
+Matrix's ``--homeserver`` and ``--bot-id`` in ``neurokit.init``. The
+usage texts in ``neurokit.cli.commands`` name each chat app.
 """
 
 from dataclasses import dataclass, field

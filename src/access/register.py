@@ -179,8 +179,8 @@ def register_person(
                     f"no message with the code came in {where} within 10 "
                     "minutes; the "
                     f"person must post only @{bot.name} and the code "
-                    f"there, and {bot.name} needs Read Message History "
-                    "there; then run neurokit auth grant again",
+                    f"there, and {bot.name} must be able to read "
+                    "messages there; then run neurokit auth grant again",
                 )
             read = [
                 message

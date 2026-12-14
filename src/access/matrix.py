@@ -102,8 +102,9 @@ class MatrixAdapter:
     def list_places(self) -> list[Place]:
         """Lists the rooms the bot is in or is invited to, by name.
 
-        A sync with no since token marks no message as delivered, so the
-        running gateway still gets the room keys sent to the same device.
+        neurokit uses the gateway's token, so both share one device. This
+        sync sends no since token, so the homeserver keeps that device's
+        room keys for the gateway.
 
         Returns:
             The rooms, sorted by name. A room with no name or alias shows

@@ -1,6 +1,6 @@
 # Run an app on Matrix
 
-This page runs an app's bot on Matrix in place of Discord. It follows [Run an app with Docker Compose](run-an-app-with-compose.md) and shows only what differs. The bot answers mentions in encrypted rooms and sends the tools' files there.
+This page runs an app's bot on Matrix in place of Discord. It follows [Run an app with Docker Compose](run-an-app-with-compose.md) and shows only what differs. The bot answers in rooms with or without encryption, and sends the tools' files there.
 
 ## What you need
 
