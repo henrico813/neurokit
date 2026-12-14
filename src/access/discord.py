@@ -1,30 +1,24 @@
-"""Reports Discord facts through Discord's web API, with no access decisions.
+"""Reports Discord facts through Discord's web API, with no decisions.
 
-Python's standard library makes the requests. The adapter never sleeps.
-It raises ChatAppNoAnswer with the wait Discord asked for instead.
+json_api.py makes the requests. The adapter never sleeps. It raises
+ChatAppNoAnswer with the wait Discord asked for instead.
 """
 
 import importlib.metadata
-import json
 import re
-import urllib.error
-import urllib.request
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import IntEnum
-from http.client import HTTPException
 from typing import Any
 
 from neurokit.access.adapter import (
     Account,
     AccountKind,
     Bot,
-    ChatAppNoAnswer,
     Claim,
     Mark,
     Place,
 )
+from neurokit.access.json_api import JsonApi
 
 _API_URL = "https://discord.com/api/v10"
 # Message type 0 is a plain message, not a reply or a system message.
@@ -33,9 +27,6 @@ _PLAIN_MESSAGE = 0
 _TEXT_CHANNELS = {0, 5}
 # A Discord ID holds its creation time in milliseconds since 2015.
 _DISCORD_EPOCH_MS = 1_420_070_400_000
-# A token is printable ASCII with no space. http.client's error for any
-# other header value repeats the header, token and all.
-_TOKEN = re.compile(r"[!-~]+")
 # A role with Administrator holds every right in every channel.
 _ADMINISTRATOR = 1 << 3
 # ~0 is -1 in Python, which has every bit set, so rights & bit is never 0.
@@ -68,10 +59,15 @@ class DiscordAdapter:
             token: The Discord bot token.
             api_url: Discord's API root; tests pass a local fake server.
         """
-        self._token = token.strip()
-        self._api_url = api_url
-        self._bot_id: str | None = None
-        self._user_agent = _build_user_agent()
+        self._api = JsonApi(
+            api_url,
+            token,
+            auth_scheme="Bot",
+            label="Discord",
+            read_error_body=_read_error_body,
+            headers={"User-Agent": _build_user_agent()},
+        )
+        self._bot: Bot | None = None
 
     def get_bot(self) -> Bot:
         """Returns the bot that owns the token.
@@ -79,12 +75,12 @@ class DiscordAdapter:
         Returns:
             The bot's Discord ID and username.
         """
-        user = self._get_json("/users/@me")
-        with _expect_shape():
-            self._bot_id = user["id"]
-            return Bot(
+        user = self._api.send("GET", "/users/@me")
+        with self._api.expect_shape():
+            self._bot = Bot(
                 chat_app="discord", id=user["id"], name=user["username"]
             )
+        return self._bot
 
     def list_places(self) -> list[Place]:
         """Lists the text channels of each server the bot is in.
@@ -95,11 +91,11 @@ class DiscordAdapter:
             The channels, server by server, each with its server as parent.
         """
         places = []
-        with _expect_shape():
-            for guild in self._get_json("/users/@me/guilds"):
+        with self._api.expect_shape():
+            for guild in self._api.send("GET", "/users/@me/guilds"):
                 server = (guild["id"], guild["name"])
-                for channel in self._get_json(
-                    f"/guilds/{guild['id']}/channels"
+                for channel in self._api.send(
+                    "GET", f"/guilds/{guild['id']}/channels"
                 ):
                     if channel["type"] in _TEXT_CHANNELS:
                         places.append(
@@ -108,7 +104,7 @@ class DiscordAdapter:
         return places
 
     def join_place(self, place_id: str) -> None:
-        """Does nothing, since list_places lists only servers the bot is in.
+        """Does nothing, as the bot is already in each place list_places lists.
 
         Args:
             place_id: The channel's ID.
@@ -124,8 +120,10 @@ class DiscordAdapter:
             A mark after the newest message, or after the channel's own
             ID when it has none, since each message ID is newer.
         """
-        newest = self._get_json(f"/channels/{place_id}/messages?limit=1")
-        with _expect_shape():
+        newest = self._api.send(
+            "GET", f"/channels/{place_id}/messages?limit=1"
+        )
+        with self._api.expect_shape():
             after = newest[0]["id"] if newest else place_id
         return Mark(place_id=place_id, after=after)
 
@@ -140,14 +138,13 @@ class DiscordAdapter:
         Returns:
             The messages, oldest first.
         """
-        if self._bot_id is None:
-            self.get_bot()
-        bot_id = self._bot_id
+        bot_id = self._load_bot_once().id
         mention = re.compile(rf"<@!?{bot_id}>")
-        messages = self._get_json(
-            f"/channels/{mark.place_id}/messages?after={mark.after}&limit=100"
+        messages = self._api.send(
+            "GET",
+            f"/channels/{mark.place_id}/messages?after={mark.after}&limit=100",
         )
-        with _expect_shape():
+        with self._api.expect_shape():
             return [
                 _to_claim(message, mark.place_id, mention)
                 for message in sorted(messages, key=lambda m: int(m["id"]))
@@ -162,8 +159,8 @@ class DiscordAdapter:
         Returns:
             The application's ID.
         """
-        application = self._get_json("/oauth2/applications/@me")
-        with _expect_shape():
+        application = self._api.send("GET", "/oauth2/applications/@me")
+        with self._api.expect_shape():
             return application["id"]
 
     def list_servers(self) -> dict[str, str]:
@@ -172,8 +169,8 @@ class DiscordAdapter:
         Returns:
             Each server's name by its ID, such as ``{"555": "home"}``.
         """
-        guilds = self._get_json("/users/@me/guilds")
-        with _expect_shape():
+        guilds = self._api.send("GET", "/users/@me/guilds")
+        with self._api.expect_shape():
             return {guild["id"]: guild["name"] for guild in guilds}
 
     def has_bot_role(self, server_id: str) -> bool:
@@ -188,12 +185,11 @@ class DiscordAdapter:
         Returns:
             True when such a role exists, otherwise False.
         """
-        if self._bot_id is None:
-            self.get_bot()
-        roles = self._get_json(f"/guilds/{server_id}/roles")
-        with _expect_shape():
+        bot_id = self._load_bot_once().id
+        roles = self._api.send("GET", f"/guilds/{server_id}/roles")
+        with self._api.expect_shape():
             return any(
-                (role.get("tags") or {}).get("bot_id") == self._bot_id
+                (role.get("tags") or {}).get("bot_id") == bot_id
                 for role in roles
             )
 
@@ -211,15 +207,13 @@ class DiscordAdapter:
             The rights as Discord's permission bits; every bit is set when
             one of the bot's roles has Administrator.
         """
-        if self._bot_id is None:
-            self.get_bot()
-        bot_id = self._bot_id
-        channel = self._get_json(f"/channels/{place_id}")
-        with _expect_shape():
+        bot_id = self._load_bot_once().id
+        channel = self._api.send("GET", f"/channels/{place_id}")
+        with self._api.expect_shape():
             server_id = channel["guild_id"]
-        roles = self._get_json(f"/guilds/{server_id}/roles")
-        member = self._get_json(f"/guilds/{server_id}/members/{bot_id}")
-        with _expect_shape():
+        roles = self._api.send("GET", f"/guilds/{server_id}/roles")
+        member = self._api.send("GET", f"/guilds/{server_id}/members/{bot_id}")
+        with self._api.expect_shape():
             return _compute_channel_rights(
                 # The @everyone role's ID is the server's ID.
                 everyone_id=server_id,
@@ -231,41 +225,13 @@ class DiscordAdapter:
                 overwrites=channel["permission_overwrites"],
             )
 
-    def _get_json(self, path: str) -> Any:
-        """Sends one GET request and returns Discord's JSON answer.
-
-        Args:
-            path: The path under the API root, with its query.
+    def _load_bot_once(self) -> Bot:
+        """Returns the bot, asking Discord only on the first call.
 
         Returns:
-            The decoded JSON.
-
-        Raises:
-            ChatAppNoAnswer: When Discord refuses, fails, asks to wait or
-                gives no answer, or when the token cannot be sent.
+            The bot that owns the token.
         """
-        if not _TOKEN.fullmatch(self._token):
-            raise ChatAppNoAnswer(
-                "the bot token is empty or holds a space, a line break or "
-                "a character outside ASCII"
-            )
-        request = urllib.request.Request(
-            self._api_url + path,
-            headers={
-                "Authorization": f"Bot {self._token}",
-                "User-Agent": self._user_agent,
-            },
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=10) as answer:
-                return json.load(answer)
-        except urllib.error.HTTPError as error:
-            message, wait = _read_error(error)
-            raise ChatAppNoAnswer(message, wait) from error
-        except (OSError, HTTPException, ValueError) as error:
-            raise ChatAppNoAnswer(
-                f"no answer from Discord: {error}"
-            ) from error
+        return self._bot or self.get_bot()
 
 
 def _build_user_agent() -> str:
@@ -282,25 +248,6 @@ def _build_user_agent() -> str:
     except importlib.metadata.PackageNotFoundError:
         version = "unknown"
     return f"DiscordBot (neurokit, {version})"
-
-
-@contextmanager
-def _expect_shape() -> Iterator[None]:
-    """Raises ChatAppNoAnswer when a Discord answer lacks a field or type.
-
-    Yields:
-        Nothing; the block reads fields from Discord's answer.
-
-    Raises:
-        ChatAppNoAnswer: When the block raises KeyError, TypeError or
-            ValueError.
-    """
-    try:
-        yield
-    except (KeyError, TypeError, ValueError) as error:
-        raise ChatAppNoAnswer(
-            f"Discord answered in an unexpected shape: {error!r}"
-        ) from error
 
 
 def _compute_channel_rights(
@@ -364,7 +311,7 @@ def _apply_overwrites(rights: int, overwrites: list[dict[str, Any]]) -> int:
     return rights
 
 
-def _read_error(error: urllib.error.HTTPError) -> tuple[str, float | None]:
+def _read_error_body(body: dict[str, Any]) -> tuple[str | None, float | None]:
     """Returns Discord's reason for an error answer, and any asked wait.
 
     Discord's error body holds a message, such as Missing Access. A rate
@@ -372,24 +319,17 @@ def _read_error(error: urllib.error.HTTPError) -> tuple[str, float | None]:
     as no wait.
 
     Args:
-        error: Discord's answer with an error status.
+        body: The error answer's JSON object.
 
     Returns:
-        The message for ChatAppNoAnswer, and the wait in seconds or None.
+        The message, and the wait in seconds; either may be None.
     """
-    try:
-        body = json.load(error)
-    except (OSError, ValueError):
-        body = None
-    if not isinstance(body, dict):
-        body = {}
-    reason = body.get("message", error.reason)
-    wait = body.get("retry_after") if error.code == 429 else None
-    message = f"Discord answered {error.code}: {reason}"
+    reason = body.get("message")
+    wait = body.get("retry_after")
     # type() rather than isinstance(), since True is an int in Python.
     if type(wait) not in (int, float):
-        return message, None
-    return message, float(wait)
+        return reason, None
+    return reason, float(wait)
 
 
 def _to_claim(
