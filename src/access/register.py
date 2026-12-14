@@ -53,7 +53,8 @@ def set_places(
 
     The first run makes the file and ties it to the adapter's bot. A
     later run keeps the people, so a bot moved to another channel keeps
-    its people.
+    its people. The bot joins each picked place it is only invited to
+    before the file is written.
 
     Args:
         path: The people.toml file.
@@ -91,6 +92,11 @@ def set_places(
             break
         question = f"Type numbers from 1 to {len(places)}, such as 1 2:"
     picked = [places[number - 1] for number in sorted(set(numbers))]
+    try:
+        for place in picked:
+            adapter.join_place(place.id)
+    except ChatAppNoAnswer as error:
+        return _refuse_no_answer(error)
     people_file = PeopleFile(
         format=PeopleFileFormat.REGISTERED,
         bot=BotEntry(chat_app=bot.chat_app, id=bot.id, name=bot.name),
@@ -116,8 +122,9 @@ def register_person(
 
     The person posts the bot's mention and a new code in a registered
     place within ten minutes. Each read starts at the marks taken before
-    the code was shown, so an older message is never read. The operator
-    then types the account's shown name.
+    the code was shown, so an older message is never read. A place
+    neurokit cannot read, such as an encrypted room, is left out. The
+    operator then types the account's shown name.
 
     Args:
         path: The people.toml file.
@@ -146,9 +153,21 @@ def register_person(
             return refusal
         if name and (refusal := _check_person_free(loaded, name, None)):
             return refusal
-        marks = [adapter.mark_newest_message(place.id) for place in places]
+        readable, marks = [], []
+        for place in places:
+            mark = adapter.mark_newest_message(place.id)
+            if mark is not None:
+                readable.append(place)
+                marks.append(mark)
+        if not marks:
+            return Refusal(
+                "place-readable",
+                "neurokit cannot read the messages of any registered place, "
+                "such as an encrypted room; run neurokit auth place and add "
+                "one without encryption",
+            )
         code = make_code()
-        where = " or ".join(_describe_place(place) for place in places)
+        where = " or ".join(_describe_place(place) for place in readable)
         tell(f"Have the person post this in {where} within 10 minutes:")
         tell(f"@{bot.name} {code}")
         tell("Waiting for the person to post the code...")
@@ -161,15 +180,15 @@ def register_person(
                     f"no message with the code came in {where} within 10 "
                     "minutes; the "
                     f"person must post only @{bot.name} and the code "
-                    f"there, and {bot.name} needs Read Message History "
-                    "there; then run neurokit auth grant again",
+                    f"there, and {bot.name} must be able to read "
+                    "messages there; then run neurokit auth grant again",
                 )
             read = [
                 message
                 for mark in marks
                 for message in adapter.read_claims(mark)
             ]
-            if claim := judge_claims(read, code, bot, places):
+            if claim := judge_claims(read, code, bot, readable):
                 break
             sleep(_SECONDS_BETWEEN_READS)
     except ChatAppNoAnswer as error:

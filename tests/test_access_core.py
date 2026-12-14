@@ -128,15 +128,18 @@ class FakeChatApp:
 
     ``old`` messages were posted before the mark. ``later`` messages
     appear at the first read, as if posted after the code was shown.
+    ``unreadable`` places give no mark, as an encrypted room does.
     """
 
     chat_app = "fake"
 
-    def __init__(self, later=(), old=(), no_answer=False):
+    def __init__(self, later=(), old=(), no_answer=False, unreadable=()):
         """Keeps the messages; no_answer makes get_bot raise."""
         self.messages = list(old)
         self.later = list(later)
         self.no_answer = no_answer
+        self.unreadable = set(unreadable)
+        self.joined = []
 
     def get_bot(self):
         """Returns BOT, or raises when the chat app gives no answer."""
@@ -148,8 +151,14 @@ class FakeChatApp:
         """Returns the two channels of the fake server."""
         return [BOTS, ALERTS]
 
+    def join_place(self, place_id):
+        """Notes the place in ``joined``."""
+        self.joined.append(place_id)
+
     def mark_newest_message(self, place_id):
-        """Marks the end of the message list."""
+        """Marks the end of the message list, or None when unreadable."""
+        if place_id in self.unreadable:
+            return None
         return Mark(place_id=place_id, after=str(len(self.messages)))
 
     def read_claims(self, mark):
@@ -264,6 +273,40 @@ class TestRegisterPerson:
         assert result.rule == "claim-in-time"
         assert "in #bots in home within" in result.line
         assert path.read_text() == WITH_SAM
+
+    def test_register_person_names_only_readable_places(self, tmp_path):
+        """The post line names only the places neurokit can read.
+
+        A person who posts the code in an encrypted room waits ten
+        minutes for a grant that cannot see it.
+        """
+        secret = '[[places]]\nid = "446"\nname = "secret"\n'
+        path = write_people_toml(
+            tmp_path, PEOPLE + secret + "registered = 2026-12-04T19:02:11Z\n"
+        )
+        told = []
+
+        run_grant(path, FakeChatApp(later=[GOOD], unreadable={"446"}), told)
+
+        assert told[0] == (
+            "Have the person post this in #bots in home within 10 minutes:"
+        )
+        assert load_people_file(path).people[0].id == KIM.id
+
+    def test_register_person_refuses_unreadable_places(self, tmp_path):
+        """With no readable place, grant refuses place-readable at once.
+
+        Otherwise the operator waits ten minutes for a code neurokit can
+        never read, and the timeout line names the wrong cause.
+        """
+        path = write_people_toml(tmp_path, WITH_SAM)
+        told = []
+
+        result = run_grant(path, FakeChatApp(unreadable={"444"}), told)
+
+        assert result.rule == "place-readable"
+        assert path.read_text() == WITH_SAM
+        assert not any(CODE in line for line in told)
 
     @pytest.mark.parametrize(
         "name, poster, typed, rule, shows_code",
@@ -405,6 +448,20 @@ class TestSetPlaces:
         run_place(path, FakeChatApp(), [])
 
         assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+    def test_set_places_joins_each_picked_place(self, tmp_path):
+        """The bot joins the places the operator picks, and no others.
+
+        A new Matrix bot is only invited to its rooms, and Hermes joins
+        none for it, so a picked room it never joins stays silent.
+        """
+        chat_app = FakeChatApp()
+
+        set_places(
+            tmp_path / "people.toml", chat_app, lambda q: "2", [].append
+        )
+
+        assert chat_app.joined == [ALERTS.id]
 
 
 class TestSetRole:

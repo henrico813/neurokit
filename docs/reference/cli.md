@@ -47,12 +47,16 @@ Write a new app's app.toml and install.toml.
 ```text
 usage: neurokit init <app folder> --chat-app <name>
            --token-env <VAR> [--install <file>]
+           [--homeserver <url> --bot-id <id>]
 Writes app.toml in the app folder, whose name becomes the app name,
 and install.toml under ~/.config/neurokit-apps/<app name>/ or at
---install; a missing app folder is created. Refuses, writing nothing,
-a bad folder name or flag value, an existing app.toml or install.toml,
-or an --install that names app.toml or the people file. Then prints
-the auth commands the app needs before it starts.
+--install; a missing app folder is created. --chat-app is discord or
+matrix; matrix also needs --homeserver, the homeserver's URL, and
+--bot-id, the bot's Matrix ID, such as @notes:example.org. Refuses,
+writing nothing, a bad folder name or flag value, an existing
+app.toml or install.toml, or an --install that names app.toml or the
+people file. Then prints the auth commands the app needs before it
+starts.
 ```
 
 Example:
@@ -69,10 +73,13 @@ Pick the bot's channels; add and remove people.
 
 ```text
 usage: neurokit auth <place|grant|admin|revoke> ...
-  place            pick the channels the bot answers in,
-                   from every server it is in
+  place            pick where the bot answers: channels
+                   in its Discord servers, or Matrix
+                   rooms it is in or invited to
   grant <person>   show a code; the person posts it in a
-                   picked channel, mentioning the bot
+                   picked channel, mentioning the bot;
+                   on Matrix, in a room without
+                   encryption
   admin <person>   make a signed-up person the admin
   revoke <person>  remove a person; asks nothing
 Each restarts the gateway at the end when it runs
@@ -96,7 +103,7 @@ Whether the app runs and reaches its chat.
 ```text
 usage: neurokit status [--json]
 Shows the gateway and tool server state and
-whether the bot reached Discord.
+whether the bot reached Discord or Matrix.
 Exits 1 when something is down.
 ```
 
@@ -142,15 +149,18 @@ neurokit restart
 
 ### invite
 
-The bot's invite link, or check its rights.
+How to invite the bot, or check its rights.
 
 ```text
 usage: neurokit invite [check]
-  (none)  invite link with no permissions, so Discord
-          makes no bot role; you pick the server
-  check   per picked channel: bot in its server, no bot
-          role, and View Channel, Read Message History,
-          Send Messages, Embed Links, Attach Files
+  (none)  Discord: invite link with no permissions, so
+          Discord makes no bot role; you pick the server.
+          Matrix: the bot ID to invite to each room
+  check   Discord, per picked channel: bot in its
+          server, no bot role, and View Channel, Read
+          Message History, Send Messages, Embed Links,
+          Attach Files. Matrix, per picked room: bot in
+          the room, power level to send
 ```
 
 Example:

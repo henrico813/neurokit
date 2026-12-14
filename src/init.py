@@ -5,6 +5,7 @@ Read ``run_init`` first, then ``_init_app``.
 
 import contextlib
 import os
+import re
 from argparse import Namespace
 from collections.abc import Sequence
 from pathlib import Path
@@ -41,8 +42,12 @@ data_dir = {data_dir}
 
 [gateway.chat_apps.{chat_app}]
 token_env = {token_env}
-channels = []
+{settings}channels = []
 """
+# init checks only the shape of the Matrix settings, since it signs in to
+# no homeserver.
+_HOMESERVER_PATTERN = r"https?://[^\s/?#]+\S*"
+_MATRIX_ID_PATTERN = r"@[^\s:,]+:\S+"
 
 _EXIT_SUCCESS = 0
 _EXIT_REFUSAL = 1
@@ -69,6 +74,8 @@ def run_init(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
     parser.add_argument("--chat-app", required=True)
     parser.add_argument("--token-env", required=True)
     parser.add_argument("--install", type=Path)
+    parser.add_argument("--homeserver")
+    parser.add_argument("--bot-id")
     try:
         flags = parser.parse_args(args)
     except FlagError as error:
@@ -88,7 +95,7 @@ def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
 
     Args:
         flags: The parsed init flags: the app folder, ``chat_app``,
-            ``token_env`` and ``install``.
+            ``token_env``, ``install``, ``homeserver`` and ``bot_id``.
         stdout: Where the written paths and the next steps go.
         stderr: Where refusals and write failures are printed.
 
@@ -144,7 +151,8 @@ def _init_app(flags: Namespace, stdout: TextIO, stderr: TextIO) -> int:
 def _find_flag_refusal(flags: Namespace, name: str) -> str | None:
     """Returns the first line refusing the app name or a flag, else None.
 
-    No line repeats a --token-env value, which may be a pasted token.
+    No line repeats a --token-env, --homeserver or --bot-id value, which
+    may be a pasted token.
 
     Args:
         flags: The parsed init flags.
@@ -165,6 +173,34 @@ def _find_flag_refusal(flags: Namespace, name: str) -> str | None:
         )
     if not is_valid_env_variable_name(flags.token_env):
         return "--token-env is not a variable name, such as NOTES_BOT_TOKEN"
+    return _find_matrix_flag_refusal(flags)
+
+
+def _find_matrix_flag_refusal(flags: Namespace) -> str | None:
+    """Returns a line refusing --homeserver or --bot-id, else None.
+
+    Matrix needs both flags, and the other chat apps take neither.
+
+    Args:
+        flags: The parsed init flags, with a supported chat app.
+
+    Returns:
+        The refusal text, or None when the two flags are acceptable.
+    """
+    given = flags.homeserver is not None or flags.bot_id is not None
+    if flags.chat_app != "matrix":
+        if given:
+            return "--homeserver and --bot-id are only for --chat-app matrix"
+        return None
+    if flags.homeserver is None or flags.bot_id is None:
+        return "--chat-app matrix needs --homeserver and --bot-id"
+    if not re.fullmatch(_HOMESERVER_PATTERN, flags.homeserver):
+        return (
+            "--homeserver is not an http or https URL, such as "
+            "https://matrix.example.org"
+        )
+    if not re.fullmatch(_MATRIX_ID_PATTERN, flags.bot_id):
+        return "--bot-id is not a Matrix ID, such as @notes:example.org"
     return None
 
 
@@ -175,18 +211,27 @@ def _render_install_toml(flags: Namespace, name: str) -> str:
     default one.
 
     Args:
-        flags: The parsed init flags, which give the chat app and the
-            token variable.
+        flags: The parsed init flags, which give the chat app, the token
+            variable and any Matrix settings.
         name: The app name, used in the data folder's path.
 
     Returns:
         The install.toml text.
     """
+    settings = "".join(
+        f"{key} = {quote_toml_string(value)}\n"
+        for key, value in (
+            ("homeserver", flags.homeserver),
+            ("bot_id", flags.bot_id),
+        )
+        if value is not None
+    )
     return _INSTALL_TOML.format(
         people=quote_toml_string(DEFAULT_PEOPLE),
         data_dir=quote_toml_string(f"~/.local/state/{name}"),
         chat_app=quote_toml_string(flags.chat_app),
         token_env=quote_toml_string(flags.token_env),
+        settings=settings,
     )
 
 

@@ -298,6 +298,10 @@ class ChatAppInstall(_StrictModel):
     channels: _TomlSet = frozenset()
     # The name of a variable holding more channel IDs, such as "333,444".
     channels_env: _TomlEnvName | None = None
+    # Matrix's homeserver URL, such as "https://matrix.example.org".
+    homeserver: str | None = None
+    # The bot account's Matrix ID, such as `@notes:example.org`.
+    bot_id: str | None = None
 
 
 class GatewayInstall(_StrictModel):

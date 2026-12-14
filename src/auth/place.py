@@ -7,7 +7,7 @@ from neurokit.access.register import set_places
 from neurokit.auth.command import (
     TAKES_EFFECT,
     call_register,
-    make_discord_adapter,
+    make_chat_app_adapter,
     prepare_command,
 )
 
@@ -36,7 +36,7 @@ def run_place(
     result = call_register(
         prog,
         lambda: set_places(
-            install.people, make_discord_adapter(install), ask, tell
+            install.people, make_chat_app_adapter(install), ask, tell
         ),
         stderr,
     )

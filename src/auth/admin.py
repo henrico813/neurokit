@@ -7,7 +7,7 @@ from neurokit.access.register import set_role
 from neurokit.auth.command import (
     TAKES_EFFECT,
     call_register,
-    make_discord_adapter,
+    make_chat_app_adapter,
     prepare_command,
 )
 
@@ -38,7 +38,7 @@ def run_admin(
         prog,
         lambda: set_role(
             install.people,
-            make_discord_adapter(install),
+            make_chat_app_adapter(install),
             flags.name,
             "admin",
             ask,

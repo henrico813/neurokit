@@ -73,7 +73,7 @@ A limit that neurokit cannot check, such as `Field(pattern=...)`, is refused wit
 
 ## App provider mode
 
-App provider mode runs an app on the Hermes agent for people who reach it through a chat app, such as Discord. `neurokit init` writes the app's setup, and the app's image runs it with `neurokit gateway start`. None of them installs Hermes.
+App provider mode runs an app on the Hermes agent for people who reach it through a chat app, Discord or Matrix. `neurokit init` writes the app's setup, and the app's image runs it with `neurokit gateway start`. None of them installs Hermes.
 
 You need Python 3.12 or later and neurokit installed from a clone of this repository, as [Set up and check an app](docs/how-to/check-an-app.md) shows.
 
@@ -83,7 +83,7 @@ You need Python 3.12 or later and neurokit installed from a clone of this reposi
 
 `neurokit app add` saves where an app runs, on this machine or over ssh. `neurokit auth` then picks the bot's channels and its people, and `status`, `logs`, `restart` and `invite` look after the running app.
 
-`docker/gateway/Dockerfile` builds a gateway-only image on the hermes-agent image you name. [Run an app with Docker Compose](docs/how-to/run-an-app-with-compose.md) uses them all.
+`docker/gateway/Dockerfile` builds a gateway-only image on the hermes-agent image you name. [Run an app with Docker Compose](docs/how-to/run-an-app-with-compose.md) uses them all, and [Run an app on Matrix](docs/how-to/run-an-app-on-matrix.md) changes it for a Matrix bot.
 
 `neurokit --help` lists every command, and the [CLI reference](docs/reference/cli.md) gives each one's usage and an example.
 

@@ -1,6 +1,6 @@
 ---
 name: host-neurokit-app
-description: Makes a NeuroKit app folder and its setup files, then writes the Docker Compose files that run the app's Discord bot on a host machine, in a gateway container built from NeuroKit's Dockerfile, next to any tool server that holds a secret. Use when a NeuroKit app needs an app folder, a Discord bot or a compose.yaml, or when deploying one. To write a tool, use wrap-neurokit-tool; to keep a tool's login away from the model, use keep-neurokit-secret.
+description: Makes a NeuroKit app folder and its setup files, then writes the Docker Compose files that run the app's Discord or Matrix bot on a host machine, in a gateway container built from NeuroKit's Dockerfile, next to any tool server that holds a secret. Use when a NeuroKit app needs an app folder, a Discord or Matrix bot or a compose.yaml, or when deploying one. To write a tool, use wrap-neurokit-tool; to keep a tool's login away from the model, use keep-neurokit-secret.
 metadata:
   scope: extra
 ---
@@ -29,8 +29,9 @@ tool's login, which `keep-neurokit-secret` covers.
   first, with tools added later.
 - Each tool server's folder and token file, from
   `keep-neurokit-secret`, when a tool holds a secret.
-- From the user: whether a Discord bot exists, and the model to use.
-  Ask for these, since a wrong guess makes a bot that cannot start.
+- From the user: whether the bot is on Discord or Matrix, whether
+  its bot account exists, and the model to use. Ask for these, since
+  a wrong guess makes a bot that cannot start.
   Do not ask for Discord IDs; `neurokit auth` finds the channels and
   people once the app runs.
 - The NeuroKit release tag to build from. Use the newest release tag
@@ -40,7 +41,10 @@ tool's login, which `keep-neurokit-secret` covers.
 
 1. When the user has no Discord bot, give them "Make the Discord bot"
    in [Start an app in Discord][start-an-app-in-discord]. That step
-   needs a person in a browser; go on with step 2 meanwhile.
+   needs a person in a browser; go on with step 2 meanwhile. For a
+   Matrix bot, ask for the homeserver's URL and the bot's Matrix ID,
+   which init needs, and give the user "Get an access token" in
+   [Run an app on Matrix][run-an-app-on-matrix].
 2. Make the folder and its files by following "Run init once" in
    [Set up and check an app][check-an-app]. Use the variable names
    the Compose page uses, such as `--token-env DISCORD_TOKEN`, so
@@ -77,6 +81,8 @@ The exact files live in
      variable unset.
    - A tool with a folder of login files mounts it only in its
      server's service, as `keep-neurokit-secret` says.
+   - For a Matrix bot, change the files as
+     [Run an app on Matrix][run-an-app-on-matrix] shows.
 2. Write `.env.example` with empty values, and add `.env` to
    `.gitignore`, as "Write .env" on the page says. Leave `.env`
    itself to the user.
@@ -130,5 +136,6 @@ The exact files live in
   when testing or revising this skill.
 
 [check-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/check-an-app.md
+[run-an-app-on-matrix]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/run-an-app-on-matrix.md
 [run-an-app-with-compose]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/run-an-app-with-compose.md
 [start-an-app-in-discord]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/start-an-app-in-discord.md

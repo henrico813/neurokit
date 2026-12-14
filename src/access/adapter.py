@@ -1,6 +1,7 @@
 """The Adapter interface a chat app implements, and the facts it reports.
 
-An adapter, such as ``discord.py``, only reports what the chat app says.
+An adapter, such as ``discord.py`` or ``matrix.py``, only reports what
+the chat app says.
 ``register.py`` and ``rules.py`` make every access decision.
 """
 
@@ -39,7 +40,11 @@ class Account:
 
 @dataclass(frozen=True)
 class Place:
-    """A place where the bot may answer, such as a channel in a server."""
+    """A place where the bot may answer, such as a channel in a server.
+
+    A Discord channel's parent is its server. A Matrix room has no
+    parent, so ``parent_id`` and ``parent_name`` are None.
+    """
 
     id: str
     name: str
@@ -60,8 +65,9 @@ class Claim:
     """A message that mentions the bot, as the chat app reports it.
 
     ``text`` leaves out the bot's mention. ``ordinary`` is False for an
-    edited message, a reply or a system message, and None when the chat
-    app cannot tell.
+    edited message, a reply or a system message. Matrix also counts a
+    message in a thread, or one that is not text, as not ordinary.
+    ``rules.py`` refuses a claim whose ``ordinary`` is not True.
     """
 
     account: Account
@@ -102,21 +108,31 @@ class Adapter(Protocol):
         ...
 
     def list_places(self) -> list[Place]:
-        """Returns the places the bot can see.
+        """Returns the places the bot can see or is invited to.
 
         Returns:
             The places.
         """
         ...
 
-    def mark_newest_message(self, place_id: str) -> Mark:
+    def join_place(self, place_id: str) -> None:
+        """Joins a place from list_places that the bot is only invited to.
+
+        Args:
+            place_id: The place to join. A place the bot is in already
+                stays as it is.
+        """
+        ...
+
+    def mark_newest_message(self, place_id: str) -> Mark | None:
         """Reads where the place's messages end, before the code is shown.
 
         Args:
             place_id: The place to mark.
 
         Returns:
-            The mark.
+            The mark, or None when neurokit cannot read the place's
+            messages, such as in an encrypted Matrix room.
         """
         ...
 
