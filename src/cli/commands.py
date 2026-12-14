@@ -53,12 +53,13 @@ a bad folder name or flag value, an existing app.toml or install.toml,
 or an --install that names app.toml or the people file. Then prints
 the auth commands the app needs before it starts."""
 USAGES = {
-    "auth": """usage: neurokit auth <place|grant|admin> ...
+    "auth": """usage: neurokit auth <place|grant|admin|revoke> ...
   place            pick the channels the bot answers in,
                    from every server it is in
   grant <person>   show a code; the person posts it in a
                    picked channel, mentioning the bot
   admin <person>   make a signed-up person the admin
+  revoke <person>  remove a person; asks nothing
 Each restarts the gateway at the end when it runs
 (temporary, until the no-restart reload).
 The app starts only once it has picked channels and
@@ -136,7 +137,7 @@ COMMANDS = (
     Command(
         "auth",
         CommandGroup.PEOPLE_AND_PLACES,
-        "pick the bot's channels; add people who post a code",
+        "pick the bot's channels; add and remove people",
         USAGES["auth"],
         "neurokit auth grant alice",
     ),
