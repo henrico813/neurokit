@@ -18,7 +18,7 @@ _APP = AppEntry(ssh="myserver", compose_project="ai", service="gateway")
 _CONFIG = json.dumps({"services": {"gateway": {"depends_on": {"mcp": {}}}}})
 # A gateway that waits for a one-shot job, such as one that makes its
 # model key, to finish.
-_CONFIG_WITH_KEY_JOB = json.dumps(
+_CONFIG_WITH_ONE_SHOT_JOB = json.dumps(
     {
         "services": {
             "gateway": {
@@ -255,7 +255,7 @@ def test_restart_gives_up_after_time_limit() -> None:
         ),
         pytest.param(
             {
-                "config": [_CONFIG_WITH_KEY_JOB],
+                "config": [_CONFIG_WITH_ONE_SHOT_JOB],
                 "ps": [
                     _make_ps_line("gateway", "running"),
                     _make_ps_line("mcp", "running"),
@@ -264,7 +264,7 @@ def test_restart_gives_up_after_time_limit() -> None:
                 "run": [_CONNECTED],
             },
             0,
-            id="key-job-completed",
+            id="one-shot-job-completed",
         ),
         pytest.param(
             {
