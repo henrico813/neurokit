@@ -96,6 +96,9 @@ def build_image_command(
         service: The app's gateway service.
         words: The words after ``neurokit``, such as ``["status"]``.
         tty: Whether the command needs a terminal, as auth's questions do.
+            Pass the same value to ``ComposeTransport.run``, which gives
+            ssh a terminal. Over ssh, a mismatch leaves the command
+            without one.
 
     Returns:
         The ``docker compose`` arguments, such as ``["run", "--rm",
