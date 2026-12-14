@@ -98,7 +98,8 @@ To restart a running app, use neurokit restart."""
 # mistake. The table below holds a shorter text for each.
 MCP_USAGE = (
     "usage: neurokit mcp --port <n> --token-env <VAR> [--host <addr>]"
-    " [--output-dir <folder>] <tool file>..."
+    " [--output-dir <folder>] [--person <name> --app <name>]"
+    " <tool file>..."
 )
 TOOLS_USAGE = """usage: neurokit tools <module file>
 example: neurokit tools sample_tools/notes.py

@@ -338,10 +338,41 @@ The gateway lists each file in `kit.db` and deletes it within 10 minutes after i
 
 At the first start with this version, a `kit.db` that already exists in `data_dir` is copied to `kit.db.before-v1` beside it. A new install gets no copy.
 
+## Serve it to an agent outside NeuroKit
+
+A tool server runs each call as a person, and a NeuroKit app says which person is asking. An agent that is not a NeuroKit app, such as your own Hermes agent, cannot say, so the server refuses its calls. Start the server with `--person` and `--app`, and it runs every call as that one person:
+
+```sh
+neurokit mcp --host 0.0.0.0 --port 8000 \
+  --token-env TV_SERVER_TOKEN \
+  --person owner --app hermes tv.py
+```
+
+Anyone with the token can call this server, and every call acts as that person. Use it only for an agent that one person uses. Do not list this server in a NeuroKit app's `app.toml`, or everyone in the app would act as that person.
+
+The agent's MCP client needs only the URL and the token. In Hermes's `config.yaml`:
+
+```yaml
+mcp_servers:
+  tv:
+    url: http://tv-server:8000/mcp
+    headers:
+      Authorization: "Bearer <token>"
+```
+
+Details for tool writers:
+
+- A command sees the person as `call.person` and the app as `call.app`. Its conversation is `mcp`, and its way in is `chat`.
+- The person is a plain name, not looked up in a people file.
+- The server ignores any person a call names.
+- Each call gets the command's own `deadline_ms`, because the agent does not send a deadline the way a NeuroKit app does.
+
 ## Check it
 
 `neurokit gateway start` runs this check each time the app starts, and a refusal stops the gateway container. `neurokit logs` shows the refusal line, and `neurokit status` shows the gateway as stopped.
 
 The check refuses an unset or empty `TV_SERVER_URL` or `TV_SERVER_TOKEN` by name, such as `tv-app/app.toml: tools.0: TV_SERVER_URL is unset or empty, so the app cannot reach its MCP server`. It does not call the server, so a clean check does not mean the server is up.
 
-When the server refuses to start, it exits 1 and prints one line that starts with `neurokit mcp:`, such as `neurokit mcp: TV_SERVER_TOKEN is unset or empty`. A wrong or missing flag makes it exit 2 and print its `usage: neurokit mcp ...` line instead. Read the container's log with `docker compose logs tv-server`.
+When the server refuses to start, it exits 1 and prints one line that starts with `neurokit mcp:`, such as `neurokit mcp: TV_SERVER_TOKEN is unset or empty`. Read the container's log with `docker compose logs tv-server`.
+
+A wrong or missing flag makes it exit 2 and print its `usage: neurokit mcp ...` line instead. `--person` or `--app` alone, or an empty one, exits 2 with `neurokit mcp: --person and --app go together, and neither may be empty`.
