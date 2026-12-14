@@ -2,7 +2,7 @@
 
 A service is one container entry in ``compose.yaml``. On the host,
 ``run_on_host`` asks docker compose for each service's state and the
-running gateway for its sign-in. In the image,
+running gateway for its sign-in. Inside the gateway's container,
 ``run_in_image`` answers that question as JSON.
 
 A one-shot job is a service that runs once and stops, such as one that
@@ -58,7 +58,7 @@ def run_on_host(
 
 
 def run_in_image(args: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
-    """Runs ``neurokit status --json`` in the app's image.
+    """Runs ``neurokit status --json`` inside the gateway's container.
 
     Args:
         args: The words after ``status``.
@@ -126,10 +126,10 @@ def _show_status(
         one_shot_jobs,
     )
     services = {name: found.get(name, "missing") for name in names}
-    image = {}
+    gateway_status = {}
     if services[app.service] == "running":
-        image = read_image_status(app, transport)
-    connected = image.get("connected_as")
+        gateway_status = read_image_status(app, transport)
+    connected = gateway_status.get("connected_as")
     if as_json:
         report = {"services": services, "connected_as": connected}
         print(json.dumps(report), file=stdout)

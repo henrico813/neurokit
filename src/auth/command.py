@@ -2,7 +2,9 @@
 
 On the host, ``run_on_host`` runs this command in the app's
 admin service, then restarts the gateway. There, ``run_in_image``
-routes to admin command modules.
+routes to place.py, grant.py or admin.py, which share the helpers
+below. Each runs only at a terminal, so a script cannot pick places or
+answer a question for the person running it.
 """
 
 import functools
