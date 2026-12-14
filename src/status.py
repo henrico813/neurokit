@@ -1,7 +1,8 @@
 """``neurokit status``: whether the app runs and reaches its chat.
 
-On the host, ``run_on_host`` asks docker compose for each service's
-state and the gateway's image for its sign-in. In the image,
+A service is one container entry in ``compose.yaml``. On the host,
+``run_on_host`` asks docker compose for each service's state and the
+gateway's image for its sign-in. In the image,
 ``run_in_image`` answers that question as JSON.
 """
 

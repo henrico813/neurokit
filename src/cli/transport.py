@@ -79,8 +79,9 @@ def build_image_command(
 ) -> list[str]:
     """Returns ``docker compose`` arguments to run neurokit in a new container.
 
-    ``compose run`` starts a second copy of the service and deletes it
-    when the command ends. The copy starts through the image's
+    A service is one container entry in ``compose.yaml``. ``compose run``
+    starts a second copy of the service and deletes it when the command
+    ends. The copy starts through the image's
     entrypoint, the script that runs first and loads the bot token, even
     from a file. ``compose exec`` runs in the existing container
     instead, and skips the entrypoint.
@@ -91,8 +92,8 @@ def build_image_command(
         tty: Whether the command needs a terminal, as auth's questions do.
 
     Returns:
-        The words, such as ``["run", "--rm", "--no-deps", "-T",
-        "gateway", "neurokit", "status"]``.
+        The ``docker compose`` arguments, such as ``["run", "--rm",
+        "--no-deps", "-T", "gateway", "neurokit", "status"]``.
     """
     no_tty = [] if tty else ["-T"]
     return ["run", "--rm", "--no-deps", *no_tty, service, "neurokit", *words]

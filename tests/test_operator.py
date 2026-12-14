@@ -180,9 +180,10 @@ def test_restart_fails_when_compose_restart_fails(command, args) -> None:
 def test_host_commands_reach_image_through_run() -> None:
     """Status, logs and restart run the image's neurokit in a new container.
 
-    compose exec skips the image's entrypoint. An image that reads the
-    bot token from a secret file there gives an exec'd command no token,
-    so status and restart never see the bot connected.
+    compose exec runs in the gateway's existing container and skips the
+    image's entrypoint, the script that runs first. When that script
+    loads the bot token from a file, a command run by exec gets no
+    token, so status and restart never see the bot connected.
     """
     compose = _FakeCompose(
         lines={

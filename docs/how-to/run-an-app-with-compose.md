@@ -197,8 +197,12 @@ docker compose run --rm --no-deps \
   <service> neurokit <command>
 ```
 
-It starts a second, short-lived copy of the gateway container and runs the command in it as root. The copy starts the way the gateway starts, so it gets the bot token. Compose deletes the copy when the command ends, and `--no-deps` leaves the tool servers alone.
+`<service>` is the gateway's entry under `services:` in `compose.yaml`, the name you saved with `--service`. The command starts a second, short-lived copy of the gateway container and runs the command in it as root.
 
-Your `compose.yaml` may set `cap_drop: [ALL]` on the gateway, which removes every extra Linux right from the container. Root there then cannot read files that belong to other users, such as the gateway's log in its own folder. Add `cap_add: [DAC_READ_SEARCH]`, which gives back only the right to read any file.
+The copy starts the way the gateway starts, so it gets the bot token. `--rm` deletes the copy when the command ends, and `--no-deps` leaves the tool servers alone.
+
+Your `compose.yaml` may set `cap_drop: [ALL]` on the gateway, which removes every Linux capability from the container. A capability is one of the extra rights root holds over other users, such as reading any file.
+
+Without them, root in the container cannot read files that belong to other users, such as the gateway's log in its own folder. Add `cap_add: [DAC_READ_SEARCH]`, which gives back only the capability to read any file.
 
 To move the bot to another server or channel, add the bot to the new server in Discord, then run `neurokit auth place` again and pick the new places. The people keep their registration.
