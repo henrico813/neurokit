@@ -226,6 +226,24 @@ def test_auth_runs_admin_service_when_set() -> None:
     assert "gateway" not in words
 
 
+def test_auth_restarts_gateway_without_app_user() -> None:
+    """Auth restarts the gateway for a row with no app_user.
+
+    A row saved by an earlier neurokit has no app_user, so auth cannot
+    wait for the sign-in. Without the restart, a change to the places
+    or people would not reach the bot until someone restarted it.
+    """
+    app = AppEntry(compose_project="ai", service="gateway")
+    compose = _FakeCompose(lines={"ps": ["abc"]})
+
+    code = auth.run_on_host(
+        ["grant", "alice"], app, compose, io.StringIO(), io.StringIO()
+    )
+
+    assert code == 0
+    assert ["restart", "gateway"] in compose.calls
+
+
 @pytest.mark.parametrize(
     "command",
     [
