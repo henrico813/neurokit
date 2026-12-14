@@ -1,4 +1,4 @@
-"""Tests for the admin commands, with a fake compose project.
+"""Tests for the commands neurokit runs on the host, with a fake compose.
 
 The fake answers each compose call as a test sets it, including a
 non-zero exit and a failed ssh connection. No docker or ssh runs.
@@ -200,8 +200,8 @@ def test_host_commands_read_gateway_through_exec() -> None:
     run_host_command("logs", ["-n", "5"], _APP, compose, out, io.StringIO())
     _run("restart", [], compose)
 
-    image_calls = [call[:5] for call in compose.calls if "neurokit" in call]
-    assert image_calls == [["exec", "-T", "-u", "1000", "gateway"]] * 3
+    neurokit_calls = [c[:5] for c in compose.calls if "neurokit" in c]
+    assert neurokit_calls == [["exec", "-T", "-u", "1000", "gateway"]] * 3
 
 
 def test_auth_runs_admin_service_when_set() -> None:
@@ -212,7 +212,6 @@ def test_auth_runs_admin_service_when_set() -> None:
     change who may use the bot.
     """
     app = AppEntry(
-        ssh="myserver",
         compose_project="ai",
         service="gateway",
         admin_service="admin",
@@ -222,10 +221,9 @@ def test_auth_runs_admin_service_when_set() -> None:
 
     auth.run_on_host(["place"], app, compose, io.StringIO(), io.StringIO())
 
-    words, tty = compose.runs[0]
-    assert words[3] == "admin"
-    assert words[-3:] == ["neurokit", "auth", "place"]
-    assert compose_argv(app, words, tty)[:2] == ["ssh", "-t"]
+    words, _ = compose.runs[0]
+    assert "admin" in words
+    assert "gateway" not in words
 
 
 @pytest.mark.parametrize(

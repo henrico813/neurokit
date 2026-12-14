@@ -51,9 +51,10 @@ def test_app_add_keeps_settings_and_default(tmp_path: Path) -> None:
 def test_app_add_saves_admin_fields(tmp_path: Path) -> None:
     """The admin service name and the app user round-trip unchanged.
 
-    The admin service runs auth and invite and the exec reads the log
-    as the app user, so a lost or quoted value, which pydantic refuses
-    as an int, sends every command to the wrong container.
+    The admin service runs auth and invite, and ``compose exec`` reads
+    the log as the app user. If either value is lost or saved as a
+    quoted string, which pydantic refuses as an int, every command
+    reaches the wrong container or user.
     """
     path = tmp_path / "apps.toml"
 
