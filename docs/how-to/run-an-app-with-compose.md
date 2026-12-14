@@ -203,7 +203,7 @@ Make one person the admin. The command shows the person's account and asks you t
 neurokit auth admin ana
 ```
 
-Remove a person to take their access away. The command asks nothing and needs no bot token, so it works while Discord is down:
+Remove a person to take their access away. The command asks nothing and needs no bot token, so it works while the chat app is down:
 
 ```sh
 neurokit auth revoke ana
