@@ -53,6 +53,8 @@ jobs:
 
   # The Hermes image pins fastmcp 4.1.1 and mcp 2.0.0, below the mcp
   # extra's range, so this job installs those and runs the MCP server test.
+  # --reinstall-package builds neurokit from this checkout, never from the
+  # restored uv cache, which may hold a build of an older commit.
   fastmcp-4-1:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -65,6 +67,7 @@ jobs:
           version: "0.9.5"
       - run: >-
           uv run --isolated --no-project --python 3.12
+          --reinstall-package neurokit
           --with . --with fastmcp==4.1.1 --with mcp==2.0.0
           --with pydantic==2.14.4 --with pytest==9.1.1
           pytest tests/test_mcp_command.py

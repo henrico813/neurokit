@@ -154,17 +154,30 @@ def _find_free_port() -> int:
         return probe.getsockname()[1]
 
 
-def _wait_for_port(port: int, process: subprocess.Popen) -> None:
-    """Returns once port takes connections; fails if the server exits."""
+def _wait_for_port(
+    port: int, process: subprocess.Popen, log_path: Path
+) -> None:
+    """Returns once port takes connections; fails if the server exits.
+
+    The failure message holds the server's stderr from log_path, since CI
+    shows no other trace of why the server stopped.
+    """
     give_up = time.monotonic() + 15
     while time.monotonic() < give_up:
-        assert process.poll() is None, "neurokit mcp exited"
+        if process.poll() is not None:
+            pytest.fail(
+                f"neurokit mcp exited with {process.returncode}:\n"
+                + log_path.read_text(errors="replace")
+            )
         try:
             socket.create_connection(("127.0.0.1", port), 0.2).close()
             return
         except OSError:
             time.sleep(0.1)
-    pytest.fail("neurokit mcp did not start listening")
+    pytest.fail(
+        "neurokit mcp did not start listening:\n"
+        + log_path.read_text(errors="replace")
+    )
 
 
 @pytest.fixture
@@ -189,10 +202,11 @@ def tv_process(tmp_path):
         "TV_SERVER_TOKEN",
         str(tool_file),
     ]
-    with open(tmp_path / "server.log", "wb") as log:
+    log_path = tmp_path / "server.log"
+    with open(log_path, "wb") as log:
         process = subprocess.Popen(argv, cwd=tmp_path, env=env, stderr=log)
     try:
-        _wait_for_port(port, process)
+        _wait_for_port(port, process, log_path)
         yield process, port
     finally:
         process.terminate()
@@ -246,10 +260,11 @@ def fetch_server(tmp_path):
         str(tmp_path / "out"),
         str(tool_file),
     ]
-    with open(tmp_path / "fetch-server.log", "wb") as log:
+    log_path = tmp_path / "fetch-server.log"
+    with open(log_path, "wb") as log:
         process = subprocess.Popen(argv, cwd=tmp_path, env=env, stderr=log)
     try:
-        _wait_for_port(port, process)
+        _wait_for_port(port, process, log_path)
         ref = ToolRef(
             path=None,
             server_url_env="FETCH_URL_VAR",
@@ -638,10 +653,11 @@ def owner_server_url(tmp_path):
         "hermes",
         str(tool_file),
     ]
-    with open(tmp_path / "who-server.log", "wb") as log:
+    log_path = tmp_path / "who-server.log"
+    with open(log_path, "wb") as log:
         process = subprocess.Popen(argv, cwd=tmp_path, env=env, stderr=log)
     try:
-        _wait_for_port(port, process)
+        _wait_for_port(port, process, log_path)
         yield f"http://127.0.0.1:{port}/mcp"
     finally:
         process.terminate()
