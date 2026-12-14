@@ -100,12 +100,12 @@ def make_message(message_id, author, content, mentions=("999",), **extra):
     }
 
 
-def role_overwrite(role_id, allow=0, deny=0):
+def make_role_overwrite(role_id, allow=0, deny=0):
     """Returns a channel overwrite that sets one role's rights."""
     return {"id": role_id, "type": 0, "allow": str(allow), "deny": str(deny)}
 
 
-def member_overwrite(member_id, allow=0, deny=0):
+def make_member_overwrite(member_id, allow=0, deny=0):
     """Returns a channel overwrite that sets one member's rights."""
     return {
         "id": member_id,
@@ -255,21 +255,21 @@ class TestDiscordAdapter:
         ("overwrites", "bot_roles", "held"),
         [
             pytest.param(
-                [member_overwrite("999", allow=VIEW_CHANNEL)],
+                [make_member_overwrite("999", allow=VIEW_CHANNEL)],
                 {},
                 NEEDED_RIGHTS,
                 id="rights-from-everyone-role",
             ),
             pytest.param(
-                [role_overwrite("555", deny=SEND_MESSAGES)],
+                [make_role_overwrite("555", deny=SEND_MESSAGES)],
                 {},
                 NEEDED_RIGHTS - SEND_MESSAGES,
                 id="channel-denies-everyone",
             ),
             pytest.param(
                 [
-                    role_overwrite("555", deny=SEND_MESSAGES),
-                    member_overwrite("999", allow=SEND_MESSAGES),
+                    make_role_overwrite("555", deny=SEND_MESSAGES),
+                    make_member_overwrite("999", allow=SEND_MESSAGES),
                 ],
                 {},
                 NEEDED_RIGHTS,
@@ -277,9 +277,9 @@ class TestDiscordAdapter:
             ),
             pytest.param(
                 [
-                    role_overwrite("555", deny=SEND_MESSAGES),
-                    role_overwrite("777", deny=SEND_MESSAGES),
-                    role_overwrite("778", allow=SEND_MESSAGES),
+                    make_role_overwrite("555", deny=SEND_MESSAGES),
+                    make_role_overwrite("777", deny=SEND_MESSAGES),
+                    make_role_overwrite("778", allow=SEND_MESSAGES),
                 ],
                 {"778": 0, "777": 0},
                 NEEDED_RIGHTS,
@@ -311,8 +311,8 @@ class TestDiscordAdapter:
         as missing.
         """
         overwrites = [
-            role_overwrite("555", deny=SEND_MESSAGES),
-            member_overwrite("999", deny=VIEW_CHANNEL),
+            make_role_overwrite("555", deny=SEND_MESSAGES),
+            make_member_overwrite("999", deny=VIEW_CHANNEL),
         ]
         serve_channel(discord, overwrites, {"777": ADMINISTRATOR})
 
