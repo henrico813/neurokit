@@ -21,7 +21,7 @@ from neurokit.cli.transport import (
     AppEntry,
     ComposeTransport,
     TransportError,
-    build_exec_command,
+    require_app_user,
 )
 from neurokit.gateway.profile import GATEWAY_LOG
 from neurokit.restart import read_image_status
@@ -99,7 +99,8 @@ def _show_status(
             raises ValueError when compose prints something other than
             JSON.
     """
-    status_words = build_exec_command(app, ["status", "--json"])
+    # Refuses before any compose call, since the sign-in needs the user.
+    require_app_user(app)
     # --no-interpolate keeps .env values, such as tokens, out of the output.
     config = json.loads(
         "\n".join(
@@ -127,7 +128,7 @@ def _show_status(
     services = {name: found.get(name, "missing") for name in names}
     image = {}
     if services[app.service] == "running":
-        image = read_image_status(status_words, transport)
+        image = read_image_status(app, transport)
     connected = image.get("connected_as")
     if as_json:
         report = {"services": services, "connected_as": connected}

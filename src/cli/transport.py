@@ -123,35 +123,44 @@ def build_admin_command(
 
 
 def build_exec_command(app: AppEntry, words: Sequence[str]) -> list[str]:
-    """Returns the compose words that run neurokit in the running gateway.
+    """Returns ``docker compose`` arguments to run neurokit in the gateway.
 
-    The exec runs as the app's user, the only one that reads the
-    gateway's log, since the container's root holds no capabilities.
+    ``compose exec`` runs a command in the service's container that is
+    already running, so it starts no new container. The command runs as
+    the app's user, who owns the gateway's log. A gateway that drops
+    every capability leaves its root unable to read that log. An app
+    with no app_user raises TransportError.
 
     Args:
         app: The saved app.
         words: The words after ``neurokit``, such as ``["status"]``.
 
     Returns:
-        The words, such as ``["exec", "-T", "-u", "1000", "gateway",
-        "neurokit", "status"]``.
+        The ``docker compose`` arguments, such as ``["exec", "-T", "-u",
+        "10000", "gateway", "neurokit", "status"]``.
+    """
+    user = require_app_user(app)
+    return ["exec", "-T", "-u", str(user), app.service, "neurokit", *words]
+
+
+def require_app_user(app: AppEntry) -> int:
+    """Returns the user ID that ``compose exec`` runs neurokit as.
+
+    Args:
+        app: The saved app.
+
+    Returns:
+        The app's ``app_user``, such as 10000.
 
     Raises:
-        TransportError: When the app sets no app_user.
+        TransportError: When the app sets no app_user, as a row saved
+            by an earlier neurokit does.
     """
     if app.app_user is None:
         raise TransportError(
             "this app sets no app_user; add app_user to apps.toml"
         )
-    return [
-        "exec",
-        "-T",
-        "-u",
-        str(app.app_user),
-        app.service,
-        "neurokit",
-        *words,
-    ]
+    return app.app_user
 
 
 class ComposeTransport:

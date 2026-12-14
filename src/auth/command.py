@@ -22,9 +22,8 @@ from neurokit.cli.transport import (
     AppEntry,
     ComposeTransport,
     build_admin_command,
-    build_exec_command,
 )
-from neurokit.restart import restart_gateway
+from neurokit.restart import restart_gateway, wait_until_connected
 
 _EXIT_SUCCESS = 0
 _EXIT_REFUSAL = 1
@@ -79,22 +78,20 @@ def run_on_host(
         return 0
     # Temporary until the auth design's no-restart reload is built, which
     # reaches the running bot without this restart.
+    code = restart_gateway(app, transport, stderr)
+    if code != 0:
+        return code
     if app.app_user is None:
-        # A row saved before app_user existed still gets its restart.
-        # Only the wait for the connected line needs the app user.
-        code = transport.run(["restart", app.service])
-        if code != 0:
-            print(f"neurokit restart: docker exited {code}", file=stderr)
-            return 1
+        # A row saved by an earlier neurokit gets the restart but not the
+        # wait, which reads the gateway's status as the app's user.
         print(
             "neurokit auth: this app sets no app_user, so the sign-in"
             " was not waited on; add app_user to apps.toml",
             file=stdout,
         )
         return 0
-    status_words = build_exec_command(app, ["status", "--json"])
-    return restart_gateway(
-        app, status_words, transport, stdout, stderr, sleep, monotonic
+    return wait_until_connected(
+        app, transport, stdout, stderr, sleep, monotonic
     )
 
 
