@@ -47,12 +47,13 @@ def compose_argv(
 ) -> list[str]:
     """Returns the argv that runs ``docker compose <words>`` for app.
 
-    Over ssh the compose words become one quoted string, since the
-    remote shell splits them again.
+    Over ssh these ``docker compose`` arguments become one quoted string,
+    since the remote shell splits them again.
 
     Args:
         app: The saved app.
-        words: The compose words, such as ``["restart", "gateway"]``.
+        words: The arguments after ``docker compose``, such as
+            ``["restart", "gateway"]``.
         tty: Whether ssh gives the remote command a terminal, which
             ``neurokit auth`` needs for its questions.
 
@@ -76,7 +77,7 @@ def compose_argv(
 def build_image_command(
     service: str, words: Sequence[str], tty: bool = False
 ) -> list[str]:
-    """Returns the compose words that run neurokit in a new container.
+    """Returns ``docker compose`` arguments to run neurokit in a new container.
 
     ``compose run`` starts a second copy of the service and deletes it
     when the command ends. The copy starts through the image's
@@ -115,7 +116,7 @@ class ComposeTransport:
         """Runs a compose call on this terminal and returns its exit code.
 
         Args:
-            words: The compose words.
+            words: The arguments after ``docker compose``.
             tty: Whether the remote command gets a terminal.
 
         Returns:
@@ -137,7 +138,7 @@ class ComposeTransport:
         """Runs a compose call and returns its output lines.
 
         Args:
-            words: The compose words.
+            words: The arguments after ``docker compose``.
 
         Returns:
             The lines the call printed on stdout.
