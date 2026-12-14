@@ -1,10 +1,10 @@
 """``neurokit auth``, which registers a bot's places and people.
 
-On the host, ``run_on_host`` runs this command in a new container of
-the app's image, then restarts the gateway. There, ``run_in_image``
+On the host, ``run_on_host`` runs this command in the app's
+admin service, then restarts the gateway. There, ``run_in_image``
 routes to place.py, grant.py or admin.py, which share the helpers
 below. Each runs only at a terminal, so a script cannot pick places or
-answer a question for the operator.
+answer a question for the person running it.
 """
 
 import functools
@@ -23,9 +23,9 @@ from neurokit.cli.flags import FlagError, FlagParser
 from neurokit.cli.transport import (
     AppEntry,
     ComposeTransport,
-    build_image_command,
+    build_admin_command,
 )
-from neurokit.restart import restart_gateway
+from neurokit.restart import restart_gateway, wait_until_connected
 
 _EXIT_SUCCESS = 0
 _EXIT_REFUSAL = 1
@@ -43,7 +43,7 @@ def run_on_host(
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> int:
-    """Runs ``neurokit auth`` in a new container, then restarts the gateway.
+    """Runs ``neurokit auth`` in the admin service, then restarts the gateway.
 
     The restart runs only after a change that succeeded, and only when
     the gateway runs; a stopped gateway reads the change when it starts.
@@ -59,11 +59,12 @@ def run_on_host(
 
     Returns:
         The forwarded command's exit code when it fails or shows help,
-        otherwise the restart's exit code, or 0 for a stopped gateway.
+        otherwise the restart's exit code, or 0 for a stopped gateway
+        or a restart whose sign-in could not be waited on.
     """
     words = list(args)
     code = transport.run(
-        build_image_command(app.service, ["auth", *words], tty=True),
+        build_admin_command(app, ["auth", *words], tty=True),
         tty=True,
     )
     if code != 0 or not words or "-h" in words or "--help" in words:
@@ -79,7 +80,21 @@ def run_on_host(
         return 0
     # Temporary until the auth design's no-restart reload is built, which
     # reaches the running bot without this restart.
-    return restart_gateway(app, transport, stdout, stderr, sleep, monotonic)
+    code = restart_gateway(app, transport, stderr)
+    if code != 0:
+        return code
+    if app.app_user is None:
+        # A row saved by an earlier neurokit gets the restart but not the
+        # wait, which reads the gateway's status as the app's user.
+        print(
+            "neurokit auth: this app sets no app_user, so the sign-in"
+            " was not waited on; add app_user to apps.toml",
+            file=stdout,
+        )
+        return 0
+    return wait_until_connected(
+        app, transport, stdout, stderr, sleep, monotonic
+    )
 
 
 def run_in_image(

@@ -20,8 +20,9 @@ drop its comments.
 
   add <name> (--ssh <host> | --local)
       --compose <project> --service <service>
+      [--admin-service <service>] [--app-user <uid>]
       [--compose-file <path>]... [--env-file <path>]
-                  save an app; --local saves each
+                  save an app and --local saves each
                   path as an absolute path
   list            saved apps; * marks the default
   show <name>     one app's settings, and the main docker
@@ -93,8 +94,8 @@ Whether the app runs and reaches its chat.
 
 ```text
 usage: neurokit status [--json]
-Shows the gateway and tool server state, whether the
-bot reached Discord, and the servers it is in.
+Shows the gateway and tool server state and
+whether the bot reached Discord.
 Exits 1 when something is down.
 ```
 
@@ -217,6 +218,8 @@ Each `[apps.<name>]` table has these keys:
 - `service` (required): the app's gateway service.
 - `compose_files` (optional): compose files on that host, each passed as -f.
 - `env_file` (optional): env file on that host, passed as --env-file.
+- `admin_service` (optional): the admin service, where auth and invite run. When it is not set, they run in the gateway service.
+- `app_user` (optional): the user ID (uid) the gateway's app runs as, such as 10000 for the Hermes image's hermes user. The status, logs and restart commands run inside the gateway as this user.
 
 For example:
 
@@ -227,6 +230,8 @@ default = "notes"
 ssh = "myserver"
 compose_project = "ai"
 service = "notes-gateway"
+admin_service = "notes-admin"
+app_user = 10000
 compose_files = ["/srv/ai/compose.yaml"]
 env_file = "/srv/ai/.env"
 ```

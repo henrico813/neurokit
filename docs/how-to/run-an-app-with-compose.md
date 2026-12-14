@@ -116,8 +116,29 @@ services:
       TV_SERVER_URL: http://tv-server:8000/mcp
     volumes:
       - ./tv-app:/opt/app:ro
-      - ./people:/etc/app
+      - ./people:/etc/app:ro
       - tv-gateway-data:/data
+  # The app's admin service: neurokit auth
+  # and invite run in it, as root, with the
+  # bot token, the app folder and the people
+  # folder, which only this service writes.
+  tv-admin:
+    build:
+      context: ./neurokit
+      dockerfile: docker/gateway/Dockerfile
+      args:
+        HERMES_IMAGE: >-
+          nousresearch/hermes-agent:v2026.8.19
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN}
+    volumes:
+      - ./tv-app:/opt/app:ro
+      - ./people:/etc/app
 volumes:
   tv-gateway-data:
 secrets:
@@ -132,6 +153,9 @@ secrets:
 - `depends_on` names the tool server, so `neurokit status` shows its state too.
 - `setpriv` runs `gateway start` as the image's `hermes` user, 10000, which owns `/data`. Keep it: the image's `hermes` command drops root, so a `start` run as root writes a profile the gateway cannot read.
 - `init: true` gives each container a small init process, so `start` and the server are not PID 1.
+- The gateway mounts `./people` read-only, so a chat message that takes over the model cannot change who may use the bot.
+- `tv-admin` is the app's admin service: `neurokit auth` and `neurokit invite` run in it as root, and it is the only service that writes the people folder. `docker compose up -d` starts it once and it exits. Each `neurokit auth` or `invite` starts it again for one command.
+- `cap_drop: [ALL]` leaves root in `tv-admin` able to write only into a folder that root owns. When `./people` does not exist, `docker compose up` creates it as root. If you made it yourself, run `sudo chown root: people` first, or `neurokit auth` cannot write the people file.
 
 ## Pick the hermes-agent version
 
@@ -147,6 +171,7 @@ From the folder that holds `compose.yaml`, build the images and save the app, so
 docker compose build
 neurokit app add tv --local \
   --compose tv --service tv-gateway \
+  --admin-service tv-admin --app-user 10000 \
   --compose-file "$PWD/compose.yaml"
 ```
 
@@ -154,7 +179,7 @@ On another machine, `--ssh <host>` in place of `--local` runs each command there
 
 ## Register people with a one-time code
 
-Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin. Each command runs as root in a one-off gateway container that holds the bot token.
+Each person posts a one-time code from their own Discord account, and Discord says which account posted it. A copied ID then cannot make the wrong person an admin. Each command runs as root in the app's admin service, which holds the bot token and writes the people folder.
 
 Pick the places where the bot answers. The command lists the places the bot can see, and you type their numbers:
 
@@ -190,21 +215,30 @@ neurokit logs -f
 
 `status` shows each service's state and the `Connected as` line once the bot reaches Discord. When `gateway start` refuses, the container stops and its last log line says why, such as `DISCORD_TOKEN is unset or empty`.
 
-`status`, `logs`, `restart` and `invite` reach the gateway's image with this Docker Compose command, as `auth` does:
+`status`, `logs` and `restart` read the gateway's log with this Docker Compose command:
 
 ```sh
-docker compose run --rm --no-deps \
+docker compose exec -T -u <app-user> \
   <service> neurokit <command>
 ```
 
-`<service>` is the gateway's entry under `services:` in `compose.yaml`, the name you saved with `--service`. The command starts a second, short-lived copy of the gateway container and runs the command in it. `--rm` deletes the copy when the command ends, and `--no-deps` leaves the tool servers alone.
+`<service>` is the gateway's entry under `services:` in `compose.yaml`, the name you saved with `--service`. `exec` runs the command inside the gateway's container that is already running, so it starts no new container. `-u` runs the command as the user `--app-user` names, who owns the log, and `-T` gives it no terminal.
+
+`auth` and `invite` run in the admin service with this Docker Compose command:
+
+```sh
+docker compose run --rm --no-deps \
+  <admin-service> neurokit <command>
+```
+
+`<admin-service>` is the name you saved with `--admin-service`. The command starts a short-lived copy of the admin service and runs the command in it. `--rm` deletes the copy when the command ends, and `--no-deps` leaves the other services alone.
 
 The copy keeps the service's `environment:`, `secrets:` and volumes, so it gets `DISCORD_TOKEN`. It also runs the image's entrypoint, the program that runs first in a container. This page's image has none, but another image's entrypoint may load the bot token from a file.
 
-`neurokit <command>` takes the place of the service's `command:`, so nothing in `command:` runs in the copy. The copy does not get `TV_SERVER_TOKEN`, which only `command:` reads from the secret file. It also skips `setpriv`, so it runs as the image's user, root.
+When a service sets `command:`, `neurokit <command>` takes its place, so nothing in `command:` runs in the copy.
 
 Your `compose.yaml` may set `cap_drop: [ALL]` on the gateway, which removes every Linux capability from the container. A capability is one of the extra rights root holds over other users, such as reading any file.
 
-Without them, root in the container cannot read files that belong to other users, such as the gateway's log in its own folder. Add `cap_add: [DAC_READ_SEARCH]`, which gives back only the capability to read any file.
+The gateway then needs only `cap_add: [SETUID, SETGID]`, the two capabilities `setpriv` uses to switch to the image's user. No `neurokit` command reads the log as root, so the gateway needs no capability to read any file.
 
 To move the bot to another server or channel, add the bot to the new server in Discord, then run `neurokit auth place` again and pick the new places. The people keep their registration.
