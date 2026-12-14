@@ -190,6 +190,15 @@ neurokit logs -f
 
 `status` shows each service's state and the `Connected as` line once the bot reaches Discord. When `gateway start` refuses, the container stops and its last log line says why, such as `DISCORD_TOKEN is unset or empty`.
 
-`status`, `logs`, `restart` and `invite` read the bot token and the gateway's log as root in a one-off gateway container, as `auth` does. If you drop the gateway's capabilities with `cap_drop: [ALL]`, add `DAC_READ_SEARCH` back, so root there can read the log in the gateway user's folder.
+`status`, `logs`, `restart` and `invite` each run this Docker Compose command, as `auth` does:
+
+```sh
+docker compose run --rm --no-deps \
+  <service> neurokit <command>
+```
+
+It starts a second, short-lived copy of the gateway container and runs the command in it as root. The copy starts the way the gateway starts, so it gets the bot token. Compose deletes the copy when the command ends, and `--no-deps` leaves the tool servers alone.
+
+Your `compose.yaml` may set `cap_drop: [ALL]` on the gateway, which removes every extra Linux right from the container. Root there then cannot read files that belong to other users, such as the gateway's log in its own folder. Add `cap_add: [DAC_READ_SEARCH]`, which gives back only the right to read any file.
 
 To move the bot to another server or channel, add the bot to the new server in Discord, then run `neurokit auth place` again and pick the new places. The people keep their registration.

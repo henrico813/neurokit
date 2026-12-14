@@ -81,8 +81,8 @@ def _show_status(
         stdout: Where the status is printed.
 
     Returns:
-        0 when every service runs, or completed for a one-shot job the
-        gateway waits on, and the bot reached its chat; else 1.
+        0 when the bot reached its chat and every service is running
+        or, for a job that runs once and stops, completed; else 1.
 
     Raises:
         TransportError: When a compose call fails or the compose file
@@ -147,8 +147,8 @@ def _read_states(lines: list[str], one_shots: set[str]) -> dict[str, str]:
     Args:
         lines: The output lines.
         one_shots: The services the gateway waits on to finish, such as
-            a job that makes its key. One that exited 0 reads
-            "completed", since it did its job.
+            a job that makes its key and stops. One that exited 0 reads
+            "completed" instead of "exited", since it did its job.
 
     Returns:
         Each service's state, such as ``{"gateway": "running"}``.

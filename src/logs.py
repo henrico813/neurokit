@@ -1,8 +1,8 @@
 """``neurokit logs``: the gateway's output and its own log file.
 
 On the host, ``run_on_host`` prints the container's output, then runs
-this command in a new container of the image. There, ``run_in_image`` tails the log file
-the gateway writes.
+this command in a new container started from the app's image. There,
+``run_in_image`` tails the log file the gateway writes.
 """
 
 import os

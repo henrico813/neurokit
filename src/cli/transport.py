@@ -78,9 +78,11 @@ def build_image_command(
 ) -> list[str]:
     """Returns the compose words that run neurokit in a new container.
 
-    The new container starts through the image's entrypoint, so the
-    command gets the secrets the gateway gets, even one the entrypoint
-    reads from a file. ``compose exec`` skips the entrypoint.
+    ``compose run`` starts a second copy of the service and deletes it
+    when the command ends. The copy starts through the image's
+    entrypoint, the script that runs first and loads the bot token, even
+    from a file. ``compose exec`` runs in the existing container
+    instead, and skips the entrypoint.
 
     Args:
         service: The app's gateway service.
