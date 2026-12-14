@@ -120,5 +120,5 @@ def test_invite_check_names_channel_lacking_rights(tmp_path) -> None:
     assert code == 1
     assert out.splitlines() == [
         "#bots: ok",
-        "#news: the overwrite lacks Embed Links",
+        "#news: the bot lacks Embed Links",
     ]

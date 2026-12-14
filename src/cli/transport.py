@@ -47,12 +47,13 @@ def compose_argv(
 ) -> list[str]:
     """Returns the argv that runs ``docker compose <words>`` for app.
 
-    Over ssh the compose words become one quoted string, since the
-    remote shell splits them again.
+    Over ssh these ``docker compose`` arguments become one quoted string,
+    since the remote shell splits them again.
 
     Args:
         app: The saved app.
-        words: The compose words, such as ``["restart", "gateway"]``.
+        words: The arguments after ``docker compose``, such as
+            ``["restart", "gateway"]``.
         tty: Whether ssh gives the remote command a terminal, which
             ``neurokit auth`` needs for its questions.
 
@@ -73,6 +74,40 @@ def compose_argv(
     return [*ssh, "-o", timeout, app.ssh, shlex.join(compose)]
 
 
+def build_image_command(
+    service: str, words: Sequence[str], tty: bool = False
+) -> list[str]:
+    """Returns ``docker compose`` arguments to run neurokit in a new container.
+
+    A service is one container entry in ``compose.yaml``. ``compose run``
+    starts a second copy of the service and deletes it when the command
+    ends. The copy keeps the service's environment, secrets and volumes.
+    It also runs the image's entrypoint, the program that runs first in
+    a container, such as one that loads the bot token from a file.
+
+    ``neurokit`` and its words replace the service's ``command:``, so
+    nothing in ``command:`` runs in the copy. A token read there, or a
+    switch to another user, does not reach the copy, which runs as the
+    service's or image's user. ``compose exec`` would run in the
+    existing container instead, without the entrypoint, so it would
+    miss a token the entrypoint loads.
+
+    Args:
+        service: The app's gateway service.
+        words: The words after ``neurokit``, such as ``["status"]``.
+        tty: Whether the command needs a terminal, as auth's questions do.
+            Pass the same value to ``ComposeTransport.run``, which gives
+            ssh a terminal. Over ssh, a mismatch leaves the command
+            without one.
+
+    Returns:
+        The ``docker compose`` arguments, such as ``["run", "--rm",
+        "--no-deps", "-T", "gateway", "neurokit", "status"]``.
+    """
+    no_tty = [] if tty else ["-T"]
+    return ["run", "--rm", "--no-deps", *no_tty, service, "neurokit", *words]
+
+
 class ComposeTransport:
     """Runs compose calls for one app.
 
@@ -91,7 +126,7 @@ class ComposeTransport:
         """Runs a compose call on this terminal and returns its exit code.
 
         Args:
-            words: The compose words.
+            words: The arguments after ``docker compose``.
             tty: Whether the remote command gets a terminal.
 
         Returns:
@@ -113,7 +148,7 @@ class ComposeTransport:
         """Runs a compose call and returns its output lines.
 
         Args:
-            words: The compose words.
+            words: The arguments after ``docker compose``.
 
         Returns:
             The lines the call printed on stdout.

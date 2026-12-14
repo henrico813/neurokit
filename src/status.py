@@ -1,8 +1,13 @@
 """``neurokit status``: whether the app runs and reaches its chat.
 
-On the host, ``run_on_host`` asks docker compose for each service's
-state and the gateway's image for its sign-in. In the image,
+A service is one container entry in ``compose.yaml``. On the host,
+``run_on_host`` asks docker compose for each service's state and the
+gateway's image for its sign-in. In the image,
 ``run_in_image`` answers that question as JSON.
+
+A one-shot job is a service that runs once and stops, such as one that
+makes a model key. The gateway's ``depends_on`` waits for it with
+``service_completed_successfully``.
 """
 
 import json
@@ -37,8 +42,9 @@ def run_on_host(
         stderr: Where a usage mistake is printed.
 
     Returns:
-        0 when every service runs and the bot reached its chat, 1 when
-        something is down, or 2 for a usage mistake.
+        0 when the bot reached its chat and every service is up, 1 when
+        something is down, or 2 for a usage mistake. A service is up
+        when it runs, or for a one-shot job, when it completed.
     """
     words = list(args)
     if words not in ([], ["--json"]):
@@ -80,7 +86,8 @@ def _show_status(
         stdout: Where the status is printed.
 
     Returns:
-        0 when every service runs and the bot reached its chat, else 1.
+        0 when the bot reached its chat and every service is running
+        or, for a one-shot job, completed; else 1.
 
     Raises:
         TransportError: When a compose call fails or the compose file
@@ -100,10 +107,16 @@ def _show_status(
     except KeyError as error:
         raise TransportError(f"no service {app.service} in compose") from error
     names = [app.service, *depends_on]
+    one_shot_jobs = {
+        name
+        for name, rule in depends_on.items()
+        if rule.get("condition") == "service_completed_successfully"
+    }
     found = _read_states(
         transport.read_output_lines(
             ["ps", "--all", "--format", "json", *names]
-        )
+        ),
+        one_shot_jobs,
     )
     services = {name: found.get(name, "missing") for name in names}
     image = {}
@@ -124,11 +137,13 @@ def _show_status(
             print(f"{name}  {state}", file=stdout)
         print(f"Connected as {connected or '(not yet)'}", file=stdout)
         print(f"Servers: {', '.join(servers) or '(none)'}", file=stdout)
-    is_up = all(state == "running" for state in services.values())
+    is_up = all(
+        state in ("running", "completed") for state in services.values()
+    )
     return 0 if is_up and connected else 1
 
 
-def _read_states(lines: list[str]) -> dict[str, str]:
+def _read_states(lines: list[str], one_shot_jobs: set[str]) -> dict[str, str]:
     """Maps each service to its state from ``compose ps --format json``.
 
     Newer compose prints one object per line; older compose prints one
@@ -136,6 +151,8 @@ def _read_states(lines: list[str]) -> dict[str, str]:
 
     Args:
         lines: The output lines.
+        one_shot_jobs: The one-shot jobs. One that exited 0 reads
+            "completed" instead of "exited", since it did its job.
 
     Returns:
         Each service's state, such as ``{"gateway": "running"}``.
@@ -145,7 +162,14 @@ def _read_states(lines: list[str]) -> dict[str, str]:
         rows = json.loads(text)
     else:
         rows = [json.loads(line) for line in lines if line.strip()]
-    return {row["Service"]: row["State"] for row in rows}
+    states = {}
+    for row in rows:
+        service, state = row["Service"], row["State"]
+        exited_ok = state == "exited" and row.get("ExitCode") == 0
+        states[service] = (
+            "completed" if exited_ok and service in one_shot_jobs else state
+        )
+    return states
 
 
 def _print_status(install: InstallConfig, stdout: TextIO) -> int:

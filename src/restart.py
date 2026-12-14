@@ -10,7 +10,12 @@ from collections.abc import Callable, Sequence
 from typing import TextIO
 
 from neurokit.cli.commands import USAGES
-from neurokit.cli.transport import AppEntry, ComposeTransport, TransportError
+from neurokit.cli.transport import (
+    AppEntry,
+    ComposeTransport,
+    TransportError,
+    build_image_command,
+)
 
 # Hermes signs in to Discord within seconds; 120 s also covers a slow
 # image start after a restart.
@@ -108,7 +113,7 @@ def read_image_status(
     """
     try:
         lines = transport.read_output_lines(
-            ["exec", "-T", app.service, "neurokit", "status", "--json"]
+            build_image_command(app.service, ["status", "--json"])
         )
         return json.loads("\n".join(lines))
     except (TransportError, ValueError):

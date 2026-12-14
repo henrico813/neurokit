@@ -190,4 +190,21 @@ neurokit logs -f
 
 `status` shows each service's state and the `Connected as` line once the bot reaches Discord. When `gateway start` refuses, the container stops and its last log line says why, such as `DISCORD_TOKEN is unset or empty`.
 
+`status`, `logs`, `restart` and `invite` reach the gateway's image with this Docker Compose command, as `auth` does:
+
+```sh
+docker compose run --rm --no-deps \
+  <service> neurokit <command>
+```
+
+`<service>` is the gateway's entry under `services:` in `compose.yaml`, the name you saved with `--service`. The command starts a second, short-lived copy of the gateway container and runs the command in it. `--rm` deletes the copy when the command ends, and `--no-deps` leaves the tool servers alone.
+
+The copy keeps the service's `environment:`, `secrets:` and volumes, so it gets `DISCORD_TOKEN`. It also runs the image's entrypoint, the program that runs first in a container. This page's image has none, but another image's entrypoint may load the bot token from a file.
+
+`neurokit <command>` takes the place of the service's `command:`, so nothing in `command:` runs in the copy. The copy does not get `TV_SERVER_TOKEN`, which only `command:` reads from the secret file. It also skips `setpriv`, so it runs as the image's user, root.
+
+Your `compose.yaml` may set `cap_drop: [ALL]` on the gateway, which removes every Linux capability from the container. A capability is one of the extra rights root holds over other users, such as reading any file.
+
+Without them, root in the container cannot read files that belong to other users, such as the gateway's log in its own folder. Add `cap_add: [DAC_READ_SEARCH]`, which gives back only the capability to read any file.
+
 To move the bot to another server or channel, add the bot to the new server in Discord, then run `neurokit auth place` again and pick the new places. The people keep their registration.

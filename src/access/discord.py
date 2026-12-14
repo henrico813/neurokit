@@ -36,6 +36,10 @@ _DISCORD_EPOCH_MS = 1_420_070_400_000
 # A token is printable ASCII with no space. http.client's error for any
 # other header value repeats the header, token and all.
 _TOKEN = re.compile(r"[!-~]+")
+# A role with Administrator holds every right in every channel.
+_ADMINISTRATOR = 1 << 3
+# ~0 is -1 in Python, which has every bit set, so rights & bit is never 0.
+_EVERY_RIGHT = ~0
 
 
 class _OverwriteType(IntEnum):
@@ -187,23 +191,38 @@ class DiscordAdapter:
             )
 
     def read_bot_channel_rights(self, place_id: str) -> int:
-        """Returns the rights a channel gives the bot by its member overwrite.
+        """Returns the rights the bot holds in a channel, as Discord adds them.
+
+        The server's @everyone role and the bot's roles give the starting
+        rights. The channel's overwrites for @everyone, for those roles and
+        for the bot then take rights away and add them, in that order.
 
         Args:
             place_id: The channel's ID.
 
         Returns:
-            The overwrite's allow bits, or 0 when the channel has none.
+            The rights as Discord's permission bits; every bit is set when
+            one of the bot's roles has Administrator.
         """
         if self._bot_id is None:
             self.get_bot()
+        bot_id = self._bot_id
         channel = self._get_json(f"/channels/{place_id}")
         with _expect_shape():
-            for overwrite in channel["permission_overwrites"]:
-                is_member = overwrite["type"] == _OverwriteType.MEMBER
-                if is_member and overwrite["id"] == self._bot_id:
-                    return int(overwrite["allow"])
-        return 0
+            server_id = channel["guild_id"]
+        roles = self._get_json(f"/guilds/{server_id}/roles")
+        member = self._get_json(f"/guilds/{server_id}/members/{bot_id}")
+        with _expect_shape():
+            return _compute_channel_rights(
+                # The @everyone role's ID is the server's ID.
+                everyone_id=server_id,
+                bot_id=bot_id,
+                bot_role_ids=member["roles"],
+                role_rights={
+                    role["id"]: int(role["permissions"]) for role in roles
+                },
+                overwrites=channel["permission_overwrites"],
+            )
 
     def _get_json(self, path: str) -> Any:
         """Sends one GET request and returns Discord's JSON answer.
@@ -275,6 +294,67 @@ def _expect_shape() -> Iterator[None]:
         raise ChatAppNoAnswer(
             f"Discord answered in an unexpected shape: {error!r}"
         ) from error
+
+
+def _compute_channel_rights(
+    everyone_id: str,
+    bot_id: str,
+    bot_role_ids: list[str],
+    role_rights: dict[str, int],
+    overwrites: list[dict[str, Any]],
+) -> int:
+    """Returns the bot's rights in one channel, in Discord's order.
+
+    Args:
+        everyone_id: The ID of the server's @everyone role.
+        bot_id: The bot's Discord ID.
+        bot_role_ids: The IDs of the bot's own roles in the server.
+        role_rights: Each server role's permission bits, by role ID.
+        overwrites: The channel's permission overwrites, as Discord
+            sends them.
+
+    Returns:
+        Discord's permission bits, or every bit when a role the bot
+        holds has Administrator.
+    """
+    rights = 0
+    for role_id in [everyone_id, *bot_role_ids]:
+        rights |= role_rights.get(role_id, 0)
+    if rights & _ADMINISTRATOR:
+        return _EVERY_RIGHT
+    by_target = {
+        (_OverwriteType(item["type"]), item["id"]): item for item in overwrites
+    }
+    steps = [
+        [(_OverwriteType.ROLE, everyone_id)],
+        [(_OverwriteType.ROLE, role_id) for role_id in bot_role_ids],
+        [(_OverwriteType.MEMBER, bot_id)],
+    ]
+    for step in steps:
+        found = [by_target[key] for key in step if key in by_target]
+        rights = _apply_overwrites(rights, found)
+    return rights
+
+
+def _apply_overwrites(rights: int, overwrites: list[dict[str, Any]]) -> int:
+    """Returns rights after one step of a channel's overwrites.
+
+    Discord takes away every deny of the step before it adds any allow,
+    so one role's allow wins over another role's deny.
+
+    Args:
+        rights: Discord's permission bits before this step.
+        overwrites: The step's overwrites, each with ``allow`` and
+            ``deny`` bits.
+
+    Returns:
+        The permission bits after the step.
+    """
+    for overwrite in overwrites:
+        rights &= ~int(overwrite["deny"])
+    for overwrite in overwrites:
+        rights |= int(overwrite["allow"])
+    return rights
 
 
 def _read_error(error: urllib.error.HTTPError) -> tuple[str, float | None]:

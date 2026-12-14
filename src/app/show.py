@@ -3,7 +3,11 @@
 import shlex
 from typing import TextIO
 
-from neurokit.cli.transport import AppEntry, compose_argv
+from neurokit.cli.transport import (
+    AppEntry,
+    build_image_command,
+    compose_argv,
+)
 
 
 def show_app(name: str, app: AppEntry, stdout: TextIO) -> None:
@@ -21,7 +25,7 @@ def show_app(name: str, app: AppEntry, stdout: TextIO) -> None:
         "status": ["ps", "--format", "json"],
         "logs": ["logs", "--no-log-prefix", "--tail", "50", app.service],
         "restart": ["restart", app.service],
-        "auth": ["run", "--rm", "--no-deps", app.service, "neurokit"],
+        "auth": build_image_command(app.service, [], tty=True),
     }
     for command, words in calls.items():
         argv = shlex.join(compose_argv(app, words))
