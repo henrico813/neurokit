@@ -251,6 +251,10 @@ class TestDiscordAdapter:
 
         assert "secret" not in str(caught.value)
 
+
+class TestReadBotChannelRights:
+    """The rights invite check reads for the bot in one channel."""
+
     @pytest.mark.parametrize(
         ("overwrites", "bot_roles", "held"),
         [
@@ -281,13 +285,15 @@ class TestDiscordAdapter:
                     make_role_overwrite("777", deny=SEND_MESSAGES),
                     make_role_overwrite("778", allow=SEND_MESSAGES),
                 ],
+                # 778 allows before 777 denies, so applying each overwrite
+                # in turn would lose Send Messages.
                 {"778": 0, "777": 0},
                 NEEDED_RIGHTS,
                 id="bot-role-allow-beats-bot-role-deny",
             ),
         ],
     )
-    def test_channel_rights_apply_roles_then_overwrites(
+    def test_applies_role_rights_then_overwrites(
         self, overwrites, bot_roles, held, discord
     ):
         """The bot's rights start from its roles, then take each overwrite.
@@ -303,7 +309,7 @@ class TestDiscordAdapter:
 
         assert rights & NEEDED_RIGHTS == held
 
-    def test_channel_rights_hold_everything_with_administrator(self, discord):
+    def test_administrator_role_holds_every_right(self, discord):
         """A bot role with Administrator holds every right, despite overwrites.
 
         Discord ignores channel overwrites for an administrator. Without
