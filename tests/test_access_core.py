@@ -21,7 +21,12 @@ from neurokit.access.adapter import (
     Place,
 )
 from neurokit.access.people_file import load_people_file, write_people_file
-from neurokit.access.register import register_person, set_places, set_role
+from neurokit.access.register import (
+    register_person,
+    remove_person,
+    set_places,
+    set_role,
+)
 from neurokit.access.rules import Refusal
 
 CODE = "K7QF-2MXD"
@@ -66,6 +71,27 @@ role = "user"
 id = "222"
 shown_name = "samname"
 registered = 2026-12-04T19:06:00Z
+place = "444"
+"""
+)
+# Kim, the only admin, sits between two users.
+WITH_THREE = (
+    WITH_SAM
+    + """
+[[people]]
+name = "kim"
+role = "admin"
+id = "111"
+shown_name = "Kim_Name"
+registered = 2026-12-04T19:07:00Z
+place = "444"
+
+[[people]]
+name = "lee"
+role = "user"
+id = "333"
+shown_name = "leename"
+registered = 2026-12-04T19:08:00Z
 place = "444"
 """
 )
@@ -467,6 +493,52 @@ class TestSetRole:
 
         assert result.rule == "name-typed"
         assert path.read_text() == WITH_SAM
+
+
+class TestRemovePerson:
+    """auth revoke removes one registered person."""
+
+    def test_remove_person_keeps_rest_of_file(self, tmp_path):
+        """Only the named person goes; the bot, places and others stay.
+
+        The bot reads its people from this file, so removing the wrong
+        entry, or losing others, takes access from people the operator
+        meant to keep.
+        """
+        path = write_people_toml(tmp_path, WITH_THREE)
+        before = load_people_file(path)
+
+        remove_person(path, "kim")
+
+        after = load_people_file(path)
+        assert after.people == [before.people[0], before.people[2]]
+        assert (after.bot, after.places) == (before.bot, before.places)
+
+    def test_remove_person_refuses_unknown_name(self, tmp_path):
+        """An unknown name refuses and keeps the file.
+
+        A mistyped name must not report a removal that did not happen.
+        """
+        path = write_people_toml(tmp_path, WITH_SAM)
+
+        result = remove_person(path, "kim")
+
+        assert result.rule == "person-known"
+        assert path.read_text() == WITH_SAM
+
+    def test_remove_person_refuses_format_1_file(self, tmp_path):
+        """A format 1 file refuses with format-1 and keeps the file.
+
+        Every bot on a host can share a format 1 file, so a rewrite
+        could take people away from another bot.
+        """
+        text = "format = 1\npeople = []\n"
+        path = write_people_toml(tmp_path, text)
+
+        result = remove_person(path, "sam")
+
+        assert result.rule == "format-1"
+        assert path.read_text() == text
 
 
 class TestWritePeopleFile:

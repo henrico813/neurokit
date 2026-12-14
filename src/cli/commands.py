@@ -57,7 +57,7 @@ app.toml or install.toml, or an --install that names app.toml or the
 people file. Then prints the auth commands the app needs before it
 starts."""
 USAGES = {
-    "auth": """usage: neurokit auth <place|grant|admin> ...
+    "auth": """usage: neurokit auth <place|grant|admin|revoke> ...
   place            pick where the bot answers: channels
                    in its Discord servers, or Matrix
                    rooms it is in or invited to
@@ -66,6 +66,7 @@ USAGES = {
                    on Matrix, in a room without
                    encryption
   admin <person>   make a signed-up person the admin
+  revoke <person>  remove a person; asks nothing
 Each restarts the gateway at the end when it runs
 (temporary, until the no-restart reload).
 The app starts only once it has picked channels and
@@ -146,7 +147,7 @@ COMMANDS = (
     Command(
         "auth",
         CommandGroup.PEOPLE_AND_PLACES,
-        "pick the bot's channels; add people who post a code",
+        "pick the bot's channels; add and remove people",
         USAGES["auth"],
         "neurokit auth grant alice",
     ),

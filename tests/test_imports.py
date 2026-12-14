@@ -104,6 +104,7 @@ ALLOWED = {
     "auth.place": (*HOST, "auth.command"),
     "auth.grant": (*HOST, "auth.command"),
     "auth.admin": (*HOST, "auth.command"),
+    "auth.revoke": (*HOST, "auth.command"),
     "app": (),
     "app.add": HOST,
     "app.list": HOST,
@@ -140,7 +141,12 @@ ALLOWED = {
 # cli.main loads init, the gateway, mcp and tools only when they run.
 INSIDE_FUNCTIONS = {
     "answer": ("manifest",),
-    "auth.command": ("auth.admin", "auth.grant", "auth.place"),
+    "auth.command": (
+        "auth.admin",
+        "auth.grant",
+        "auth.place",
+        "auth.revoke",
+    ),
     "cli.main": ("gateway.start", "init", "mcp", "tools"),
     "gateway.plugin_files": ("gateway.plugin",),
 }

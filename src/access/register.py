@@ -1,7 +1,8 @@
 """Registers a bot's places and people by a code the person posts.
 
-Read ``set_places``, ``register_person`` and ``set_role`` first. Each
-returns the written PeopleFile, or a Refusal after writing nothing.
+Read ``set_places``, ``register_person``, ``set_role`` and
+``remove_person`` first. Each returns the written PeopleFile, or a
+Refusal after writing nothing.
 ``ask`` shows a question and returns the operator's answer, and ``tell``
 prints one line, so tests can script both.
 """
@@ -276,6 +277,34 @@ def set_role(
     ]
     people_file = loaded.model_copy(update={"people": changed})
     return _write_unless_changed(path, loaded, people_file)
+
+
+def remove_person(path: Path, name: str) -> PeopleFile | Refusal:
+    """Removes one person without asking or calling a chat app.
+
+    Removing the last admin is allowed. It cannot spot a file made for
+    another bot.
+
+    Args:
+        path: The people.toml file.
+        name: The person's name in the file.
+
+    Returns:
+        The written file, or the refusal that stopped the command.
+    """
+    loaded = _load_existing(path)
+    if isinstance(loaded, Refusal):
+        return loaded
+    if loaded is None:
+        return Refusal("person-known", f"no person is named {name}")
+    kept = [person for person in loaded.people if person.name != name]
+    if len(kept) == len(loaded.people):
+        return Refusal("person-known", f"no person is named {name}")
+    people_file = loaded.model_copy(update={"people": kept})
+    # No operator answer comes between the load and this write, so no
+    # _write_unless_changed check.
+    write_people_file(path, people_file)
+    return people_file
 
 
 def make_code() -> str:

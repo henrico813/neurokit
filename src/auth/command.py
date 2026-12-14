@@ -2,9 +2,9 @@
 
 On the host, ``run_on_host`` runs this command in the app's
 admin service, then restarts the gateway. There, ``run_in_image``
-routes to place.py, grant.py or admin.py, which share the helpers
-below. Each runs only at a terminal, so a script cannot pick places or
-answer a question for the person running it.
+routes to place.py, grant.py, admin.py or revoke.py, which share the
+helpers below. Each runs only at a terminal, so a script cannot pick
+places, answer a question or remove a person for the operator.
 """
 
 import functools
@@ -119,9 +119,15 @@ def run_in_image(
     from neurokit.auth.admin import run_admin
     from neurokit.auth.grant import run_grant
     from neurokit.auth.place import run_place
+    from neurokit.auth.revoke import run_revoke
 
     args = list(argv)
-    commands = {"place": run_place, "grant": run_grant, "admin": run_admin}
+    commands = {
+        "place": run_place,
+        "grant": run_grant,
+        "admin": run_admin,
+        "revoke": run_revoke,
+    }
     if args[:1] and args[0] in commands:
         return commands[args[0]](args[1:], stdin, stdout, stderr)
     if args[-1:] in (["-h"], ["--help"]):

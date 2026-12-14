@@ -12,7 +12,13 @@ from typing import Literal
 import pytest
 
 from neurokit.access.adapter import Bot
-from neurokit.access.people_file import BotEntry, PeopleFile, PersonEntry
+from neurokit.access.people_file import (
+    BotEntry,
+    PeopleFile,
+    PersonEntry,
+    PlaceEntry,
+    write_people_file,
+)
 from neurokit.app.config import load_people
 from neurokit.auth import command, grant
 
@@ -157,3 +163,85 @@ class TestAuthCommands:
         assert (code, err) == (0, "")
         ana = load_people(people).by_platform_id["discord:111"]
         assert ana.role == "admin"
+
+    def test_revoke_refuses_input_not_from_terminal(self, tmp_path):
+        """The revoke command refuses standard input that is not a terminal.
+
+        A script could otherwise take people's access away with no
+        operator at the terminal.
+        """
+        people = tmp_path / "people.toml"
+        people.write_text(_PEOPLE)
+
+        code, _, err = _run_auth(["revoke", "ana"], io.StringIO())
+
+        assert code == 1
+        assert err.startswith("neurokit auth revoke: [terminal-only]")
+        assert people.read_text() == _PEOPLE
+
+    def test_revoke_removes_person_without_bot_token(
+        self, tmp_path, monkeypatch
+    ):
+        """Revoke removes only the named person and says so, with no token.
+
+        Operators revoke when the chat app is down or the token is gone,
+        so a revoke that needs the token fails when it is needed most.
+        """
+        monkeypatch.delenv("SAMPLE_BOT_TOKEN", raising=False)
+        people = tmp_path / "people.toml"
+        bot = BotEntry(chat_app="discord", id="999", name="tvbot")
+        place = PlaceEntry(
+            id="444",
+            name="bots",
+            registered=datetime(2026, 12, 4, 19, 2, 11, tzinfo=UTC),
+        )
+        entries = [_person("bo", "admin"), _person("ana", "user")]
+        write_people_file(
+            people,
+            PeopleFile(format=2, bot=bot, places=[place], people=entries),
+        )
+
+        code, out, err = _run_auth(["revoke", "ana"], _Terminal())
+
+        assert (code, err) == (0, "")
+        assert out == (
+            "neurokit auth revoke: removed ana; "
+            "this takes effect when the gateway next starts\n"
+        )
+        assert list(load_people(people).by_platform_id) == ["discord:bo-id"]
+
+    @pytest.mark.parametrize(
+        ("removed", "hint_shown"),
+        [
+            pytest.param("bo", True, id="last-admin"),
+            pytest.param("ana", False, id="admin-stays"),
+        ],
+    )
+    def test_revoke_hints_admin_only_without_admin(
+        self, tmp_path, removed, hint_shown
+    ):
+        """Revoke's last line says the bot has no admin only when none is left.
+
+        The gateway will not start with no admin, so the operator needs
+        the next step. The user cy stays in both cases, so a line that
+        shows whenever a user is left fails here.
+        """
+        bot = BotEntry(chat_app="discord", id="999", name="tvbot")
+        people = [
+            _person("bo", "admin"),
+            _person("ana", "user"),
+            _person("cy", "user"),
+        ]
+        write_people_file(
+            tmp_path / "people.toml",
+            PeopleFile(format=2, bot=bot, people=people),
+        )
+
+        code, out, err = _run_auth(["revoke", removed], _Terminal())
+
+        assert (code, err) == (0, "")
+        hint = (
+            "tvbot has no admin and stops answering until you run "
+            "neurokit auth admin"
+        )
+        assert (hint in out) is hint_shown

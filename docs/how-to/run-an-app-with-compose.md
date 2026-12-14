@@ -17,7 +17,7 @@ The example is the TV app of [Serve a tool over MCP](serve-a-tool-over-mcp.md). 
 In the folder that holds `compose.yaml`, clone this repository at a release:
 
 ```sh
-git clone --branch v2.0.0 \
+git clone --branch v2.1.0 \
   https://github.com/henrico813/neurokit
 ```
 
@@ -202,6 +202,16 @@ Make one person the admin. The command shows the person's account and asks you t
 ```sh
 neurokit auth admin ana
 ```
+
+Remove a person to take their access away. The command asks nothing and needs no bot token, so it works while the chat app is down:
+
+```sh
+neurokit auth revoke ana
+```
+
+Make another admin before you remove the only admin. With no admin, the gateway refuses to start, so the bot answers no one.
+
+After you remove the only admin, revoke's restart waits 2 minutes and fails with `no Connected as line`. To start the bot again, make a signed-up person the admin with `neurokit auth admin`, then run `docker compose up -d`.
 
 When the gateway runs, each `auth` command restarts it at the end, so the change takes effect. This restart is temporary: it goes once NeuroKit's no-restart reload is built.
 
