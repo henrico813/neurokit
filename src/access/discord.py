@@ -38,6 +38,7 @@ _DISCORD_EPOCH_MS = 1_420_070_400_000
 _TOKEN = re.compile(r"[!-~]+")
 # A role with Administrator holds every right in every channel.
 _ADMINISTRATOR = 1 << 3
+# ~0 is -1 in Python, which has every bit set, so rights & bit is never 0.
 _EVERY_RIGHT = ~0
 
 
@@ -212,28 +213,16 @@ class DiscordAdapter:
         roles = self._get_json(f"/guilds/{server_id}/roles")
         member = self._get_json(f"/guilds/{server_id}/members/{bot_id}")
         with _expect_shape():
-            role_rights = {
-                role["id"]: int(role["permissions"]) for role in roles
-            }
-            # The @everyone role's ID is the server's ID.
-            everyone = [(_OverwriteType.ROLE, server_id)]
-            own_roles = [
-                (_OverwriteType.ROLE, role) for role in member["roles"]
-            ]
-            rights = 0
-            for _, role in everyone + own_roles:
-                rights |= role_rights.get(role, 0)
-            if rights & _ADMINISTRATOR:
-                return _EVERY_RIGHT
-            overwrites = {
-                (_OverwriteType(item["type"]), item["id"]): item
-                for item in channel["permission_overwrites"]
-            }
-            bot = [(_OverwriteType.MEMBER, bot_id)]
-            for step in (everyone, own_roles, bot):
-                found = [overwrites[key] for key in step if key in overwrites]
-                rights = _apply_overwrites(rights, found)
-        return rights
+            return _compute_channel_rights(
+                # The @everyone role's ID is the server's ID.
+                everyone_id=server_id,
+                bot_id=bot_id,
+                bot_role_ids=member["roles"],
+                role_rights={
+                    role["id"]: int(role["permissions"]) for role in roles
+                },
+                overwrites=channel["permission_overwrites"],
+            )
 
     def _get_json(self, path: str) -> Any:
         """Sends one GET request and returns Discord's JSON answer.
@@ -305,6 +294,46 @@ def _expect_shape() -> Iterator[None]:
         raise ChatAppNoAnswer(
             f"Discord answered in an unexpected shape: {error!r}"
         ) from error
+
+
+def _compute_channel_rights(
+    everyone_id: str,
+    bot_id: str,
+    bot_role_ids: list[str],
+    role_rights: dict[str, int],
+    overwrites: list[dict[str, Any]],
+) -> int:
+    """Returns the bot's rights in one channel, in Discord's order.
+
+    Args:
+        everyone_id: The ID of the server's @everyone role.
+        bot_id: The bot's Discord ID.
+        bot_role_ids: The IDs of the bot's own roles in the server.
+        role_rights: Each server role's permission bits, by role ID.
+        overwrites: The channel's permission overwrites, as Discord
+            sends them.
+
+    Returns:
+        Discord's permission bits, or every bit when a role the bot
+        holds has Administrator.
+    """
+    rights = 0
+    for role_id in [everyone_id, *bot_role_ids]:
+        rights |= role_rights.get(role_id, 0)
+    if rights & _ADMINISTRATOR:
+        return _EVERY_RIGHT
+    by_target = {
+        (_OverwriteType(item["type"]), item["id"]): item for item in overwrites
+    }
+    steps = [
+        [(_OverwriteType.ROLE, everyone_id)],
+        [(_OverwriteType.ROLE, role_id) for role_id in bot_role_ids],
+        [(_OverwriteType.MEMBER, bot_id)],
+    ]
+    for step in steps:
+        found = [by_target[key] for key in step if key in by_target]
+        rights = _apply_overwrites(rights, found)
+    return rights
 
 
 def _apply_overwrites(rights: int, overwrites: list[dict[str, Any]]) -> int:
