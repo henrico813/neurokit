@@ -81,10 +81,16 @@ def build_image_command(
 
     A service is one container entry in ``compose.yaml``. ``compose run``
     starts a second copy of the service and deletes it when the command
-    ends. The copy starts through the image's
-    entrypoint, the script that runs first and loads the bot token, even
-    from a file. ``compose exec`` runs in the existing container
-    instead, and skips the entrypoint.
+    ends. The copy keeps the service's environment, secrets and volumes.
+    It also runs the image's entrypoint, the program that runs first in
+    a container, such as one that loads the bot token from a file.
+
+    ``neurokit`` and its words replace the service's ``command:``, so
+    nothing in ``command:`` runs in the copy. A token read there, or a
+    switch to another user, does not reach the copy, which runs as the
+    service's or image's user. ``compose exec`` would run in the
+    existing container instead, without the entrypoint, so it would
+    miss a token the entrypoint loads.
 
     Args:
         service: The app's gateway service.
