@@ -1,19 +1,13 @@
 """Reports Matrix facts through the client-server API, with no decisions.
 
-Python's standard library makes the requests. The adapter never sleeps.
-It raises ChatAppNoAnswer with the wait the homeserver asked for instead.
+json_api.py makes the requests. The adapter never sleeps. It raises
+ChatAppNoAnswer with the wait the homeserver asked for instead.
 neurokit holds no encryption keys, so it reads no message in an
 encrypted room; mark_newest_message returns None for one.
 """
 
 import json
-import re
-import urllib.error
 import urllib.parse
-import urllib.request
-from collections.abc import Iterator
-from contextlib import contextmanager
-from http.client import HTTPException
 from typing import Any
 
 from neurokit.access.adapter import (
@@ -25,12 +19,9 @@ from neurokit.access.adapter import (
     Mark,
     Place,
 )
+from neurokit.access.json_api import JsonApi
 
 _API_PATH = "/_matrix/client/v3"
-_SCHEMES = ("http", "https")
-# A token is printable ASCII with no space. http.client's error for any
-# other header value repeats the header, token and all.
-_TOKEN = re.compile(r"[!-~]+")
 _ROOM_NAME = "m.room.name"
 _ROOM_ALIAS = "m.room.canonical_alias"
 # Only the room names, so a sync of a busy account stays small.
@@ -66,8 +57,13 @@ class MatrixAdapter:
             bot_id: The bot's Matrix ID from install.toml, such as
                 @notes:example.org.
         """
-        self._token = token.strip()
-        self._api_url = homeserver.rstrip("/") + _API_PATH
+        self._api = JsonApi(
+            homeserver.rstrip("/") + _API_PATH,
+            token,
+            auth_scheme="Bearer",
+            label="the homeserver",
+            read_error_body=_read_error_body,
+        )
         self._bot_id = bot_id
         self._bot: Bot | None = None
         self._invited: set[str] = set()
@@ -83,18 +79,18 @@ class MatrixAdapter:
             ChatAppNoAnswer: When the token belongs to another account
                 than install.toml's bot_id.
         """
-        whoami = self._send("GET", "/account/whoami")
-        with _expect_shape():
+        whoami = self._api.send("GET", "/account/whoami")
+        with self._api.expect_shape():
             user_id = whoami["user_id"]
         if user_id != self._bot_id:
             raise ChatAppNoAnswer(
                 f"the token belongs to {user_id}, not to bot_id "
                 f"{self._bot_id} in install.toml"
             )
-        profile = self._send(
+        profile = self._api.send(
             "GET", f"/profile/{_quote(user_id)}", none_when_missing=True
         )
-        with _expect_shape():
+        with self._api.expect_shape():
             name = (profile or {}).get("displayname") or user_id
         self._bot = Bot(chat_app="matrix", id=user_id, name=name)
         return self._bot
@@ -113,8 +109,8 @@ class MatrixAdapter:
         query = urllib.parse.urlencode(
             {"timeout": "0", "filter": json.dumps(_SYNC_FILTER)}
         )
-        answer = self._send("GET", f"/sync?{query}")
-        with _expect_shape():
+        answer = self._api.send("GET", f"/sync?{query}")
+        with self._api.expect_shape():
             rooms = answer.get("rooms", {})
             events = {
                 room_id: [
@@ -144,7 +140,7 @@ class MatrixAdapter:
             place_id: The room's ID.
         """
         if place_id in self._invited:
-            self._send("POST", f"/rooms/{_quote(place_id)}/join", {})
+            self._api.send("POST", f"/rooms/{_quote(place_id)}/join", {})
 
     def mark_newest_message(self, place_id: str) -> Mark | None:
         """Reads where a room's messages end, before the code is shown.
@@ -158,10 +154,10 @@ class MatrixAdapter:
         """
         if self._is_encrypted(place_id):
             return None
-        answer = self._send(
+        answer = self._api.send(
             "GET", f"/rooms/{_quote(place_id)}/messages?dir=b&limit=1"
         )
-        with _expect_shape():
+        with self._api.expect_shape():
             return Mark(place_id=place_id, after=answer["start"])
 
     def read_claims(self, mark: Mark) -> list[Claim]:
@@ -177,7 +173,7 @@ class MatrixAdapter:
         Returns:
             The messages, oldest first.
         """
-        bot = self._bot or self.get_bot()
+        bot = self._load_bot_once()
         query = urllib.parse.urlencode(
             {
                 "dir": "f",
@@ -186,10 +182,10 @@ class MatrixAdapter:
                 "filter": json.dumps(_MESSAGES_FILTER),
             }
         )
-        answer = self._send(
+        answer = self._api.send(
             "GET", f"/rooms/{_quote(mark.place_id)}/messages?{query}"
         )
-        with _expect_shape():
+        with self._api.expect_shape():
             names = {
                 event["state_key"]: event["content"].get("displayname")
                 for event in answer.get("state", [])
@@ -208,8 +204,8 @@ class MatrixAdapter:
         Returns:
             The room IDs.
         """
-        answer = self._send("GET", "/joined_rooms")
-        with _expect_shape():
+        answer = self._api.send("GET", "/joined_rooms")
+        with self._api.expect_shape():
             return set(answer["joined_rooms"])
 
     def can_send(self, place_id: str) -> bool:
@@ -225,7 +221,7 @@ class MatrixAdapter:
             True when the bot's level is at least the one its messages
             need, otherwise False.
         """
-        levels = self._send(
+        levels = self._api.send(
             "GET",
             f"/rooms/{_quote(place_id)}/state/m.room.power_levels",
             none_when_missing=True,
@@ -235,7 +231,7 @@ class MatrixAdapter:
             if self._is_encrypted(place_id)
             else "m.room.message"
         )
-        with _expect_shape():
+        with self._api.expect_shape():
             levels = levels or {}
             bot_level = levels.get("users", {}).get(
                 self._bot_id, levels.get("users_default", 0)
@@ -254,71 +250,20 @@ class MatrixAdapter:
         Returns:
             True when the room has an m.room.encryption state event.
         """
-        found = self._send(
+        found = self._api.send(
             "GET",
             f"/rooms/{_quote(place_id)}/state/m.room.encryption",
             none_when_missing=True,
         )
         return found is not None
 
-    def _send(
-        self,
-        method: str,
-        path: str,
-        body: dict | None = None,
-        *,
-        none_when_missing: bool = False,
-    ) -> Any:
-        """Sends one request and returns the homeserver's JSON answer.
-
-        Args:
-            method: The HTTP method, such as GET.
-            path: The path under the client API root, with its query.
-            body: The JSON body to send, or None for none.
-            none_when_missing: True to return None for a 404 answer, as
-                for a state event the room does not have.
+    def _load_bot_once(self) -> Bot:
+        """Returns the bot, asking the homeserver only on the first call.
 
         Returns:
-            The decoded JSON, or None for a 404 when none_when_missing.
-
-        Raises:
-            ChatAppNoAnswer: When the homeserver refuses, fails, asks to
-                wait or gives no answer, or when the token or the
-                homeserver's URL cannot be used.
+            The bot that owns the token.
         """
-        if not _TOKEN.fullmatch(self._token):
-            raise ChatAppNoAnswer(
-                "the access token is empty or holds a space, a line break "
-                "or a character outside ASCII"
-            )
-        # urllib's error for another scheme repeats the URL, which may
-        # hold a pasted token.
-        if urllib.parse.urlsplit(self._api_url).scheme not in _SCHEMES:
-            raise ChatAppNoAnswer(
-                "install.toml's homeserver is not an http or https URL"
-            )
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(
-            self._api_url + path,
-            data=data,
-            method=method,
-            headers={
-                "Authorization": f"Bearer {self._token}",
-                "Content-Type": "application/json",
-            },
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=10) as answer:
-                return json.load(answer)
-        except urllib.error.HTTPError as error:
-            if error.code == 404 and none_when_missing:
-                return None
-            message, wait = _read_error(error)
-            raise ChatAppNoAnswer(message, wait) from error
-        except (OSError, HTTPException, ValueError) as error:
-            raise ChatAppNoAnswer(
-                f"no answer from the homeserver: {error}"
-            ) from error
+        return self._bot or self.get_bot()
 
 
 def _quote(value: str) -> str:
@@ -333,50 +278,25 @@ def _quote(value: str) -> str:
     return urllib.parse.quote(value, safe="")
 
 
-@contextmanager
-def _expect_shape() -> Iterator[None]:
-    """Raises ChatAppNoAnswer when a Matrix answer lacks a field or type.
-
-    Yields:
-        Nothing; the block reads fields from the homeserver's answer.
-
-    Raises:
-        ChatAppNoAnswer: When the block raises KeyError, TypeError,
-            ValueError or AttributeError.
-    """
-    try:
-        yield
-    except (KeyError, TypeError, ValueError, AttributeError) as error:
-        raise ChatAppNoAnswer(
-            f"the homeserver answered in an unexpected shape: {error!r}"
-        ) from error
-
-
-def _read_error(error: urllib.error.HTTPError) -> tuple[str, float | None]:
+def _read_error_body(body: dict[str, Any]) -> tuple[str | None, float | None]:
     """Returns the homeserver's reason for an error answer, and any wait.
 
     A Matrix error body holds an error text, such as Invalid access token
-    passed. A rate limit's body may also hold retry_after_ms.
+    passed. A rate limit's body may also hold retry_after_ms; any other
+    value counts as no wait.
 
     Args:
-        error: The homeserver's answer with an error status.
+        body: The error answer's JSON object.
 
     Returns:
-        The message for ChatAppNoAnswer, and the wait in seconds or None.
+        The error text, and the wait in seconds; either may be None.
     """
-    try:
-        body = json.load(error)
-    except (OSError, ValueError):
-        body = None
-    if not isinstance(body, dict):
-        body = {}
-    reason = body.get("error", error.reason)
-    message = f"the homeserver answered {error.code}: {reason}"
-    wait_ms = body.get("retry_after_ms") if error.code == 429 else None
+    reason = body.get("error")
+    wait_ms = body.get("retry_after_ms")
     # type() rather than isinstance(), since True is an int in Python.
     if type(wait_ms) is not int:
-        return message, None
-    return message, wait_ms / 1000
+        return reason, None
+    return reason, wait_ms / 1000
 
 
 def _name_room(room_id: str, events: list[dict[str, Any]]) -> str:

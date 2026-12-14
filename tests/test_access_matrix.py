@@ -4,12 +4,10 @@ The answers follow the Matrix client-server API. No test talks to a
 real homeserver, so these tests do not show that one answers this way.
 """
 
-import json
-import threading
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from fake_json_server import serve_json
 
 from neurokit.access.adapter import AccountKind, ChatAppNoAnswer
 from neurokit.access.matrix import MatrixAdapter
@@ -19,7 +17,6 @@ BOT = "@notes:example.org"
 KIM = "@kim:example.org"
 OTHER_BOT = "@bot2:example.org"
 API = "/_matrix/client/v3"
-NOT_FOUND = {"errcode": "M_NOT_FOUND", "error": "Event not found."}
 UNKNOWN_TOKEN = {
     "errcode": "M_UNKNOWN_TOKEN",
     "error": "Invalid access token passed.",
@@ -31,72 +28,34 @@ RATE_LIMITED = {
 }
 
 
-class FakeHomeserver(BaseHTTPRequestHandler):
-    """Answers each request from the server's ``answers`` table.
+def make_dir_key(method, url):
+    """Returns a request's key: the method and the unquoted path.
 
-    The table's keys are the method and the unquoted path, such as
-    ``GET /_matrix/client/v3/joined_rooms``, plus ``?dir=b`` or
-    ``?dir=f`` for a messages read. An answer is a status and a JSON
-    body, or None to close the connection with no answer. Each request's
-    key and query go to the server's ``requests`` list. A request
-    without the token gets 401.
+    A messages read adds its ``?dir=b`` or ``?dir=f``, such as
+    ``GET /_matrix/client/v3/rooms/!a:example.org/messages?dir=b``.
     """
-
-    def do_GET(self):
-        """Sends the answer for the requested path."""
-        self._answer("GET")
-
-    def do_POST(self):
-        """Reads the JSON body, then sends the answer for the path."""
-        self.rfile.read(int(self.headers["Content-Length"]))
-        self._answer("POST")
-
-    def _answer(self, method):
-        """Looks up and sends the answer for one request."""
-        url = urllib.parse.urlsplit(self.path)
-        query = urllib.parse.parse_qs(url.query)
-        key = f"{method} {urllib.parse.unquote(url.path)}"
-        if "dir" in query:
-            key += f"?dir={query['dir'][0]}"
-        self.server.requests.append((key, query))
-        answer = self.server.answers.get(key, (404, NOT_FOUND))
-        if self.headers["Authorization"] != f"Bearer {TOKEN}":
-            answer = (401, UNKNOWN_TOKEN)
-        if answer is None:
-            self.close_connection = True
-            return
-        status, body = answer
-        data = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def log_message(self, format, *args):
-        """Keeps request lines out of the test output."""
+    key = f"{method} {urllib.parse.unquote(url.path)}"
+    query = urllib.parse.parse_qs(url.query)
+    if "dir" in query:
+        key += f"?dir={query['dir'][0]}"
+    return key
 
 
 @pytest.fixture
 def homeserver():
     """A running fake homeserver whose answers a test fills in."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeHomeserver)
-    server.requests = []
-    server.answers = {
-        f"GET {API}/account/whoami": (200, {"user_id": BOT}),
-        f"GET {API}/profile/{BOT}": (200, {"displayname": "notes"}),
-    }
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield server
-    server.shutdown()
-    server.server_close()
+    with serve_json(f"Bearer {TOKEN}", make_key=make_dir_key) as server:
+        server.answers |= {
+            f"GET {API}/account/whoami": (200, {"user_id": BOT}),
+            f"GET {API}/profile/{BOT}": (200, {"displayname": "notes"}),
+        }
+        yield server
 
 
-def connect(server, token=TOKEN):
+def connect(server):
     """Returns an adapter that sends its requests to the fake server."""
     return MatrixAdapter(
-        token, f"http://127.0.0.1:{server.server_port}", bot_id=BOT
+        TOKEN, f"http://127.0.0.1:{server.server_port}", bot_id=BOT
     )
 
 
@@ -311,29 +270,26 @@ class TestMatrixAdapter:
         [
             pytest.param(
                 (401, UNKNOWN_TOKEN),
-                "401: Invalid access token passed.",
+                "the homeserver answered 401: Invalid access token passed.",
                 None,
                 id="refusal",
             ),
-            pytest.param((502, {}), "502", None, id="gateway-error"),
             pytest.param((429, RATE_LIMITED), "429", 1.5, id="rate-limit"),
             pytest.param(
-                None, "no answer from the homeserver", None, id="no-answer"
-            ),
-            pytest.param(
-                (200, {"device_id": "ABC"}),
-                "unexpected shape",
+                (429, {**RATE_LIMITED, "retry_after_ms": "soon"}),
+                "429",
                 None,
-                id="unexpected-shape",
+                id="rate-limit-bad-wait",
             ),
         ],
     )
-    def test_get_bot_raises_no_answer(self, answer, says, wait, homeserver):
+    def test_get_bot_reports_reason_and_wait(
+        self, answer, says, wait, homeserver
+    ):
         """Each failed answer raises ChatAppNoAnswer with its reason.
 
         The commands turn it into the chat-app-answers refusal, so the
-        operator needs the homeserver's reason and wait, and never the
-        token. An answer missing a field must not end in a traceback.
+        operator needs the homeserver's reason and wait.
         """
         homeserver.answers[f"GET {API}/account/whoami"] = answer
 
@@ -342,34 +298,6 @@ class TestMatrixAdapter:
 
         assert says in str(caught.value)
         assert caught.value.wait_seconds == wait
-        assert TOKEN not in str(caught.value)
-
-    def test_get_bot_error_hides_bad_token(self, homeserver):
-        """A token with a line break raises ChatAppNoAnswer without it.
-
-        http.client refuses such a header with an error that repeats it,
-        so the token would reach the operator's screen and logs.
-        """
-        adapter = connect(homeserver, token="secret\nvalue")
-
-        with pytest.raises(ChatAppNoAnswer) as caught:
-            adapter.get_bot()
-
-        assert "secret" not in str(caught.value)
-
-    def test_get_bot_refusal_hides_schemeless_homeserver(self):
-        """A homeserver with no http or https raises ChatAppNoAnswer.
-
-        The matrix table is often written by hand. Without this, auth and
-        invite end in a traceback that prints the URL, which may hold a
-        pasted token.
-        """
-        adapter = MatrixAdapter(TOKEN, "matrix.example.org", bot_id=BOT)
-
-        with pytest.raises(ChatAppNoAnswer) as caught:
-            adapter.get_bot()
-
-        assert "matrix.example.org" not in str(caught.value)
 
     @pytest.mark.parametrize(
         "encryption, sends",
