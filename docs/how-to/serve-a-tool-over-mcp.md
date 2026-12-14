@@ -340,7 +340,7 @@ At the first start with this version, a `kit.db` that already exists in `data_di
 
 ## Serve it to an agent outside NeuroKit
 
-An agent that is not a NeuroKit app, such as your own Hermes agent, sends no person and no time left, so the server refuses its calls. Start the server with `--person` and `--app`, and every call runs as that one person:
+A tool server runs each call as a person, and a NeuroKit app says which person is asking. An agent that is not a NeuroKit app, such as your own Hermes agent, cannot say, so the server refuses its calls. Start the server with `--person` and `--app`, and it runs every call as that one person:
 
 ```sh
 neurokit mcp --host 0.0.0.0 --port 8000 \
@@ -348,10 +348,7 @@ neurokit mcp --host 0.0.0.0 --port 8000 \
   --person owner --app hermes tv.py
 ```
 
-- A command sees the person as `call.person` and the app as `call.app`. Its conversation is `mcp`, and its way in is `chat`.
-- Each call gets the command's own `deadline_ms`, since the agent sends no time left.
-- The person is a plain name, not looked up in a people file.
-- The server ignores any person a call names, so the token acts only as that one person. Do not list this server in a NeuroKit app's `app.toml`, since every person in the app would act as the one person.
+Anyone with the token can call this server, and every call acts as that person. Use it only for an agent that one person uses. Do not list this server in a NeuroKit app's `app.toml`, or everyone in the app would act as that person.
 
 The agent's MCP client needs only the URL and the token. In Hermes's `config.yaml`:
 
@@ -362,6 +359,13 @@ mcp_servers:
     headers:
       Authorization: "Bearer <token>"
 ```
+
+Details for tool writers:
+
+- A command sees the person as `call.person` and the app as `call.app`. Its conversation is `mcp`, and its way in is `chat`.
+- The person is a plain name, not looked up in a people file.
+- The server ignores any person a call names.
+- Each call gets the command's own `deadline_ms`, because the agent does not send a deadline the way a NeuroKit app does.
 
 ## Check it
 
