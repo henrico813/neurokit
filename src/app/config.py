@@ -336,9 +336,9 @@ class InstallConfig(_StrictModel):
     # output folder is mounted in the gateway's container.
     tool_output_dirs: Mapping[str, _TomlPath] = {}
     # Tools whose returned files the gateway never deletes.
-    keep_tool_files: _TomlSet = frozenset()
+    never_delete_files_from: _TomlSet = frozenset()
 
-    @field_validator("keep_tool_files")
+    @field_validator("never_delete_files_from")
     @classmethod
     def refuse_kept_tool_without_folder(
         cls, kept: frozenset[str], info: ValidationInfo
@@ -349,7 +349,7 @@ class InstallConfig(_StrictModel):
         hourly sweep while the admin believes they are kept.
 
         Args:
-            kept: The tool names from ``keep_tool_files``.
+            kept: The tool names from ``never_delete_files_from``.
             info: The fields already checked, ``tool_output_dirs`` among
                 them unless it failed its own check.
 

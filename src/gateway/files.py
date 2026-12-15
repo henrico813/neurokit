@@ -1,9 +1,9 @@
 """Sends the files that tools behind MCP servers return, then deletes them.
 
 A server writes each file into its output folder, which is mounted in the
-gateway's container too. A tool that install.toml's ``keep_tool_files``
-names keeps its files. Read ``deliver_files`` first, then
-``sweep_files_forever``.
+gateway's container too. A tool that install.toml's
+``never_delete_files_from`` names keeps its files. Read ``deliver_files``
+first, then ``sweep_files_forever``.
 """
 
 import asyncio

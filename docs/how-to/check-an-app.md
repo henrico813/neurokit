@@ -136,4 +136,4 @@ channels = []
 - A `matrix` table also sets `homeserver`, the URL clients connect to, and `bot_id`, the bot's Matrix ID, such as `@notes:example.org`.
 - `model` and `model_url_env` go at the top of the file, and `model_key_env` goes in the `[gateway]` table. The check accepts the file with or without these three settings, but `neurokit gateway start` needs `model`.
 - `[tool_output_dirs]` names the output folder of each tool that returns files. [Send its files to the chat](serve-a-tool-over-mcp.md#send-its-files-to-the-chat) shows how to set it.
-- `keep_tool_files` goes at the top of the file and lists the tools whose files the gateway keeps. The check refuses a name that has no `[tool_output_dirs]` entry.
+- `never_delete_files_from` goes at the top of the file and lists the tools whose files the gateway keeps. The check refuses a name that has no `[tool_output_dirs]` entry.

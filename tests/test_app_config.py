@@ -396,14 +396,15 @@ class TestInstall:
         assert config.data_dir == tmp_path / "data"
 
     def test_kept_tool_without_output_folder_refused(self, tmp_path):
-        """A keep_tool_files name with no output folder is refused.
+        """A never_delete_files_from name with no output folder is refused.
 
         A misspelt name would leave the real tool's files to the hourly
         sweep while the admin believes they are kept.
         """
         path = tmp_path / "install.toml"
         path.write_text(
-            'format = 1\ndata_dir = "data"\nkeep_tool_files = ["fecth"]\n'
+            'format = 1\ndata_dir = "data"\n'
+            'never_delete_files_from = ["fecth"]\n'
             '\n[tool_output_dirs]\nfetch = "out"\n'
         )
 
@@ -411,7 +412,7 @@ class TestInstall:
             load_install_config(path)
 
         assert str(refused.value) == (
-            f"{path}: keep_tool_files: fecth has no output folder in"
+            f"{path}: never_delete_files_from: fecth has no output folder in"
             " tool_output_dirs"
         )
 

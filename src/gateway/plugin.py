@@ -122,7 +122,7 @@ def register_app(ctx: object, settings_path: Path) -> None:
                 tool=server_tool,
                 state=state,
                 output_dir=install.tool_output_dirs.get(server_tool.tool),
-                keep_files=server_tool.tool in install.keep_tool_files,
+                keep_files=server_tool.tool in install.never_delete_files_from,
                 turns=served.turns,
             )
         ctx.register_tool(

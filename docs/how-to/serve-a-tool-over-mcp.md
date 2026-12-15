@@ -339,12 +339,12 @@ The gateway lists each file in `kit.db` and deletes it within 10 minutes after i
 To keep a tool's files, such as downloads that another app reads, name the tool at the top of `install.toml`, above its first table:
 
 ```toml
-keep_tool_files = ["fetch"]
+never_delete_files_from = ["fetch"]
 ```
 
 - The gateway then neither lists nor deletes the files that tool returns. Delete them yourself when the folder fills up.
 - A file the gateway listed before the change still goes an hour after it came back.
-- The check refuses a name with no `[tool_output_dirs]` entry, with a line such as `install.toml: keep_tool_files: fecth has no output folder in tool_output_dirs`.
+- The check refuses a name with no `[tool_output_dirs]` entry, with a line such as `install.toml: never_delete_files_from: fecth has no output folder in tool_output_dirs`.
 
 At the first start with this version, a `kit.db` that already exists in `data_dir` is copied to `kit.db.before-v1` beside it. A new install gets no copy.
 
