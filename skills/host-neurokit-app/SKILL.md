@@ -55,7 +55,9 @@ tool's login, which `keep-neurokit-secret` covers.
 4. Add `model` to `install.toml` by following "Edit install.toml" on
    the same page, with `model_key_env` for a hosted model's key or
    `model_url_env` for a local model's URL. init writes neither, and
-   `start` refuses a file without `model`.
+   `start` refuses a file without `model`. For a free model on the
+   user's own computer, with no account, follow "Run the model on
+   your own computer" in [Look after a running app][look-after-an-app].
 5. Do not run `neurokit gateway start` here to check the app. It
    refuses a new app until `neurokit auth place` and
    `neurokit auth admin` have run, and once the app has an admin, a
@@ -101,7 +103,9 @@ The exact files live in
    code" and "Start it" from the page, in that order. The
    `neurokit auth` commands need the saved app, and the app starts
    only once it has places and an admin. "Start it" names the line a
-   refusal leaves.
+   refusal leaves. Then give the admin
+   [Look after a running app][look-after-an-app] for the commands
+   they use each day.
 
 ## Guardrails
 
@@ -136,6 +140,7 @@ The exact files live in
   when testing or revising this skill.
 
 [check-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/check-an-app.md
+[look-after-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/look-after-an-app.md
 [run-an-app-on-matrix]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/run-an-app-on-matrix.md
 [run-an-app-with-compose]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/run-an-app-with-compose.md
 [start-an-app-in-discord]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/start-an-app-in-discord.md
