@@ -85,6 +85,8 @@ token_env = "SAMPLE_BOT_TOKEN"
 _FETCH_TOOL = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
 # The fetch tool's output folder is tmp_path / "out".
 _FETCH_INSTALL = _INSTALL + '\n[tool_output_dirs]\nfetch = "out"\n'
+# The same, with the gateway deleting the fetch tool's files.
+_DELETING_INSTALL = 'delete_files_from = ["fetch"]\n' + _FETCH_INSTALL
 
 
 class FakeContext:
@@ -672,7 +674,7 @@ class TestReturnedFiles:
         only a file kit.db lists. The model sees the file's name and size,
         never its path.
         """
-        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        context = _register(tmp_path, fetch_app, _DELETING_INSTALL)
         _send(context, _FRIEND)
 
         fetched = _call(context, "fetch_page", {"name": "page.txt"})
@@ -731,7 +733,7 @@ class TestReturnedFiles:
         """
         small = dataclasses.replace(CHAT_APPS["discord"], max_file_bytes=10)
         monkeypatch.setitem(CHAT_APPS, "discord", small)
-        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        context = _register(tmp_path, fetch_app, _DELETING_INSTALL)
         _send(context, _FRIEND)
 
         fetched = _call(context, "fetch_page", {"name": "page.txt"})
@@ -747,14 +749,15 @@ class TestReturnedFiles:
         ]
         assert len(_read_file_rows(tmp_path)) == 1
 
-    def test_kept_tool_file_outlives_sweep(self, fetch_app, tmp_path):
-        """A file from a never_delete_files_from tool is sent and kept.
+    def test_returned_file_outlives_sweep_by_default(
+        self, fetch_app, tmp_path
+    ):
+        """A file from a tool not in delete_files_from is never deleted.
 
-        An admin who keeps a tool's files, such as downloads a media app
-        reads, would lose each one an hour after it was sent.
+        An admin who never asked for deletion would lose each file an hour
+        after it was sent.
         """
-        install = 'never_delete_files_from = ["fetch"]\n' + _FETCH_INSTALL
-        context = _register(tmp_path, fetch_app, install)
+        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
         _send(context, _FRIEND)
         _call(context, "fetch_page", {"name": "page.txt"})
         page = Path(_finish_turn(context, "Here.").split("MEDIA:")[1])

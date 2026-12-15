@@ -335,21 +335,22 @@ class InstallConfig(_StrictModel):
     # A tool's name, its tools file's "tool", to where its MCP server's
     # output folder is mounted in the gateway's container.
     tool_output_dirs: Mapping[str, _TomlPath] = {}
-    # Tools whose returned files the gateway never deletes.
-    never_delete_files_from: _TomlSet = frozenset()
+    # Tools whose returned files the gateway deletes an hour after they
+    # come back. It deletes no other tool's files.
+    delete_files_from: _TomlSet = frozenset()
 
-    @field_validator("never_delete_files_from")
+    @field_validator("delete_files_from")
     @classmethod
-    def refuse_kept_tool_without_folder(
-        cls, kept: frozenset[str], info: ValidationInfo
+    def refuse_deleting_tool_without_folder(
+        cls, tools: frozenset[str], info: ValidationInfo
     ) -> frozenset[str]:
-        """Refuses a kept tool that has no entry in ``tool_output_dirs``.
+        """Refuses a name with no entry in ``tool_output_dirs``.
 
-        A misspelt name would otherwise leave the real tool's files to the
-        hourly sweep while the admin believes they are kept.
+        A misspelt name would otherwise leave the real tool's files in its
+        folder while the admin believes the gateway deletes them.
 
         Args:
-            kept: The tool names from ``never_delete_files_from``.
+            tools: The tool names from ``delete_files_from``.
             info: The fields already checked, ``tool_output_dirs`` among
                 them unless it failed its own check.
 
@@ -360,13 +361,13 @@ class InstallConfig(_StrictModel):
             ValueError: When a name has no output folder.
         """
         folders = info.data.get("tool_output_dirs", {})
-        missing = sorted(kept - folders.keys())
+        missing = sorted(tools - folders.keys())
         if missing:
             raise ValueError(
                 f"{', '.join(missing)} has no output folder in"
                 " tool_output_dirs"
             )
-        return kept
+        return tools
 
 
 class Person(_StrictModel):

@@ -276,7 +276,7 @@ A call the server cannot finish comes back as a refusal:
 
 ## Send its files to the chat
 
-A tool that returns files, such as `fetch.py` above, needs one folder that both containers mount. The server writes each file there. The NeuroKit plugin in the gateway sends it with the reply to the turn that asked, and deletes it about an hour later unless `install.toml` keeps that tool's files.
+A tool that returns files, such as `fetch.py` above, needs one folder that both containers mount. The server writes each file there. The NeuroKit plugin in the gateway sends it with the reply to the turn that asked, and keeps it unless `install.toml` names the tool in `delete_files_from`.
 
 Make the folder beside `compose.yaml`, owned by the user that runs the gateway. `docker exec hermes id -u` prints that user's ID; this page uses 10000:
 
@@ -286,7 +286,7 @@ sudo chown 10000:10000 fetch-out
 chmod 700 fetch-out
 ```
 
-Mount the folder in both services. Run the server as the gateway's user, not `nobody`, so the gateway can delete what the server wrote:
+Mount the folder in both services. Run the server as the gateway's user, not `nobody`, so the gateway can delete what the server wrote once you turn deletion on:
 
 ```yaml
 services:
@@ -334,17 +334,15 @@ What the person and the model see:
 - A file over NeuroKit's 20 MiB limit for Discord is not sent. The reply gets a line such as `clip.mp4 is 31.5 MiB, over NeuroKit's 20 MiB limit for Discord, so it was not sent.` instead.
 - The model sees each file's name and size, and whether it was sent, but never its path.
 
-The gateway lists each file in `kit.db` and deletes it within 10 minutes after it turns an hour old. It never deletes a file it did not list.
-
-To keep a tool's files, such as downloads that another app reads, name the tool at the top of `install.toml`, above its first table:
+The gateway keeps every file a tool returns, so delete them yourself when the folder fills up. To have the gateway delete a tool's files instead, name the tool at the top of `install.toml`, above its first table:
 
 ```toml
-never_delete_files_from = ["fetch"]
+delete_files_from = ["fetch"]
 ```
 
-- The gateway then neither lists nor deletes the files that tool returns. Delete them yourself when the folder fills up.
-- A file the gateway listed before the change still goes an hour after it came back.
-- The check refuses a name with no `[tool_output_dirs]` entry, with a line such as `install.toml: never_delete_files_from: fecth has no output folder in tool_output_dirs`.
+- The gateway then lists each file that tool returns in `kit.db`, and deletes it within 10 minutes after it turns an hour old. It never deletes a file it did not list.
+- A file listed before you take the tool out of `delete_files_from` still goes an hour after it came back.
+- The check refuses a name with no `[tool_output_dirs]` entry, with a line such as `install.toml: delete_files_from: fecth has no output folder in tool_output_dirs`.
 
 At the first start with this version, a `kit.db` that already exists in `data_dir` is copied to `kit.db.before-v1` beside it. A new install gets no copy.
 
