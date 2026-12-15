@@ -2,6 +2,8 @@
 
 neurokit is a Python package for writing an AI assistant's tools as plain functions and running them for a NeuroKit app. Each tool names its commands and their limits, and neurokit checks every call against them before the tool's code runs.
 
+If you run a NeuroKit chat bot, [Look after a running app](docs/how-to/look-after-an-app.md) shows the commands you use each day. It also shows how to run the bot's model on your own computer, free and with no account.
+
 A tool that holds a credential runs behind `neurokit mcp` in its own container, so the credential stays out of the container where the model works. NeuroKit 2.0.0 has no broker: a tool that a broker serves stays on NeuroKit 1.x.
 
 [Layout](#layout) lists what each part holds.
