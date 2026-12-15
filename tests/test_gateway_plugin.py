@@ -747,6 +747,23 @@ class TestReturnedFiles:
         ]
         assert len(_read_file_rows(tmp_path)) == 1
 
+    def test_kept_tool_file_outlives_sweep(self, fetch_app, tmp_path):
+        """A file from a tool in keep_tool_files is sent and never deleted.
+
+        An admin who keeps a tool's files, such as downloads a media app
+        reads, would lose each one an hour after it was sent.
+        """
+        install = 'keep_tool_files = ["fetch"]\n' + _FETCH_INSTALL
+        context = _register(tmp_path, fetch_app, install)
+        _send(context, _FRIEND)
+        _call(context, "fetch_page", {"name": "page.txt"})
+        page = Path(_finish_turn(context, "Here.").split("MEDIA:")[1])
+        state = StateStore(tmp_path / "data" / "kit.db")
+
+        asyncio.run(sweep_returned_files(state, now=time.time() + 7200))
+
+        assert page.read_text() == "A page for friend1 of fetch-app.\n"
+
     def test_sweep_deletes_only_old_recorded_files(self, tmp_path):
         """The sweep deletes a file an hour old, and keeps every other one.
 

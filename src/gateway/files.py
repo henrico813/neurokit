@@ -1,7 +1,8 @@
 """Sends the files that tools behind MCP servers return, then deletes them.
 
 A server writes each file into its output folder, which is mounted in the
-gateway's container too. Read ``deliver_files`` first, then
+gateway's container too. A tool that install.toml's ``keep_tool_files``
+names keeps its files. Read ``deliver_files`` first, then
 ``sweep_files_forever``.
 """
 
@@ -49,13 +50,15 @@ def deliver_files(
     output_dir: Path,
     state: StateStore,
     turns: TurnStore,
+    keep_files: bool = False,
     clock: Callable[[], float] = time.time,
 ) -> FilesSent:
     """Queues each returned file for the session's reply, or a refusal.
 
     A file over NeuroKit's limit for the chat app gets a too-big line
     instead of a ``MEDIA:`` line. Every file is recorded in kit.db first,
-    so the sweep deletes it whether or not it was sent. A file that
+    so the sweep deletes it whether or not it was sent. With keep_files, no
+    file is recorded, so the sweep never deletes one. A file that
     _find_returned_file refuses raises Fail, with code unexpected, before
     any file is recorded or queued.
 
@@ -66,6 +69,7 @@ def deliver_files(
         output_dir: Where the tool's output folder is mounted here.
         state: kit.db's store, which records each file.
         turns: The turn store that queues the reply lines.
+        keep_files: True when install.toml keeps this tool's files.
         clock: Returns the current time in seconds, for the record.
 
     Returns:
@@ -79,9 +83,10 @@ def deliver_files(
     seen = []
     for path, returned in zip(paths, reply.files, strict=True):
         size = returned.size
-        state.record_file(
-            path, request.app, request.person, size, returned.sha256, now
-        )
+        if not keep_files:
+            state.record_file(
+                path, request.app, request.person, size, returned.sha256, now
+            )
         if size > cap:
             refusal = (
                 f"{returned.name} is {_format_size(size)}, over NeuroKit's"

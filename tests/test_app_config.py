@@ -395,6 +395,26 @@ class TestInstall:
         assert config.people == tmp_path / "people.toml"
         assert config.data_dir == tmp_path / "data"
 
+    def test_kept_tool_without_output_folder_refused(self, tmp_path):
+        """A keep_tool_files name with no output folder is refused.
+
+        A misspelt name would leave the real tool's files to the hourly
+        sweep while the admin believes they are kept.
+        """
+        path = tmp_path / "install.toml"
+        path.write_text(
+            'format = 1\ndata_dir = "data"\nkeep_tool_files = ["fecth"]\n'
+            '\n[tool_output_dirs]\nfetch = "out"\n'
+        )
+
+        with pytest.raises(ConfigError) as refused:
+            load_install_config(path)
+
+        assert str(refused.value) == (
+            f"{path}: keep_tool_files: fecth has no output folder in"
+            " tool_output_dirs"
+        )
+
 
 class TestPeople:
     """The rules only people.toml has."""

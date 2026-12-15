@@ -18,6 +18,8 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    ValidationInfo,
+    field_validator,
     model_validator,
 )
 
@@ -333,6 +335,38 @@ class InstallConfig(_StrictModel):
     # A tool's name, its tools file's "tool", to where its MCP server's
     # output folder is mounted in the gateway's container.
     tool_output_dirs: Mapping[str, _TomlPath] = {}
+    # Tools whose returned files the gateway never deletes.
+    keep_tool_files: _TomlSet = frozenset()
+
+    @field_validator("keep_tool_files")
+    @classmethod
+    def refuse_kept_tool_without_folder(
+        cls, kept: frozenset[str], info: ValidationInfo
+    ) -> frozenset[str]:
+        """Refuses a kept tool that has no entry in ``tool_output_dirs``.
+
+        A misspelt name would otherwise leave the real tool's files to the
+        hourly sweep while the admin believes they are kept.
+
+        Args:
+            kept: The tool names from ``keep_tool_files``.
+            info: The fields already checked, ``tool_output_dirs`` among
+                them unless it failed its own check.
+
+        Returns:
+            The names, when each one has an output folder.
+
+        Raises:
+            ValueError: When a name has no output folder.
+        """
+        folders = info.data.get("tool_output_dirs", {})
+        missing = sorted(kept - folders.keys())
+        if missing:
+            raise ValueError(
+                f"{', '.join(missing)} has no output folder in"
+                " tool_output_dirs"
+            )
+        return kept
 
 
 class Person(_StrictModel):

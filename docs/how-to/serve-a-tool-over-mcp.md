@@ -276,7 +276,7 @@ A call the server cannot finish comes back as a refusal:
 
 ## Send its files to the chat
 
-A tool that returns files, such as `fetch.py` above, needs one folder that both containers mount. The server writes each file there. The NeuroKit plugin in the gateway sends it with the reply to the turn that asked, and deletes it about an hour later.
+A tool that returns files, such as `fetch.py` above, needs one folder that both containers mount. The server writes each file there. The NeuroKit plugin in the gateway sends it with the reply to the turn that asked, and deletes it about an hour later unless `install.toml` keeps that tool's files.
 
 Make the folder beside `compose.yaml`, owned by the user that runs the gateway. `docker exec hermes id -u` prints that user's ID; this page uses 10000:
 
@@ -335,6 +335,16 @@ What the person and the model see:
 - The model sees each file's name and size, and whether it was sent, but never its path.
 
 The gateway lists each file in `kit.db` and deletes it within 10 minutes after it turns an hour old. It never deletes a file it did not list.
+
+To keep a tool's files, such as downloads that another app reads, name the tool at the top of `install.toml`, above its first table:
+
+```toml
+keep_tool_files = ["fetch"]
+```
+
+- The gateway then neither lists nor deletes the files that tool returns. Delete them yourself when the folder fills up.
+- A file the gateway listed before the change still goes an hour after it came back.
+- The check refuses a name with no `[tool_output_dirs]` entry, with a line such as `install.toml: keep_tool_files: fecth has no output folder in tool_output_dirs`.
 
 At the first start with this version, a `kit.db` that already exists in `data_dir` is copied to `kit.db.before-v1` beside it. A new install gets no copy.
 

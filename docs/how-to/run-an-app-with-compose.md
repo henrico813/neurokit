@@ -17,7 +17,7 @@ The example is the TV app of [Serve a tool over MCP](serve-a-tool-over-mcp.md). 
 In the folder that holds `compose.yaml`, clone this repository at a release:
 
 ```sh
-git clone --branch v2.1.1 \
+git clone --branch v2.2.0 \
   https://github.com/henrico813/neurokit
 ```
 
