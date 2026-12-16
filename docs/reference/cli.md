@@ -215,6 +215,24 @@ Example:
 neurokit tools fetch.py
 ```
 
+### tools-pull
+
+Vendor a foreign MCP server's tool list (build step).
+
+```text
+usage: neurokit tools-pull <url> --out <file> [--tool <name>]
+    [--token-env <VAR>]
+example: neurokit tools-pull http://127.0.0.1:8931/mcp
+    --out browser.tools.json
+  writes a starting tools file from a foreign MCP server
+```
+
+Example:
+
+```sh
+neurokit tools-pull http://127.0.0.1:8931/mcp --out browser.tools.json
+```
+
 ## Config file
 
 `neurokit app` saves apps in ~/.config/neurokit/apps.toml. Edit the file or use `neurokit app`, which rewrites the file and drops its comments. Its keys:

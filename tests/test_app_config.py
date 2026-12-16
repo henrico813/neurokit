@@ -271,6 +271,65 @@ channels = [{ a = 1 }]
         )
         assert str(refused.value) == message
 
+    def test_tool_entry_with_kind_mcp_loads(self, tmp_path):
+        """A server entry with kind "mcp" loads, marking it foreign.
+
+        A foreign MCP server answers in plain MCP, so the gateway must
+        know the entry is foreign before it reads any reply.
+        """
+        path = tmp_path / "app.toml"
+        path.write_text(
+            _SAMPLE_APP_TOML.read_text().replace(
+                'path = "../sample_tools/notes.py"',
+                'kind = "mcp"\nserver_url_env = "NOTES_URL"\n'
+                'server_token_env = "NOTES_TOKEN"',
+            )
+        )
+
+        app = load_app_config(path)
+
+        assert app.tools[0].kind == "mcp"
+
+    def test_tool_entry_kind_mcp_with_path_refused(self, tmp_path):
+        """Kind "mcp" on an in-process tool is refused at load.
+
+        A foreign server is one that answers without the NeuroKit
+        reply; an in-process tool cannot, so the mark is a mistake.
+        """
+        path = tmp_path / "app.toml"
+        path.write_text(
+            _SAMPLE_APP_TOML.read_text().replace(
+                'path = "../sample_tools/notes.py"',
+                'kind = "mcp"\npath = "../sample_tools/notes.py"',
+            )
+        )
+
+        with pytest.raises(ConfigError) as refused:
+            load_app_config(path)
+
+        assert str(refused.value) == (
+            f'{path}: tools.0: kind = "mcp" needs server fields, not path'
+        )
+
+    def test_tool_entry_kind_unknown_refused(self, tmp_path):
+        """A kind that is neither neurokit nor mcp is refused at load.
+
+        An unknown kind would run the entry as the default, and its
+        replies would fail with no hint that the mark was a typo.
+        """
+        path = tmp_path / "app.toml"
+        path.write_text(
+            _SAMPLE_APP_TOML.read_text().replace(
+                'path = "../sample_tools/notes.py"',
+                'kind = "foriegn"\npath = "../sample_tools/notes.py"',
+            )
+        )
+
+        with pytest.raises(ConfigError) as refused:
+            load_app_config(path)
+
+        assert str(refused.value).startswith(f"{path}: tools.0.kind")
+
     def test_loaders_return_every_field_of_file(self, tmp_path):
         """Each loader returns every field of a full file, paths resolved.
 
