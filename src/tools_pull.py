@@ -1,0 +1,191 @@
+"""Vendors a foreign MCP server's tool list into a NeuroKit tools file.
+
+The author runs this against a running foreign server, commits the
+file it writes, and fills each command's ``mcp`` policy block before
+app.toml points at the server. Read ``run_tools_pull_command`` first.
+"""
+
+import asyncio
+import json
+import os
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TextIO
+
+from fastmcp import Client
+from fastmcp.client.auth import BearerAuth
+from mcp.shared.exceptions import MCPError
+
+from neurokit.cli.commands import TOOLS_PULL_USAGE
+
+# Seconds the pull waits for the server to open and to list its tools.
+_PULL_TIMEOUT = 15
+
+
+def run_tools_pull_command(
+    args: Sequence[str], stdout: TextIO, stderr: TextIO
+) -> int:
+    """Writes a starting tools file for the foreign server in args.
+
+    The server gets one plain ``tools/list`` call; nothing runs on it.
+    Each command's ``mcp`` block is left empty and named on stderr, so
+    the author sees the policies still to fill.
+
+    Args:
+        args: The words after ``tools-pull``: the server's URL, and the
+            flags ``--out`` for the file, ``--tool`` to name the tool,
+            and ``--token-env`` for a variable holding a token.
+        stdout: Where the written file's path and the usage are printed.
+        stderr: Where usage mistakes and unfilled commands are printed.
+
+    Returns:
+        0 when the file is written, 1 when the server cannot be reached
+        or the file cannot be written, and 2 for a usage mistake.
+    """
+    if list(args) in (["-h"], ["--help"]):
+        print(TOOLS_PULL_USAGE, file=stdout)
+        return 0
+    out, tool_name, token_env, urls = _parse_pull_args(args, stderr)
+    if out is None:
+        print(TOOLS_PULL_USAGE, file=stderr)
+        return 2
+    token = ""
+    if token_env:
+        token = os.environ.get(token_env, "")
+        if not token:
+            print(
+                f"neurokit tools-pull: {token_env} is unset or empty",
+                file=stderr,
+            )
+            return 2
+    try:
+        tools_file = _pull_tools_file(urls[0], token, tool_name)
+    except (OSError, RuntimeError, ValueError, MCPError) as error:
+        print(f"neurokit tools-pull: {urls[0]}: {error}", file=stderr)
+        return 1
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(tools_file, indent=2) + "\n")
+    except OSError as error:
+        print(f"neurokit tools-pull: {error}", file=stderr)
+        return 1
+    print(f"wrote {out}", file=stdout)
+    for entry in tools_file["commands"]:
+        print(
+            f"neurokit tools-pull: {entry['name']}: fill its mcp block,",
+            "then check its readOnlyHint",
+            file=stderr,
+        )
+    return 0
+
+
+def _parse_pull_args(
+    args: Sequence[str], stderr: TextIO
+) -> tuple[Path | None, str | None, str | None, list[str]]:
+    """Returns the --out file, --tool name, --token-env name and URLs.
+
+    Every part of the usage is checked here, so the caller only asks
+    whether --out came with one URL.
+
+    Args:
+        args: The words after ``tools-pull``.
+        stderr: Where a usage mistake's line is printed.
+
+    Returns:
+        The four parsed parts; out is None when the words are a usage
+        mistake.
+    """
+    out, tool_name, token_env, urls = None, None, None, []
+    words = list(args)
+    while words:
+        word = words.pop(0)
+        if word in ("--out", "--tool", "--token-env"):
+            if not words:
+                print(
+                    f"neurokit tools-pull: {word} needs a value",
+                    file=stderr,
+                )
+                return None, None, None, []
+            value = words.pop(0)
+            if word == "--out":
+                out = Path(value)
+            elif word == "--tool":
+                tool_name = value
+            else:
+                token_env = value
+        elif word.startswith("-"):
+            print(f"neurokit tools-pull: unknown flag {word}", file=stderr)
+            return None, None, None, []
+        else:
+            urls.append(word)
+    if out is None or len(urls) != 1:
+        return None, tool_name, token_env, urls
+    return out, tool_name, token_env, urls
+
+
+def _pull_tools_file(url: str, token: str, name: str | None) -> dict:
+    """Returns a tools file built from one call to the server.
+
+    Args:
+        url: The server's streamable HTTP URL, such as one ending /mcp.
+        token: A bearer token to send, or empty when the server takes
+            none.
+        name: The tool name to write, or None for the server's own name.
+
+    Returns:
+        The tools file dict: its tool name and commands sorted by name,
+        each with an empty ``mcp`` block.
+
+    Raises:
+        ValueError: The server listed no tools. The client's own
+            failures, such as an unreachable URL or a refused token,
+            raise OSError, RuntimeError, MCPError or ValueError here
+            too; the caller catches all four.
+    """
+
+    async def fetch() -> tuple[list, str | None]:
+        auth = BearerAuth(token) if token else None
+        async with Client(
+            url, auth=auth, timeout=_PULL_TIMEOUT, init_timeout=_PULL_TIMEOUT
+        ) as client:
+            tools = await client.list_tools()
+            info = client.server_info
+        return tools, getattr(info, "name", None)
+
+    tools, server_name = asyncio.run(fetch())
+    if not tools:
+        raise ValueError("the server listed no tools")
+    return {
+        "tool": name or server_name or url,
+        "commands": [
+            _entry(tool) for tool in sorted(tools, key=lambda t: t.name)
+        ],
+    }
+
+
+def _entry(tool: object) -> dict:
+    """Returns the starting tools file entry for one MCP tool.
+
+    Args:
+        tool: The listed tool, with its name, title, description, input
+            schema and optional annotations.
+
+    Returns:
+        An entry the gateway can offer and load_server_tool can check,
+        with an empty ``mcp`` block and readOnlyHint decided for it.
+    """
+    annotations = getattr(tool, "annotations", None)
+    hints = annotations.model_dump(exclude_none=True) if annotations else {}
+    # The mcp SDK v2 names this hint read_only_hint, and the older SDK
+    # named it readOnlyHint. No hint from the server reads as
+    # mutating: the safer guess, since an unrecorded change loses its
+    # audit row.
+    read_only = hints.get("read_only_hint", hints.get("readOnlyHint", False))
+    return {
+        "name": tool.name,
+        "title": getattr(tool, "title", None) or tool.name,
+        "description": tool.description or "",
+        "inputSchema": tool.input_schema,
+        "annotations": {"readOnlyHint": bool(read_only)},
+        "mcp": {},
+    }

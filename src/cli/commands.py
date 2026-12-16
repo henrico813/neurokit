@@ -104,6 +104,11 @@ MCP_USAGE = (
 TOOLS_USAGE = """usage: neurokit tools <module file>
 example: neurokit tools sample_tools/notes.py
   writes sample_tools/notes.tools.json"""
+TOOLS_PULL_USAGE = """usage: neurokit tools-pull <url> --out <file> [--tool <name>]
+    [--token-env <VAR>]
+example: neurokit tools-pull http://127.0.0.1:8931/mcp
+    --out browser.tools.json
+  writes a starting tools file from a foreign MCP server"""
 _HELP_HEAD = """usage: neurokit <command> [--app <name>] ...
 
 Look after NeuroKit apps from the machine that
@@ -200,6 +205,14 @@ COMMANDS = (
         "write a tool's tools file (build step)",
         "usage: neurokit tools <module file>",
         "neurokit tools fetch.py",
+    ),
+    Command(
+        "tools-pull",
+        CommandGroup.INTERNAL,
+        "vendor a foreign MCP server's tool list (build step)",
+        TOOLS_PULL_USAGE,
+        "neurokit tools-pull http://127.0.0.1:8931/mcp "
+        "--out browser.tools.json",
     ),
 )
 

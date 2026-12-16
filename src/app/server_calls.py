@@ -2,7 +2,10 @@
 
 The server runs in its own container and holds the tool's secret; see
 ``neurokit mcp``. Read ``load_server_tool`` first, then
-``call_server_command``.
+``call_server_command``. An app.toml entry whose kind is "mcp" names a
+foreign server, which answers in plain MCP; ``_foreign_reply`` turns
+such a reply into a NeuroKit one, with the tools file's declared write
+states.
 """
 
 import json
@@ -16,7 +19,7 @@ from fastmcp import Client
 from fastmcp.client.auth import BearerAuth
 from mcp.shared.exceptions import MCPError
 
-from neurokit.answer import NOT_SENT, UNKNOWN, Done, Fail
+from neurokit.answer import NOT_SENT, UNKNOWN, VERIFIED, Done, Fail
 from neurokit.app.calls import REQUEST_META_KEY, Request, _to_fail
 from neurokit.app.config import ToolRef
 from neurokit.app.state import StateStore
@@ -27,6 +30,30 @@ DEADLINE_META_KEY = "neurokit/deadline_ms"
 # What fastmcp's client raises when the server cannot be reached, refuses
 # the token, or drops the call. httpx2 is fastmcp's HTTP library.
 _CALL_ERRORS = (MCPError, RuntimeError, httpx2.HTTPError)
+# The write states a foreign command's policy may declare, keyed by when
+# they apply. A foreign server never confirms its own change, so "sent"
+# is not offered.
+_FOREIGN_WRITES = {
+    "success": {VERIFIED, UNKNOWN},
+    "failure": {NOT_SENT, UNKNOWN},
+}
+
+
+@dataclass(frozen=True)
+class ForeignPolicy:
+    """What to say about one command on a foreign MCP server.
+
+    The tools file's ``mcp`` block declares it, because a foreign server
+    answers without NeuroKit's write state. ``success_write`` is the
+    write state for a reply that does not fail; ``failure_code`` and
+    ``failure_write`` are the code and write state for one that does.
+    The defaults say unknown: the honest answer when the server never
+    confirms.
+    """
+
+    success_write: str = UNKNOWN
+    failure_code: str = "unexpected"
+    failure_write: str = UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -35,13 +62,17 @@ class ServerTool:
 
     ``tool`` is the tools file's tool name, which keys install.toml's
     ``tool_output_dirs``. ``commands`` maps each command's name to its
-    tools file entry.
+    tools file entry. ``kind`` is app.toml's: "neurokit" or "mcp".
+    ``policies`` maps each command of a foreign tool to its declared
+    reply policy, and is empty for a neurokit tool.
     """
 
     url: str
     token: str = field(repr=False)
     tool: str
     commands: Mapping[str, dict]
+    kind: str = "neurokit"
+    policies: Mapping[str, ForeignPolicy] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -101,11 +132,62 @@ def load_server_tool(
         values.append(value)
     tools_file = json.loads((app_dir / ref.tools_file).read_text())
     commands = {entry["name"]: entry for entry in tools_file["commands"]}
+    policies = (
+        {
+            name: _foreign_policy(name, entry)
+            for name, entry in commands.items()
+        }
+        if ref.kind == "mcp"
+        else {}
+    )
     return ServerTool(
         url=values[0],
         token=values[1],
         tool=tools_file["tool"],
         commands=commands,
+        kind=ref.kind,
+        policies=policies,
+    )
+
+
+def _foreign_policy(
+    command: str, entry: Mapping[str, object]
+) -> ForeignPolicy:
+    """Returns the declared reply policy for one foreign command.
+
+    Args:
+        command: The command name, for the refusal message.
+        entry: The command's entry in the vendored tools file, whose
+            optional ``mcp`` block declares the policy.
+
+    Returns:
+        The ForeignPolicy from the block, with unknown defaults for any
+        key the author left out.
+
+    Raises:
+        ValueError: The block is not a mapping, names a key that is not
+            one of the three policy keys, or gives a write state or code
+            that the tools file cannot carry. The message names the
+            command and the key.
+    """
+    block = entry.get("mcp", {})
+    if not isinstance(block, dict):
+        raise ValueError(f"{command}: mcp must be a table, not {block!r}")
+    allowed = {"success_write", "failure_code", "failure_write"}
+    unknown = sorted(set(block) - allowed)
+    if unknown:
+        raise ValueError(f"{command}: mcp has no {unknown[0]}")
+    for key, states in _FOREIGN_WRITES.items():
+        field_name = "success_write" if key == "success" else "failure_write"
+        if field_name in block and block[field_name] not in states:
+            raise ValueError(
+                f"{command}: mcp {field_name} is {block[field_name]!r};"
+                f" it is one of {', '.join(sorted(states))}"
+            )
+    if not isinstance(block.get("failure_code", ""), str):
+        raise ValueError(f"{command}: mcp failure_code must be a string")
+    return ForeignPolicy(
+        **{key: block[key] for key in allowed if key in block}
     )
 
 
@@ -184,11 +266,12 @@ async def _send_call(
     *,
     mutating: bool,
 ) -> object:
-    """Sends one call with ctx and the time left in its meta.
+    """Sends one call; a NeuroKit server also gets ctx and the time left.
 
     A mutating call stopped before it was sent says write not-sent. A
     call lost after it was sent is change-unknown when mutating, since
-    its handler may have run.
+    its handler may have run. A foreign server gets neither meta key;
+    its timeout still bounds the call.
 
     Args:
         command: The tools file name of the command, such as add_note.
@@ -230,10 +313,17 @@ async def _send_call(
             result = await client.call_tool(
                 command,
                 dict(args),
-                meta={
-                    REQUEST_META_KEY: asdict(ctx),
-                    DEADLINE_META_KEY: int(left * 1000),
-                },
+                # A foreign server does not read the NeuroKit meta keys,
+                # and some refuse calls that carry unknown ones, so only
+                # a NeuroKit server gets them.
+                meta=(
+                    None
+                    if tool.kind == "mcp"
+                    else {
+                        REQUEST_META_KEY: asdict(ctx),
+                        DEADLINE_META_KEY: int(left * 1000),
+                    }
+                ),
                 # The server's handler may take GRACE_SECONDS past the
                 # deadline to stop.
                 timeout=left + GRACE_SECONDS + 1,
@@ -254,6 +344,10 @@ async def _send_call(
                 write=UNKNOWN,
             ) from None
         raise Fail("unexpected", "The tool's server did not answer.") from None
+    if tool.kind == "mcp":
+        return _foreign_reply(
+            result, mutating, tool.policies.get(command, ForeignPolicy())
+        )
     content = result.structured_content or {}
     if result.is_error:
         if mutating and "code" not in content:
@@ -272,3 +366,57 @@ async def _send_call(
     if "write" in content:
         return Done(content["result"], write=content["write"])
     return content["result"]
+
+
+def _foreign_reply(
+    result: object, mutating: bool, policy: ForeignPolicy
+) -> object:
+    """Returns the NeuroKit result for one foreign server's reply.
+
+    A foreign reply carries no write state and no NeuroKit error code,
+    so the reply's words become the result or the Fail message, and the
+    command's declared policy fills in the state and code. A mutating
+    command always comes back as Done, so the audit row in
+    call_server_command sees the declared state.
+
+    Args:
+        result: The fastmcp call result, error or not.
+        mutating: True when the tools file marks the command mutating.
+        policy: The command's declared ForeignPolicy.
+
+    Returns:
+        The reply's text, or Done with the declared success_write when
+        the command mutates.
+
+    Raises:
+        Fail: The server replied with an error; its code is the policy's
+            failure_code and its write state the policy's failure_write.
+    """
+    text = _reply_text(result)
+    if result.is_error:
+        raise Fail(policy.failure_code, text, write=policy.failure_write)
+    if mutating:
+        return Done(text, write=policy.success_write)
+    return text
+
+
+def _reply_text(result: object) -> str:
+    """Returns one reply's words, structured first, then text parts.
+
+    Args:
+        result: The fastmcp call result to read.
+
+    Returns:
+        The reply's structured result as text, joined text content
+        parts, or empty text when the server sent none.
+    """
+    content = result.structured_content or {}
+    if "result" in content:
+        payload = content["result"]
+        return payload if isinstance(payload, str) else json.dumps(payload)
+    parts = [
+        part.text
+        for part in result.content
+        if getattr(part, "type", "") == "text"
+    ]
+    return "\n".join(parts)
