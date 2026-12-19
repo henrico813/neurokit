@@ -3,8 +3,8 @@
 PLUGIN_NAME is the name the profile enables and plugin.yaml declares.
 Supporting another chat app Hermes knows takes one CHAT_APPS entry, one
 CHAT_APP_BLOCKS entry and one install.toml table. ``neurokit auth`` and
-``neurokit invite`` also need an adapter for it in ``neurokit.access``,
-a case in make_chat_app_adapter and a branch in ``neurokit.invite``.
+``neurokit invite`` also need an adapter for it in ``neurokit.access``
+and a case in make_chat_app_adapter.
 ``neurokit init`` needs a flag for each setting the table adds, as
 Matrix's ``--homeserver`` and ``--bot-id`` in ``neurokit.init``. The
 usage texts in ``neurokit.cli.commands`` name each chat app.
