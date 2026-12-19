@@ -1,8 +1,9 @@
-"""Sends the files that tools behind MCP servers return, then deletes them.
+"""Sends the files that tools behind MCP servers return, and deletes some.
 
 A server writes each file into its output folder, which is mounted in the
-gateway's container too. Read ``deliver_files`` first, then
-``sweep_files_forever``.
+gateway's container too. Only the files of a tool that install.toml's
+``delete_files_from`` names are deleted, an hour after they come back.
+Read ``deliver_files`` first, then ``sweep_files_forever``.
 """
 
 import asyncio
@@ -49,13 +50,15 @@ def deliver_files(
     output_dir: Path,
     state: StateStore,
     turns: TurnStore,
+    delete_files: bool = False,
     clock: Callable[[], float] = time.time,
 ) -> FilesSent:
     """Queues each returned file for the session's reply, or a refusal.
 
     A file over NeuroKit's limit for the chat app gets a too-big line
-    instead of a ``MEDIA:`` line. Every file is recorded in kit.db first,
-    so the sweep deletes it whether or not it was sent. A file that
+    instead of a ``MEDIA:`` line. With delete_files, every file is
+    recorded in kit.db first, so the sweep deletes it whether or not it
+    was sent. Without it, no file is recorded or deleted. A file that
     _find_returned_file refuses raises Fail, with code unexpected, before
     any file is recorded or queued.
 
@@ -66,6 +69,7 @@ def deliver_files(
         output_dir: Where the tool's output folder is mounted here.
         state: kit.db's store, which records each file.
         turns: The turn store that queues the reply lines.
+        delete_files: True when install.toml deletes this tool's files.
         clock: Returns the current time in seconds, for the record.
 
     Returns:
@@ -79,9 +83,10 @@ def deliver_files(
     seen = []
     for path, returned in zip(paths, reply.files, strict=True):
         size = returned.size
-        state.record_file(
-            path, request.app, request.person, size, returned.sha256, now
-        )
+        if delete_files:
+            state.record_file(
+                path, request.app, request.person, size, returned.sha256, now
+            )
         if size > cap:
             refusal = (
                 f"{returned.name} is {_format_size(size)}, over NeuroKit's"

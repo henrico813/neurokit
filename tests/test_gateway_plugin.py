@@ -85,6 +85,8 @@ token_env = "SAMPLE_BOT_TOKEN"
 _FETCH_TOOL = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
 # The fetch tool's output folder is tmp_path / "out".
 _FETCH_INSTALL = _INSTALL + '\n[tool_output_dirs]\nfetch = "out"\n'
+# The same, with the gateway deleting the fetch tool's files.
+_DELETING_INSTALL = 'delete_files_from = ["fetch"]\n' + _FETCH_INSTALL
 
 
 class FakeContext:
@@ -672,7 +674,7 @@ class TestReturnedFiles:
         only a file kit.db lists. The model sees the file's name and size,
         never its path.
         """
-        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        context = _register(tmp_path, fetch_app, _DELETING_INSTALL)
         _send(context, _FRIEND)
 
         fetched = _call(context, "fetch_page", {"name": "page.txt"})
@@ -731,7 +733,7 @@ class TestReturnedFiles:
         """
         small = dataclasses.replace(CHAT_APPS["discord"], max_file_bytes=10)
         monkeypatch.setitem(CHAT_APPS, "discord", small)
-        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        context = _register(tmp_path, fetch_app, _DELETING_INSTALL)
         _send(context, _FRIEND)
 
         fetched = _call(context, "fetch_page", {"name": "page.txt"})
@@ -746,6 +748,24 @@ class TestReturnedFiles:
             {"name": "page.txt", "size": 33, "refused": refusal}
         ]
         assert len(_read_file_rows(tmp_path)) == 1
+
+    def test_returned_file_outlives_sweep_by_default(
+        self, fetch_app, tmp_path
+    ):
+        """A file from a tool not in delete_files_from is never deleted.
+
+        An admin who never asked for deletion would lose each file an hour
+        after it was sent.
+        """
+        context = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        _send(context, _FRIEND)
+        _call(context, "fetch_page", {"name": "page.txt"})
+        page = Path(_finish_turn(context, "Here.").split("MEDIA:")[1])
+        state = StateStore(tmp_path / "data" / "kit.db")
+
+        asyncio.run(sweep_returned_files(state, now=time.time() + 7200))
+
+        assert page.read_text() == "A page for friend1 of fetch-app.\n"
 
     def test_sweep_deletes_only_old_recorded_files(self, tmp_path):
         """The sweep deletes a file an hour old, and keeps every other one.

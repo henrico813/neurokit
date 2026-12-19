@@ -122,6 +122,7 @@ def register_app(ctx: object, settings_path: Path) -> None:
                 tool=server_tool,
                 state=state,
                 output_dir=install.tool_output_dirs.get(server_tool.tool),
+                delete_files=server_tool.tool in install.delete_files_from,
                 turns=served.turns,
             )
         ctx.register_tool(
@@ -255,6 +256,7 @@ async def _send_to_server(
     tool: ServerTool,
     state: StateStore,
     output_dir: Path | None,
+    delete_files: bool,
     turns: TurnStore,
 ) -> object:
     """Runs the call on the command's MCP server, audited in state.
@@ -273,6 +275,8 @@ async def _send_to_server(
         state: kit.db's store, which gets the audit row and the files.
         output_dir: Where the tool's output folder is mounted here, or
             None when install.toml names none.
+        delete_files: True when install.toml deletes this tool's files,
+            so the sweep deletes each one an hour after it comes back.
         turns: The turn store that queues the reply lines.
 
     Returns:
@@ -306,6 +310,7 @@ async def _send_to_server(
         output_dir=output_dir,
         state=state,
         turns=turns,
+        delete_files=delete_files,
     )
 
 
