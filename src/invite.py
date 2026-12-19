@@ -9,7 +9,7 @@ import os
 from collections.abc import Sequence
 from typing import TextIO
 
-from neurokit.access.adapter import Place, PlaceAccess
+from neurokit.access.adapter import Place
 from neurokit.access.people_file import load_people_file
 from neurokit.app.config import InstallConfig, load_image_install
 from neurokit.auth.command import make_chat_app_adapter
@@ -87,26 +87,7 @@ def _check_invite(install: InstallConfig, stdout: TextIO) -> int:
     places = [
         Place(**entry.model_dump(exclude={"registered"})) for entry in entries
     ]
-    accesses = make_chat_app_adapter(install).read_place_access(places)
-    problems = [_list_problems(access) for access in accesses]
+    problems = make_chat_app_adapter(install).read_place_access(places)
     for place, found in zip(places, problems, strict=True):
         print(f"#{place.name}: {'; '.join(found) or 'ok'}", file=stdout)
     return 1 if any(problems) else 0
-
-
-def _list_problems(access: PlaceAccess) -> list[str]:
-    """Returns one line per problem the chat app reported for a place.
-
-    Args:
-        access: What keeps the bot from answering in the place.
-
-    Returns:
-        The lines, such as ``the bot lacks Embed Links``, or an empty
-        list.
-    """
-    if access.missing_from is not None:
-        return [f"the bot is not in {access.missing_from}"]
-    problems = list(access.other_problems)
-    if access.missing_rights:
-        problems.append(f"the bot lacks {', '.join(access.missing_rights)}")
-    return problems

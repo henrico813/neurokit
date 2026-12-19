@@ -18,7 +18,6 @@ from neurokit.access.adapter import (
     Claim,
     Mark,
     Place,
-    PlaceAccess,
 )
 from neurokit.access.json_api import JsonApi
 
@@ -173,7 +172,7 @@ class DiscordAdapter:
         """
         return _INVITE_URL.format(self.get_app_id())
 
-    def read_place_access(self, places: list[Place]) -> list[PlaceAccess]:
+    def read_place_access(self, places: list[Place]) -> list[list[str]]:
         """Reads what keeps the bot from answering in each channel.
 
         A channel's server must have the bot and no bot role, and the bot
@@ -185,7 +184,7 @@ class DiscordAdapter:
                 parent.
 
         Returns:
-            One PlaceAccess per channel, in the same order.
+            One list of problem lines per channel, in the same order.
         """
         servers = self.list_servers()
         return [self._read_channel_access(place, servers) for place in places]
@@ -266,7 +265,7 @@ class DiscordAdapter:
 
     def _read_channel_access(
         self, place: Place, servers: dict[str, str]
-    ) -> PlaceAccess:
+    ) -> list[str]:
         """Reads what keeps the bot from answering in one channel.
 
         Args:
@@ -274,18 +273,20 @@ class DiscordAdapter:
             servers: The bot's servers' names, by server ID.
 
         Returns:
-            What the channel lacks.
+            The lines naming what the channel lacks, or an empty list.
         """
         if place.parent_id not in servers:
-            return PlaceAccess(missing_from="its server")
-        problems = ()
+            return ["the bot is not in its server"]
+        problems = []
         if self.has_bot_role(place.parent_id):
-            problems = (f"{servers[place.parent_id]} has a bot role",)
+            problems.append(f"{servers[place.parent_id]} has a bot role")
         allowed = self.read_bot_channel_rights(place.id)
-        missing = tuple(
+        missing = [
             name for name, bit in _NEEDED_RIGHTS.items() if not allowed & bit
-        )
-        return PlaceAccess(missing_rights=missing, other_problems=problems)
+        ]
+        if missing:
+            problems.append(f"the bot lacks {', '.join(missing)}")
+        return problems
 
     def _load_bot_once(self) -> Bot:
         """Returns the bot, asking Discord only on the first call.

@@ -19,7 +19,6 @@ from neurokit.access.adapter import (
     Claim,
     Mark,
     Place,
-    PlaceAccess,
 )
 from neurokit.access.json_api import JsonApi
 
@@ -211,7 +210,7 @@ class MatrixAdapter:
         """
         return _INVITE.format(self.get_bot().id)
 
-    def read_place_access(self, places: list[Place]) -> list[PlaceAccess]:
+    def read_place_access(self, places: list[Place]) -> list[list[str]]:
         """Reads what keeps the bot from answering in each room.
 
         The bot must be in the room, with a power level that lets it send.
@@ -220,7 +219,7 @@ class MatrixAdapter:
             places: The registered rooms.
 
         Returns:
-            One PlaceAccess per room, in the same order.
+            One list of problem lines per room, in the same order.
         """
         joined = self.list_joined_rooms()
         return [self._read_room_access(place.id, joined) for place in places]
@@ -268,7 +267,7 @@ class MatrixAdapter:
             )
             return int(bot_level) >= int(needed)
 
-    def _read_room_access(self, room_id: str, joined: set[str]) -> PlaceAccess:
+    def _read_room_access(self, room_id: str, joined: set[str]) -> list[str]:
         """Reads what keeps the bot from answering in one room.
 
         Args:
@@ -276,17 +275,13 @@ class MatrixAdapter:
             joined: The IDs of the rooms the bot is in.
 
         Returns:
-            What the room lacks.
+            The lines naming what the room lacks, or an empty list.
         """
         if room_id not in joined:
-            return PlaceAccess(missing_from="the room")
+            return ["the bot is not in the room"]
         if not self.can_send(room_id):
-            return PlaceAccess(
-                other_problems=(
-                    "the bot's power level is too low to send messages",
-                )
-            )
-        return PlaceAccess()
+            return ["the bot's power level is too low to send messages"]
+        return []
 
     def _is_encrypted(self, place_id: str) -> bool:
         """Tells whether a room has turned on encryption.

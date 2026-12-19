@@ -76,23 +76,6 @@ class Claim:
     ordinary: bool | None
 
 
-@dataclass(frozen=True)
-class PlaceAccess:
-    """What keeps the bot from answering in one place, for invite check.
-
-    An empty one means the bot can answer there. ``missing_from`` is
-    what the bot is not in, such as ``its server`` for a Discord channel
-    or ``the room`` for a Matrix room; the other fields stay empty then.
-    ``missing_rights`` names each right the bot lacks, and
-    ``other_problems`` holds the rest as whole lines, such as ``home has
-    a bot role``.
-    """
-
-    missing_from: str | None = None
-    missing_rights: tuple[str, ...] = ()
-    other_problems: tuple[str, ...] = ()
-
-
 class ChatAppNoAnswer(Exception):
     """The chat app gave no usable answer, such as a refusal or a rate limit.
 
@@ -172,13 +155,16 @@ class Adapter(Protocol):
         """
         ...
 
-    def read_place_access(self, places: list[Place]) -> list[PlaceAccess]:
+    def read_place_access(self, places: list[Place]) -> list[list[str]]:
         """Reads what keeps the bot from answering in each place.
 
         Args:
             places: The registered places.
 
         Returns:
-            One PlaceAccess per place, in the same order.
+            One list per place, in the same order, of the lines
+            ``neurokit invite check`` prints for it, such as ``the bot
+            lacks Embed Links``. An empty list means the bot can answer
+            there.
         """
         ...
