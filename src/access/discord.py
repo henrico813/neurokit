@@ -1,5 +1,6 @@
-"""Reports Discord facts through Discord's web API, with no decisions.
+"""Reports Discord facts through Discord's web API, with no access decisions.
 
+For invite check, it also says which rights the bot needs in a channel.
 json_api.py makes the requests. The adapter never sleeps. It raises
 ChatAppNoAnswer with the wait Discord asked for instead.
 """
@@ -21,6 +22,18 @@ from neurokit.access.adapter import (
 from neurokit.access.json_api import JsonApi
 
 _API_URL = "https://discord.com/api/v10"
+# No permissions, so Discord makes no bot role in the server.
+_INVITE_URL = (
+    "https://discord.com/oauth2/authorize?client_id={}&scope=bot&permissions=0"
+)
+# The rights the bot must hold in each picked channel.
+_NEEDED_RIGHTS = {
+    "View Channel": 1 << 10,
+    "Send Messages": 1 << 11,
+    "Embed Links": 1 << 14,
+    "Attach Files": 1 << 15,
+    "Read Message History": 1 << 16,
+}
 # Message type 0 is a plain message, not a reply or a system message.
 _PLAIN_MESSAGE = 0
 # Channel types 0 and 5 are text and announcement channels.
@@ -151,6 +164,31 @@ class DiscordAdapter:
                 if any(user["id"] == bot_id for user in message["mentions"])
             ]
 
+    def describe_invite(self) -> str:
+        """Returns the bot's invite link, which asks for no permissions.
+
+        Returns:
+            The link, with the bot's application ID as its client_id.
+        """
+        return _INVITE_URL.format(self.get_app_id())
+
+    def read_place_access(self, places: list[Place]) -> list[list[str]]:
+        """Reads what keeps the bot from answering in each channel.
+
+        A channel's server must have the bot and no bot role, and the bot
+        must hold every right in _NEEDED_RIGHTS in the channel, whether
+        from the server's roles or the channel's overwrites.
+
+        Args:
+            places: The registered channels, each with its server as
+                parent.
+
+        Returns:
+            One list of problem lines per channel, in the same order.
+        """
+        servers = self.list_servers()
+        return [self._read_channel_access(place, servers) for place in places]
+
     def get_app_id(self) -> str:
         """Returns the ID of the Discord application that owns the bot.
 
@@ -224,6 +262,31 @@ class DiscordAdapter:
                 },
                 overwrites=channel["permission_overwrites"],
             )
+
+    def _read_channel_access(
+        self, place: Place, servers: dict[str, str]
+    ) -> list[str]:
+        """Reads what keeps the bot from answering in one channel.
+
+        Args:
+            place: The registered channel.
+            servers: The bot's servers' names, by server ID.
+
+        Returns:
+            The lines naming what the channel lacks, or an empty list.
+        """
+        if place.parent_id not in servers:
+            return ["the bot is not in its server"]
+        problems = []
+        if self.has_bot_role(place.parent_id):
+            problems.append(f"{servers[place.parent_id]} has a bot role")
+        allowed = self.read_bot_channel_rights(place.id)
+        missing = [
+            name for name, bit in _NEEDED_RIGHTS.items() if not allowed & bit
+        ]
+        if missing:
+            problems.append(f"the bot lacks {', '.join(missing)}")
+        return problems
 
     def _load_bot_once(self) -> Bot:
         """Returns the bot, asking Discord only on the first call.

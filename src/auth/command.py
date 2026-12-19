@@ -14,6 +14,7 @@ from argparse import Namespace
 from collections.abc import Callable, Sequence
 from typing import TextIO
 
+from neurokit.access.adapter import Adapter
 from neurokit.access.discord import DiscordAdapter
 from neurokit.access.matrix import MatrixAdapter
 from neurokit.access.people_file import PeopleFile
@@ -227,7 +228,7 @@ def call_register(
 
 def make_chat_app_adapter(
     install: InstallConfig,
-) -> DiscordAdapter | MatrixAdapter:
+) -> Adapter:
     """Builds the adapter for install.toml's one chat app.
 
     The image's invite command uses it too.

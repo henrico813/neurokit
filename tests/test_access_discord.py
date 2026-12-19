@@ -25,7 +25,7 @@ SEND_MESSAGES = 1 << 11
 EMBED_LINKS = 1 << 14
 ATTACH_FILES = 1 << 15
 READ_MESSAGE_HISTORY = 1 << 16
-# The rights invite check asks for, as src/invite.py lists them.
+# The rights invite check asks for, as src/access/discord.py lists them.
 NEEDED_RIGHTS = (
     VIEW_CHANNEL
     | SEND_MESSAGES

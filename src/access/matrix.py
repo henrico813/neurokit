@@ -1,5 +1,6 @@
-"""Reports Matrix facts through the client-server API, with no decisions.
+"""Reports Matrix facts via the client-server API, with no access decisions.
 
+For invite check, it also says when the bot's power level is too low.
 json_api.py makes the requests. The adapter never sleeps. It raises
 ChatAppNoAnswer with the wait the homeserver asked for instead.
 neurokit holds no encryption keys, so it reads no message in an
@@ -22,6 +23,9 @@ from neurokit.access.adapter import (
 from neurokit.access.json_api import JsonApi
 
 _API_PATH = "/_matrix/client/v3"
+# A Matrix bot has no invite link, so a room member invites it by ID.
+_INVITE = """Invite {} to each room the bot should answer in. Next, run:
+  neurokit auth place"""
 _ROOM_NAME = "m.room.name"
 _ROOM_ALIAS = "m.room.canonical_alias"
 # Only the room names, so a sync of a busy account stays small.
@@ -198,6 +202,28 @@ class MatrixAdapter:
                 and _is_mention(event["content"], bot)
             ]
 
+    def describe_invite(self) -> str:
+        """Returns the bot's Matrix ID, for a room member to invite.
+
+        Returns:
+            Two lines: invite the ID to each room, then run auth place.
+        """
+        return _INVITE.format(self.get_bot().id)
+
+    def read_place_access(self, places: list[Place]) -> list[list[str]]:
+        """Reads what keeps the bot from answering in each room.
+
+        The bot must be in the room, with a power level that lets it send.
+
+        Args:
+            places: The registered rooms.
+
+        Returns:
+            One list of problem lines per room, in the same order.
+        """
+        joined = self.list_joined_rooms()
+        return [self._read_room_access(place.id, joined) for place in places]
+
     def list_joined_rooms(self) -> set[str]:
         """Returns the IDs of the rooms the bot is in.
 
@@ -240,6 +266,22 @@ class MatrixAdapter:
                 event_type, levels.get("events_default", 0)
             )
             return int(bot_level) >= int(needed)
+
+    def _read_room_access(self, room_id: str, joined: set[str]) -> list[str]:
+        """Reads what keeps the bot from answering in one room.
+
+        Args:
+            room_id: The registered room's ID.
+            joined: The IDs of the rooms the bot is in.
+
+        Returns:
+            The lines naming what the room lacks, or an empty list.
+        """
+        if room_id not in joined:
+            return ["the bot is not in the room"]
+        if not self.can_send(room_id):
+            return ["the bot's power level is too low to send messages"]
+        return []
 
     def _is_encrypted(self, place_id: str) -> bool:
         """Tells whether a room has turned on encryption.
