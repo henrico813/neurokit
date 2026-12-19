@@ -285,3 +285,72 @@ def test_invite_check_names_room_without_bot(tmp_path, homeserver) -> None:
         "#bots: ok",
         "#news: the bot is not in the room",
     ]
+
+
+def test_invite_check_names_server_without_bot(tmp_path, discord) -> None:
+    """Invite check exits 1 when the bot is in none of the registered servers.
+
+    Channels in a server the bot left cannot be answered in, and the
+    operator needs to know to invite the bot back.
+    """
+    (tmp_path / "people.toml").write_text(_PEOPLE)
+    discord.answers["GET /users/@me/guilds"] = (200, [])
+
+    code, out = _run("invite", ["check"])
+
+    assert code == 1
+    assert out.splitlines() == [
+        "#bots: the bot is not in its server",
+        "#news: the bot is not in its server",
+    ]
+
+
+def test_invite_check_warns_of_discord_bot_role(tmp_path, discord) -> None:
+    """Invite check exits 1 when the server has the role made for the bot.
+
+    Discord makes that role when an invite asks for permissions, and it
+    can grant rights the operator did not choose.
+    """
+    (tmp_path / "people.toml").write_text(_PEOPLE)
+    bot_role = {"id": "777", "permissions": "0", "tags": {"bot_id": "999"}}
+    discord.answers["GET /guilds/555/roles"] = (
+        200,
+        [{"id": "555", "permissions": str(_ALL_RIGHTS)}, bot_role],
+    )
+    discord.answers["GET /channels/446"] = (
+        200,
+        {"guild_id": "555", "permission_overwrites": []},
+    )
+
+    code, out = _run("invite", ["check"])
+
+    assert code == 1
+    assert out.splitlines() == [
+        "#bots: home has a bot role",
+        "#news: home has a bot role",
+    ]
+
+
+def test_invite_check_names_low_power_level(tmp_path, homeserver) -> None:
+    """Invite check exits 1 when a joined room's power levels bar the bot.
+
+    The bot would sit in the room and never answer, and the operator
+    needs to raise its level.
+    """
+    (tmp_path / "install.toml").write_text(_MATRIX_INSTALL)
+    (tmp_path / "people.toml").write_text(_MATRIX_PEOPLE)
+    homeserver.answers[f"GET {_MATRIX_API}/joined_rooms"] = (
+        200,
+        {"joined_rooms": ["!a:example.org", "!b:example.org"]},
+    )
+    homeserver.answers[
+        f"GET {_MATRIX_API}/rooms/!b:example.org/state/m.room.power_levels"
+    ] = (200, {"users_default": 0, "events_default": 50})
+
+    code, out = _run("invite", ["check"])
+
+    assert code == 1
+    assert out.splitlines() == [
+        "#bots: ok",
+        "#news: the bot's power level is too low to send messages",
+    ]
