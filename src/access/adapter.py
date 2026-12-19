@@ -1,7 +1,7 @@
 """The Adapter interface a chat app implements, and the facts it reports.
 
-An adapter, such as ``discord.py`` or ``matrix.py``, only reports what
-the chat app says.
+An adapter, such as ``discord.py`` or ``matrix.py``, reports what the
+chat app says, and for invite check what keeps the bot from a place.
 ``register.py`` and ``rules.py`` make every access decision.
 """
 
@@ -76,6 +76,23 @@ class Claim:
     ordinary: bool | None
 
 
+@dataclass(frozen=True)
+class PlaceAccess:
+    """What keeps the bot from answering in one place, for invite check.
+
+    An empty one means the bot can answer there. ``missing_from`` is
+    what the bot is not in, such as ``its server`` for a Discord channel
+    or ``the room`` for a Matrix room; the other fields stay empty then.
+    ``missing_rights`` names each right the bot lacks, and
+    ``other_problems`` holds the rest as whole lines, such as ``home has
+    a bot role``.
+    """
+
+    missing_from: str | None = None
+    missing_rights: tuple[str, ...] = ()
+    other_problems: tuple[str, ...] = ()
+
+
 class ChatAppNoAnswer(Exception):
     """The chat app gave no usable answer, such as a refusal or a rate limit.
 
@@ -95,7 +112,7 @@ class ChatAppNoAnswer(Exception):
 
 
 class Adapter(Protocol):
-    """Reports chat app facts; each method may raise ChatAppNoAnswer."""
+    """Asks one chat app for facts; each method may raise ChatAppNoAnswer."""
 
     chat_app: str
 
@@ -144,5 +161,24 @@ class Adapter(Protocol):
 
         Returns:
             The messages, oldest first.
+        """
+        ...
+
+    def describe_invite(self) -> str:
+        """Returns how an operator adds the bot, such as an invite link.
+
+        Returns:
+            The text ``neurokit invite`` prints, one or more lines.
+        """
+        ...
+
+    def read_place_access(self, places: list[Place]) -> list[PlaceAccess]:
+        """Reads what keeps the bot from answering in each place.
+
+        Args:
+            places: The registered places.
+
+        Returns:
+            One PlaceAccess per place, in the same order.
         """
         ...
