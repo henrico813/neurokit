@@ -92,6 +92,10 @@ channels = ["!room:example.org"]
 _MATRIX_PEOPLE = _PEOPLE.replace(
     "discord:111", "matrix:@ana:example.org"
 ).replace("discord:222", "matrix:@sam:example.org")
+# _INSTALL with the model's name in the variable SAMPLE_MODEL.
+_MODEL_ENV_INSTALL = _INSTALL.replace(
+    'model = "sample-model"', 'model_env = "SAMPLE_MODEL"'
+)
 _FAKE_HERMES = """#!PYTHON
 import json, os, signal, sys, time
 
@@ -663,6 +667,97 @@ class TestStart:
         lines = (profile / ".env").read_text().splitlines()
         assert "SAMPLE_MODEL_KEY=sample-key" in lines
         assert "SAMPLE_MODEL_URL=http://model.test/v1" in lines
+
+    @pytest.mark.parametrize(
+        ("install_text", "model_table"),
+        [
+            pytest.param(
+                _MODEL_ENV_INSTALL,
+                {"default": "vendor/env-model", "provider": "auto"},
+                id="built-in-provider",
+            ),
+            pytest.param(
+                _MODEL_ENV_INSTALL.replace(
+                    'model_env = "SAMPLE_MODEL"\n',
+                    'model_env = "SAMPLE_MODEL"\n'
+                    'model_url_env = "SAMPLE_MODEL_URL"\n',
+                ),
+                {
+                    "default": "vendor/env-model",
+                    "provider": "custom",
+                    "base_url": "${SAMPLE_MODEL_URL}",
+                },
+                id="custom-endpoint",
+            ),
+        ],
+    )
+    def test_model_env_stripped_value_becomes_model(
+        self, tmp_path, capsys, monkeypatch, install_text, model_table
+    ):
+        """The variable model_env names gives config.yaml its model name.
+
+        A host that keeps the name in its settings file, not install.toml,
+        would otherwise get a profile with no model, with a built-in
+        provider or a custom endpoint. Spaces around the value, which a
+        settings file can leave, are dropped.
+        """
+        monkeypatch.setenv("SAMPLE_MODEL", " vendor/env-model ")
+        monkeypatch.setenv("SAMPLE_MODEL_URL", "http://model.test/v1")
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(install_text)
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        config_file = tmp_path / "data" / "hermes" / "config.yaml"
+        assert json.loads(config_file.read_text())["model"] == model_table
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(None, id="unset"),
+            pytest.param("", id="empty"),
+            pytest.param("   ", id="blank"),
+        ],
+    )
+    def test_refuses_unset_or_blank_model_variable(
+        self, tmp_path, capsys, monkeypatch, value
+    ):
+        """An unset, empty or blank model_env variable stops start.
+
+        Without the check, start would write a profile with no model name,
+        or an empty one. The line names the field and the variable, so the
+        admin knows what to set.
+        """
+        monkeypatch.delenv("SAMPLE_MODEL", raising=False)
+        if value is not None:
+            monkeypatch.setenv("SAMPLE_MODEL", value)
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(_MODEL_ENV_INSTALL)
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert f"{install}: model_env: SAMPLE_MODEL is unset or empty" in err
+        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
+
+    def test_start_refuses_install_without_model(self, tmp_path, capsys):
+        """A file with neither model nor model_env stops start.
+
+        Without the check, start would write a profile whose model is null.
+        The line names both fields, so the admin knows either one fixes it.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(_INSTALL.replace('model = "sample-model"\n', ""))
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert f"{install}: model is not set; set model or model_env" in err
+        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
 
     def test_gateway_gets_only_named_variables(
         self, tmp_path, capsys, monkeypatch

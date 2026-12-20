@@ -18,6 +18,7 @@ from neurokit.app.config import (
     InstallConfig,
     People,
     read_answer_without_mention,
+    read_model,
 )
 from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS, PLUGIN_NAME
 
@@ -201,7 +202,8 @@ def _build_model(install: InstallConfig) -> dict:
     """Returns the model table: a custom endpoint, or a built-in provider.
 
     Hermes expands ``${NAME}`` in config.yaml from .env, so the URL and
-    the key stay out of config.yaml.
+    the key stay out of config.yaml. The model's name goes in as text,
+    read from ``model`` or from the variable ``model_env`` names.
 
     Args:
         install: The parsed install.toml.
@@ -210,10 +212,11 @@ def _build_model(install: InstallConfig) -> dict:
         The model table. Its provider is "custom" when install.toml names
         a model URL variable, and "auto" otherwise.
     """
+    name = read_model(install, os.environ)
     if install.model_url_env is None:
-        return {"default": install.model, "provider": "auto"}
+        return {"default": name, "provider": "auto"}
     model = {
-        "default": install.model,
+        "default": name,
         "provider": "custom",
         "base_url": f"${{{install.model_url_env}}}",
     }
@@ -262,9 +265,9 @@ def _build_env(install: InstallConfig, people: People) -> list[str]:
             lines.append(f"{variable}={value}")
         for variable, value in block.fixed_env.items():
             lines.append(f"{variable}={value}")
-    for model_env in (install.model_url_env, install.gateway.model_key_env):
-        if model_env is not None:
-            lines.append(f"{model_env}={_read_secret(model_env)}")
+    for variable in (install.model_url_env, install.gateway.model_key_env):
+        if variable is not None:
+            lines.append(f"{variable}={_read_secret(variable)}")
     return lines
 
 

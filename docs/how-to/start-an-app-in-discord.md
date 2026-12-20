@@ -134,9 +134,10 @@ EOF
 - `token_env` names the variable that holds the bot token, never the token itself.
 - `model_key_env` names the variable that holds the model's API key. Hermes picks its built-in provider by that variable, so use the provider's own name, such as `OPENROUTER_API_KEY`.
 - For your own endpoint, add `model_url_env = "MODEL_URL"` below `model`, and set `MODEL_URL` to the endpoint's URL. `model_key_env` is then optional, and its name is yours to pick.
+- To keep the model's name out of this file, put `model_env = "MODEL"` in place of the `model` line, and run `export MODEL=<the model's name>` before `start`. A file may set `model` or `model_env`, not both.
 - To let the bot answer every message from a listed person in its channels, not only those that mention it, add `answer_without_mention_env = "ANSWER_WITHOUT_MENTION"` under `[gateway]`, and run `export ANSWER_WITHOUT_MENTION=true` before `start`. `start` reads it once, so start again after you change it.
 - `channels` lists the channels where the bot answers in your server. Direct messages reach it from any listed person. The first channel, in text order, becomes Hermes's home channel, so Hermes does not ask for `/sethome`.
-- `start` refuses a file with no `model`, and an `_env` setting whose variable is unset or empty in the shell, other than `answer_without_mention_env`.
+- `start` refuses a file with neither `model` nor `model_env`, and an `_env` setting whose variable is unset or empty in the shell, other than `answer_without_mention_env`.
 
 ## Set the secrets
 
@@ -177,7 +178,8 @@ Hermes's `/yolo` command skips the approval message, so `clear_notes` is then re
 
 - `hermes is not on PATH`: you ran `start` outside the Hermes container.
 - `runs behind an MCP server, which cannot ask for approval`: remove that command from `approve` in `app.toml`.
-- `model is not set; start needs one`: add `model` to `install.toml`.
+- `model is not set`: add `model`, or `model_env`, to `install.toml`.
+- `set model or model_env, not both`: delete one of the two lines from `install.toml`.
 - `is unset or empty`: export the variable the line names in this shell, then start again.
 - `must be true or false`: set the variable the line names to `true` or `false`, or unset it.
 - `is not a profile neurokit wrote`: `hermes` in `data_dir` holds another program's files. Set `data_dir` to a new folder.
