@@ -333,6 +333,9 @@ class InstallConfig(_StrictModel):
     people: _TomlPath = Path(DEFAULT_PEOPLE)
     data_dir: _TomlPath
     model: str | None = None
+    # The variable that holds the model's name, in place of model.
+    # Stays below model, since refuse_two_model_sources reads model.
+    model_env: _TomlEnvName | None = None
     model_url_env: _TomlEnvName | None = None
     gateway: GatewayInstall = Field(default_factory=GatewayInstall)
     # A tool's name, its tools file's "tool", to where its MCP server's
@@ -341,6 +344,29 @@ class InstallConfig(_StrictModel):
     # Tools whose returned files the gateway deletes an hour after they
     # come back. It deletes no other tool's files.
     delete_files_from: _TomlSet = frozenset()
+
+    @field_validator("model_env")
+    @classmethod
+    def refuse_two_model_sources(
+        cls, variable: str, info: ValidationInfo
+    ) -> str:
+        """Refuses ``model_env`` when ``model`` is set too.
+
+        With both set, the admin could not tell which name start uses.
+
+        Args:
+            variable: The variable name from ``model_env``.
+            info: The fields already checked, ``model`` among them.
+
+        Returns:
+            The variable name, when ``model`` is not set.
+
+        Raises:
+            ValueError: When ``model`` is set too.
+        """
+        if info.data.get("model") is not None:
+            raise ValueError("set model or model_env, not both")
+        return variable
 
     @field_validator("delete_files_from")
     @classmethod
@@ -424,11 +450,12 @@ def load_app_config(path: Path) -> AppConfig:
 def load_install_config(path: Path) -> InstallConfig:
     """Reads install.toml, refusing an unknown field or a bad variable name.
 
-    ``token_env``, ``channels_env``, ``model_url_env``,
+    ``token_env``, ``channels_env``, ``model_env``, ``model_url_env``,
     ``model_key_env`` and ``answer_without_mention_env`` must be variable
     names, such as ``NOTES_BOT_TOKEN``, so a pasted secret is refused
-    without being printed. A relative people, data_dir or output folder
-    path is taken from install.toml's folder, and ``~`` is expanded.
+    without being printed. ``model`` and ``model_env`` may not both be
+    set. A relative people, data_dir or output folder path is taken from
+    install.toml's folder, and ``~`` is expanded.
 
     Args:
         path: The install.toml file to read.
@@ -491,6 +518,27 @@ def resolve_default_install(name: str) -> Path:
         The path with ``~`` expanded.
     """
     return Path("~/.config/neurokit-apps", name, "install.toml").expanduser()
+
+
+def read_model(
+    install: InstallConfig, environ: Mapping[str, str]
+) -> str | None:
+    """Returns the model's name from ``model`` or from ``model_env``.
+
+    The variable that ``model_env`` names holds the name, with spaces
+    around it ignored.
+
+    Args:
+        install: The parsed install.toml.
+        environ: The variables, such as os.environ.
+
+    Returns:
+        The name, or None when neither field is set, or when the variable
+        is unset, empty or only spaces.
+    """
+    if install.model_env is None:
+        return install.model
+    return environ.get(install.model_env, "").strip() or None
 
 
 def read_answer_without_mention(

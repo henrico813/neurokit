@@ -25,6 +25,7 @@ from neurokit.app.config import (
     load_install_config,
     load_people,
     read_answer_without_mention,
+    read_model,
     resolve_default_install,
 )
 from neurokit.cli.commands import GATEWAY_START_USAGE
@@ -427,8 +428,16 @@ def _check_model(install_path: Path, install: InstallConfig) -> None:
         ConfigError: The model is not set, or a variable that install.toml
             names is unset or empty.
     """
-    if install.model is None:
-        raise ConfigError(f"{install_path}: model is not set; start needs one")
+    if install.model_env is not None:
+        if read_model(install, os.environ) is None:
+            raise ConfigError(
+                f"{install_path}: model_env: {install.model_env} is unset "
+                "or empty"
+            )
+    elif install.model is None:
+        raise ConfigError(
+            f"{install_path}: model is not set; set model or model_env"
+        )
     named = (
         ("model_url_env", install.model_url_env),
         ("gateway.model_key_env", install.gateway.model_key_env),

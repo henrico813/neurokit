@@ -416,6 +416,25 @@ class TestInstall:
             " tool_output_dirs"
         )
 
+    def test_model_env_refused_beside_model(self, tmp_path):
+        """A file that sets both model and model_env is refused.
+
+        With two sources for the model's name, the admin could change one
+        and see no effect, since start would use the other.
+        """
+        path = tmp_path / "install.toml"
+        path.write_text(
+            'format = 1\ndata_dir = "data"\n'
+            'model = "vendor/model-name"\nmodel_env = "MODEL"\n'
+        )
+
+        with pytest.raises(ConfigError) as refused:
+            load_install_config(path)
+
+        assert str(refused.value) == (
+            f"{path}: model_env: set model or model_env, not both"
+        )
+
 
 class TestPeople:
     """The rules only people.toml has."""

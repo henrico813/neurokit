@@ -263,8 +263,8 @@ With LM Studio, the model's name is `qwen/qwen4-35b-a3b` or `qwen/qwen3.5-9b`.
 
 In `install.toml`, make these changes:
 
-- Change `model` to the model's name.
-- Add `model_url_env = "MODEL_URL"` on the line below `model`.
+- Change `model` to the model's name. When the file has `model_env` in place of `model`, set the variable `model_env` names to the model's name instead.
+- Add `model_url_env = "MODEL_URL"` on the line below `model` or `model_env`.
 - Under `[gateway]`, change `model_key_env` to `"STRATA_API_KEY"`. With LM Studio, delete the `model_key_env` line instead, since LM Studio asks for no key.
 
 With Strata, the top of the file then reads:

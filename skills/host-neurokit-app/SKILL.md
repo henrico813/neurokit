@@ -55,9 +55,10 @@ tool's login, which `keep-neurokit-secret` covers.
 4. Add `model` to `install.toml` by following "Edit install.toml" on
    the same page, with `model_key_env` for a hosted model's key or
    `model_url_env` for a local model's URL. init writes neither, and
-   `start` refuses a file without `model`. For a free model on the
-   user's own computer, with no account, follow "Run the model on
-   your own computer" in [Look after a running app][look-after-an-app].
+   `start` refuses a file with neither `model` nor `model_env`. For a
+   free model on the user's own computer, with no account, follow
+   "Run the model on your own computer" in
+   [Look after a running app][look-after-an-app].
 5. Do not run `neurokit gateway start` here to check the app. It
    refuses a new app until `neurokit auth place` and
    `neurokit auth admin` have run, and once the app has an admin, a
@@ -128,7 +129,7 @@ The exact files live in
   a one-time code" and "Start it", since `gateway start` refuses the
   app until `neurokit auth place` and `neurokit auth admin` have run.
 - `instructions` in `app.toml` is no longer init's placeholder, and
-  `install.toml` has `model`.
+  `install.toml` has `model` or `model_env`.
 - `docker compose config --quiet` exits 0.
 - `.gitignore` names `.env`, and `.env.example` is committed.
 - Your report says what you could not try, such as the bot answering
