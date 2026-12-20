@@ -106,7 +106,8 @@ class ChatAppBlock:
 CHAT_APP_BLOCKS = {
     "discord": ChatAppBlock(
         token_env="DISCORD_BOT_TOKEN",
-        # Answers DMs, and elsewhere only messages that mention it.
+        # Answers DMs, and elsewhere only messages that mention it, unless
+        # install.toml's answer_without_mention_env variable is true.
         config={
             "require_mention": True,
             "thread_require_mention": True,
@@ -115,12 +116,14 @@ CHAT_APP_BLOCKS = {
         # A Discord user ID is a number, such as 111.
         id_pattern="[0-9]+",
         places_key="allowed_channels",
-        # The bot reads no channel message that does not mention it.
+        # Keeps other people's earlier channel messages out of each
+        # person's session.
         extra_keys={"platforms.discord.extra.history_backfill": False},
     ),
     "matrix": ChatAppBlock(
         token_env="MATRIX_ACCESS_TOKEN",
-        # Answers DMs, and elsewhere only messages that mention it.
+        # Answers DMs, and elsewhere only messages that mention it. A true
+        # answer_without_mention_env variable lifts this outside threads.
         config={"require_mention": True, "auto_thread": False},
         # A person, such as `@sam:example.org`, or a room, such as
         # `!abc:example.org`. No "*", comma or space, which widen a list.

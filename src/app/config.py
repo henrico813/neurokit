@@ -314,6 +314,9 @@ class GatewayInstall(_StrictModel):
     """
 
     model_key_env: _TomlEnvName | None = None
+    # The variable that, when true, lets the bot answer messages that do
+    # not mention it. read_answer_without_mention reads it.
+    answer_without_mention_env: _TomlEnvName | None = None
     # Chat app name, such as "discord", to its token variable and channels.
     chat_apps: Mapping[str, ChatAppInstall] = {}
 
@@ -421,11 +424,11 @@ def load_app_config(path: Path) -> AppConfig:
 def load_install_config(path: Path) -> InstallConfig:
     """Reads install.toml, refusing an unknown field or a bad variable name.
 
-    ``token_env``, ``channels_env``, ``model_url_env`` and
-    ``model_key_env`` must be variable names, such as
-    ``NOTES_BOT_TOKEN``, so a pasted secret is refused without being
-    printed. A relative people, data_dir or output folder path is taken
-    from install.toml's folder, and ``~`` is expanded.
+    ``token_env``, ``channels_env``, ``model_url_env``,
+    ``model_key_env`` and ``answer_without_mention_env`` must be variable
+    names, such as ``NOTES_BOT_TOKEN``, so a pasted secret is refused
+    without being printed. A relative people, data_dir or output folder
+    path is taken from install.toml's folder, and ``~`` is expanded.
 
     Args:
         path: The install.toml file to read.
@@ -488,6 +491,38 @@ def resolve_default_install(name: str) -> Path:
         The path with ``~`` expanded.
     """
     return Path("~/.config/neurokit-apps", name, "install.toml").expanduser()
+
+
+def read_answer_without_mention(
+    gateway: GatewayInstall, environ: Mapping[str, str]
+) -> bool:
+    """Tells whether the bot answers messages that do not mention it.
+
+    The variable that ``answer_without_mention_env`` names holds true or
+    false, in any letter case, with spaces around it ignored. A missing
+    field, or an unset or empty variable, keeps the mention rule. The
+    error names the variable but not its value, which a mistyped name
+    could point at a secret.
+
+    Args:
+        gateway: The [gateway] table of install.toml.
+        environ: The variables, such as os.environ.
+
+    Returns:
+        True when the variable holds true, otherwise False.
+
+    Raises:
+        ConfigError: When the variable holds anything but true or false.
+    """
+    variable = gateway.answer_without_mention_env
+    if variable is None:
+        return False
+    word = environ.get(variable, "").strip().lower()
+    if word in ("", "false"):
+        return False
+    if word == "true":
+        return True
+    raise ConfigError(f"{variable} must be true or false")
 
 
 def load_people(path: Path) -> People:

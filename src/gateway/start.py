@@ -24,6 +24,7 @@ from neurokit.app.config import (
     load_app_config,
     load_install_config,
     load_people,
+    read_answer_without_mention,
     resolve_default_install,
 )
 from neurokit.cli.commands import GATEWAY_START_USAGE
@@ -112,7 +113,7 @@ def _check_app(app_dir: Path, install_path: Path | None) -> _CheckReport:
         people = load_people(install.people)
     except ConfigError as error:
         return _CheckReport((str(error),), ())
-    refusals = _find_chat_app_problems(install_path, install, people)
+    refusals = _find_gateway_problems(install_path, install, people)
     refusals += _find_server_problems(app_dir, app)
     refusals += _find_output_folder_problems(
         app_dir, app, install_path, install
@@ -263,15 +264,16 @@ def _print_problems(prog: str, report: _CheckReport, stderr: TextIO) -> bool:
     return bool(report.refusals)
 
 
-def _find_chat_app_problems(
+def _find_gateway_problems(
     install_path: Path, install: InstallConfig, people: People
 ) -> list[str]:
-    """Returns the refusals about install.toml's chat apps.
+    """Returns the refusals about install.toml's [gateway] table.
 
     It refuses an install.toml with no chat app table, and a chat app that
     is not in CHAT_APPS, has an unset or empty token or channels
     variable, leaves out a setting its CHAT_APP_BLOCKS entry names, or has
-    no admin ID in people.toml.
+    no admin ID in people.toml. It also refuses an
+    answer_without_mention_env variable that is not true or false.
 
     Args:
         install_path: The install.toml path, named in each line.
@@ -322,6 +324,12 @@ def _find_chat_app_problems(
                 f"{install.people}: no admin has a {name}: ID, which leaves "
                 f"/yolo and /approvals open to everyone on {name}"
             )
+    try:
+        read_answer_without_mention(install.gateway, os.environ)
+    except ConfigError as error:
+        problems.append(
+            f"{install_path}: gateway.answer_without_mention_env: {error}"
+        )
     return problems
 
 

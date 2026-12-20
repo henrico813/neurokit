@@ -278,6 +278,29 @@ class TestAppCheck:
         assert err.count("\n") == 1
         assert "NEVER_SET_CHANNELS is unset or empty" in err
 
+    def test_check_app_refuses_bad_mention_variable(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A mention variable that is not true or false is refused, by name.
+
+        A typo such as "ture" would otherwise silently keep or drop the
+        mention rule. The value stays out of the line, since a mistyped
+        name could point at a secret.
+        """
+        monkeypatch.setenv("SAMPLE_ANSWER", "sk-secret")
+        install = _write_install(tmp_path)
+        install.write_text(
+            install.read_text()
+            + '\n[gateway]\nanswer_without_mention_env = "SAMPLE_ANSWER"\n'
+        )
+
+        code, out, err = _run_check(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert err.count("\n") == 1
+        assert "SAMPLE_ANSWER must be true or false" in err
+        assert "sk-secret" not in err
+
     def test_check_app_refuses_matrix_without_homeserver(
         self, tmp_path, capsys
     ):

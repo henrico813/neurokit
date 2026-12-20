@@ -66,6 +66,7 @@ neurokit holds no encryption keys, so `auth grant` reads codes only in rooms wit
 ## How the bot behaves on Matrix
 
 - It answers direct messages from registered people. Hermes counts a room with only the person and the bot as a direct message, so messages there need no mention. In a larger room, it answers only messages that mention it, in the room itself, not in a thread.
+- When the variable that install.toml's `answer_without_mention_env` names holds `true`, it answers every message in a larger room too. A thread still needs a mention. Under Compose, also pass that variable under the gateway's `environment:`, as for `MATRIX_TOKEN`.
 - The gateway does not connect to Matrix when it cannot set up encryption, so the bot never runs unable to read encrypted rooms.
 - Element marks the bot's device as unverified. A person whose client sends no room keys to unverified devices gets no answer in encrypted rooms.
 - `neurokit status` shows the bot's Matrix ID once Hermes logs that Matrix connected.

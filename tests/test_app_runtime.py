@@ -309,6 +309,70 @@ class TestStart:
             "MATRIX_ALLOWED_USERS=@ana:example.org,@sam:example.org" in lines
         )
 
+    @pytest.mark.parametrize(
+        (
+            "install_text",
+            "people_text",
+            "chat_app",
+            "value",
+            "require_mention",
+        ),
+        [
+            pytest.param(
+                _INSTALL, _PEOPLE, "discord", "true", False, id="discord-true"
+            ),
+            pytest.param(
+                _MATRIX_INSTALL,
+                _MATRIX_PEOPLE,
+                "matrix",
+                "True",
+                False,
+                id="matrix-true",
+            ),
+            pytest.param(
+                _INSTALL, _PEOPLE, "discord", "false", True, id="discord-false"
+            ),
+            pytest.param(
+                _INSTALL, _PEOPLE, "discord", None, True, id="discord-unset"
+            ),
+        ],
+    )
+    def test_mention_variable_sets_require_mention(
+        self,
+        tmp_path,
+        capsys,
+        monkeypatch,
+        install_text,
+        people_text,
+        chat_app,
+        value,
+        require_mention,
+    ):
+        """The named variable drops each chat app's mention rule when true.
+
+        Without it, people in a channel or in a Matrix room larger than a DM
+        must mention the bot in every message. An unset variable keeps the
+        mention rule.
+        """
+        if value is None:
+            monkeypatch.delenv("SAMPLE_ANSWER", raising=False)
+        else:
+            monkeypatch.setenv("SAMPLE_ANSWER", value)
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(
+            install_text
+            + '\n[gateway]\nanswer_without_mention_env = "SAMPLE_ANSWER"\n'
+        )
+        (tmp_path / "people.toml").write_text(people_text)
+        profile = tmp_path / "data" / "hermes"
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        config = json.loads((profile / "config.yaml").read_text())
+        assert config[chat_app]["require_mention"] is require_mention
+
     def test_start_turns_off_hermes_setup_prompts(self, tmp_path, capsys):
         """Hermes gets a home channel and no profile offer.
 

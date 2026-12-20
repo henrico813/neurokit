@@ -148,6 +148,7 @@ secrets:
 
 - `TV_KEY` goes only to `tv-server`. The gateway, where the model works, never holds it.
 - Give the gateway each variable by name, never `env_file: .env`, which would hand it `TV_KEY` too.
+- To let the bot answer messages that do not mention it, add `answer_without_mention_env = "ANSWER_WITHOUT_MENTION"` under `[gateway]` in `install.toml`, `ANSWER_WITHOUT_MENTION=true` to `.env`, and `ANSWER_WITHOUT_MENTION: ${ANSWER_WITHOUT_MENTION}` under the gateway's `environment:`. Without that last line the bot still needs a mention.
 - Both containers read the server's token from the same secret file. [Serve a tool over MCP](serve-a-tool-over-mcp.md) explains the server's command line by line.
 - `name: tv` fixes the Compose project's name, which `neurokit app add` saves below.
 - `depends_on` names the tool server, so `neurokit status` shows its state too.

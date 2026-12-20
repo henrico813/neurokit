@@ -17,6 +17,7 @@ from neurokit.app.config import (
     ConfigError,
     InstallConfig,
     People,
+    read_answer_without_mention,
 )
 from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS, PLUGIN_NAME
 
@@ -137,6 +138,9 @@ def _build_config(
         # A stranger's DM gets no answer, not a pairing code.
         "unauthorized_dm_behavior": "ignore",
     }
+    answer_without_mention = read_answer_without_mention(
+        install.gateway, os.environ
+    )
     for name, chat_app in sorted(install.gateway.chat_apps.items()):
         config["platform_toolsets"][name] = ["skills", f"neurokit-{app.name}"]
         disabled.extend(CHAT_APPS[name].own_toolsets)
@@ -144,6 +148,8 @@ def _build_config(
         for key in CHAT_APPS[name].admin_keys:
             _set_key(config, key, admins)
         block = dict(CHAT_APP_BLOCKS[name].config)
+        if answer_without_mention:
+            block["require_mention"] = False
         channels = _list_channels(name, chat_app, people)
         if channels:
             block[CHAT_APP_BLOCKS[name].places_key] = channels
