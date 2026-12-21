@@ -65,7 +65,7 @@ def foreign_url(tmp_path):
 class TestMcpImport:
     """``neurokit mcp import`` against a plain MCP server."""
 
-    def test_written_file_loads_as_foreign_tool(self, foreign_url, tmp_path):
+    def test_written_file_lists_tools_and_loads(self, foreign_url, tmp_path):
         """The written file lists every tool and loads as kind "mcp".
 
         The author points app.toml at this file after filling the
@@ -86,6 +86,8 @@ class TestMcpImport:
             "read_missing",
             "read_note",
             "read_page",
+            "read_via_proxy",
+            "save_via_proxy",
             "slow_note",
         ]
         assert all(e["mcp"] == {} for e in tools_file["commands"])
@@ -124,6 +126,8 @@ class TestMcpImport:
         } == {
             "add_note": False,
             "boom": False,
+            "save_via_proxy": False,
+            "read_via_proxy": True,
             "read_missing": True,
             "read_note": True,
             "read_page": True,

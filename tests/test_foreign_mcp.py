@@ -110,6 +110,8 @@ def _start_foreign_tool(tmp_path: Path, mcp_blocks: dict | None = None):
             ("read_note", True),
             ("read_missing", True),
             ("read_page", True),
+            ("save_via_proxy", False),
+            ("read_via_proxy", True),
         )
     ]
     for entry in commands:
@@ -161,8 +163,8 @@ def _read_audit(db_path):
         ).fetchall()
 
 
-class TestForeignReply:
-    """The fake server answered; the gateway turns it into a result."""
+class TestCallServerCommand:
+    """call_server_command on a foreign server: results, Fails, audit rows."""
 
     def test_read_only_reply_returns_text_unaudited(self, foreign, tmp_path):
         """A read-only text reply comes back as its words, with no row.
@@ -209,26 +211,15 @@ class TestForeignReply:
         assert caught.value.write is None
         assert _read_audit(tmp_path / "kit.db") == []
 
-    def test_error_reply_fails_with_server_text(self, foreign, tmp_path):
-        """An error reply becomes a Fail whose message is the server's.
-
-        The server's refusal text is what the person can act on;
-        dropping it to a generic error hides the reason.
-        """
-        state = StateStore(tmp_path / "kit.db")
-
-        with pytest.raises(Fail) as caught:
-            _call(foreign, "boom", {}, state)
-
-        assert caught.value.message == "the page refused"
-
     def test_mutating_error_audited_with_default_policy(
         self, foreign, tmp_path
     ):
         """With no mcp block, a mutating error is unexpected and unknown.
 
         The author declared nothing, so the only honest answer is that
-        the change may have happened, in the Fail and the audit row.
+        the change may have happened, in the Fail and the audit row. The
+        server's refusal text stays the message, since it is what the
+        person can act on.
         """
         state = StateStore(tmp_path / "kit.db")
 
@@ -239,11 +230,12 @@ class TestForeignReply:
             "unexpected",
             "unknown",
         )
+        assert caught.value.message == "the page refused"
         assert _read_audit(tmp_path / "kit.db") == [
             ("tv-app", "person-1", "boom", "unexpected", "unknown")
         ]
 
-    def test_declared_failure_policy_reaches_audit_row(self, tmp_path):
+    def test_declared_policy_reaches_fail_and_audit(self, tmp_path):
         """failure_code and failure_write reach the Fail and the audit row.
 
         A server that checks its arguments before any change can say a
@@ -301,8 +293,47 @@ class TestForeignReply:
             ("tv-app", "person-1", "slow_note", "change-unknown", "unknown")
         ]
 
+    def test_mutating_502_audited_as_unknown(self, foreign, tmp_path):
+        """An HTTP 502 on a mutating call fails as change-unknown, audited.
 
-class TestForeignPolicyLoading:
+        The call was sent before the proxy failed, so the server may
+        have made the change, and a retry could make it twice.
+        """
+        state = StateStore(tmp_path / "kit.db")
+
+        with pytest.raises(Fail) as caught:
+            _call(foreign, "save_via_proxy", {}, state)
+
+        assert (caught.value.code, caught.value.write) == (
+            "change-unknown",
+            "unknown",
+        )
+        assert _read_audit(tmp_path / "kit.db") == [
+            (
+                "tv-app",
+                "person-1",
+                "save_via_proxy",
+                "change-unknown",
+                "unknown",
+            )
+        ]
+
+    def test_read_502_skips_write_and_audit(self, foreign, tmp_path):
+        """An HTTP 502 on a read fails as unexpected, with no write or row.
+
+        A read changes nothing, so a write state would tell the model a
+        change may have happened when none could.
+        """
+        state = StateStore(tmp_path / "kit.db")
+
+        with pytest.raises(Fail) as caught:
+            _call(foreign, "read_via_proxy", {}, state)
+
+        assert (caught.value.code, caught.value.write) == ("unexpected", None)
+        assert _read_audit(tmp_path / "kit.db") == []
+
+
+class TestLoadServerTool:
     """The tools file's mcp blocks, checked when load_server_tool runs."""
 
     def _load(self, tmp_path, block):
