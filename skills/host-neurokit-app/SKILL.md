@@ -90,8 +90,7 @@ The exact files live in
    - Give each imported MCP server its own service from its image,
      with no `ports:`. Its URL and token variables go in the
      gateway's `environment`, since the gateway makes each call, as
-     [How to import an existing MCP server][import-an-existing-mcp-server]
-     says.
+     [How to import an existing MCP server][import-mcp] says.
    - For a Matrix bot, change the files as
      [Run an app on Matrix][run-an-app-on-matrix] shows.
 2. Write `.env.example` with empty values, and add `.env` to
@@ -148,7 +147,7 @@ The exact files live in
 - [references/evaluation.md](references/evaluation.md): read only
   when testing or revising this skill.
 
-[import-an-existing-mcp-server]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/import-an-existing-mcp-server.md
+[import-mcp]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/import-an-existing-mcp-server.md
 [check-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/check-an-app.md
 [look-after-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/look-after-an-app.md
 [run-an-app-on-matrix]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/run-an-app-on-matrix.md
