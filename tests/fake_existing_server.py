@@ -1,10 +1,10 @@
-"""A stand-in foreign MCP server: plain fastmcp, no NeuroKit reply.
+"""A stand-in for an existing MCP server: plain fastmcp, no NeuroKit reply.
 
-The foreign-server tests start this as a process and call it through
+The imported-server tests start this as a process and call it through
 call_server_command, as an app.toml entry of kind "mcp" would. Unlike
 ``neurokit mcp`` it has no token and answers in plain MCP.
 
-Run: python tests/fake_foreign_server.py --port <n>
+Run: python tests/fake_existing_server.py --port <n>
 """
 
 import argparse
@@ -18,12 +18,12 @@ from starlette.middleware import Middleware
 
 
 def build_server() -> FastMCP:
-    """Returns the server holding the tools the foreign tests call.
+    """Returns the server holding the tools the imported-server tests call.
 
     Returns:
         The FastMCP server with every tool below.
     """
-    server = FastMCP("fake-foreign")
+    server = FastMCP("fake-existing")
 
     @server.tool(annotations={"read_only_hint": True})
     def read_note(index: int) -> ToolResult:

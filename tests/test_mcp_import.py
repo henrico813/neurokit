@@ -1,6 +1,6 @@
-"""Tests for ``neurokit mcp import`` against the fake foreign server.
+"""Tests for ``neurokit mcp import`` against the fake existing server.
 
-The server is tests/fake_foreign_server.py, and each test calls
+The server is tests/fake_existing_server.py, and each test calls
 run_mcp_import_command as ``neurokit mcp import`` does.
 """
 
@@ -19,7 +19,7 @@ from neurokit.app.server_calls import load_server_tool
 from neurokit.cli.main import main
 from neurokit.mcp_import import run_mcp_import_command
 
-FAKE = Path(__file__).parent / "fake_foreign_server.py"
+FAKE = Path(__file__).parent / "fake_existing_server.py"
 TOKEN = "test-token-not-a-secret"
 
 
@@ -31,7 +31,7 @@ def _find_free_port() -> int:
 
 
 @pytest.fixture
-def foreign_url(tmp_path):
+def server_url(tmp_path):
     """The fake server's streamable HTTP URL, up for one test."""
     port = _find_free_port()
     log_path = tmp_path / "fake.log"
@@ -65,7 +65,7 @@ def foreign_url(tmp_path):
 class TestMcpImport:
     """``neurokit mcp import`` against a plain MCP server."""
 
-    def test_written_file_lists_tools_and_loads(self, foreign_url, tmp_path):
+    def test_written_file_lists_tools_and_loads(self, server_url, tmp_path):
         """The written file lists every tool and loads as kind "mcp".
 
         The author points app.toml at this file after filling the
@@ -74,12 +74,12 @@ class TestMcpImport:
         out = tmp_path / "fake.tools.json"
 
         code = run_mcp_import_command(
-            [foreign_url, "--out", str(out)], sys.stdout, sys.stderr
+            [server_url, "--out", str(out)], sys.stdout, sys.stderr
         )
 
         assert code == 0
         tools_file = json.loads(out.read_text())
-        assert tools_file["tool"] == "fake-foreign"
+        assert tools_file["tool"] == "fake-existing"
         assert [e["name"] for e in tools_file["commands"]] == [
             "add_note",
             "boom",
@@ -101,13 +101,13 @@ class TestMcpImport:
         server = load_server_tool(
             ref,
             tmp_path,
-            {"FAKE_URL": foreign_url, "FAKE_TOKEN": TOKEN},
+            {"FAKE_URL": server_url, "FAKE_TOKEN": TOKEN},
         )
         assert set(server.policies) == {
             e["name"] for e in tools_file["commands"]
         }
 
-    def test_read_only_hint_reaches_tools_file(self, foreign_url, tmp_path):
+    def test_read_only_hint_reaches_tools_file(self, server_url, tmp_path):
         """Each tool's read-only hint is copied, and no hint is mutating.
 
         A mutating tool written as read-only would lose its audit row,
@@ -116,7 +116,7 @@ class TestMcpImport:
         out = tmp_path / "fake.tools.json"
 
         run_mcp_import_command(
-            [foreign_url, "--out", str(out)], sys.stdout, sys.stderr
+            [server_url, "--out", str(out)], sys.stdout, sys.stderr
         )
 
         tools_file = json.loads(out.read_text())
@@ -135,7 +135,7 @@ class TestMcpImport:
         }
 
     def test_import_names_each_unfilled_block(
-        self, foreign_url, tmp_path, capsys
+        self, server_url, tmp_path, capsys
     ):
         """The import prints every command whose policy still needs work.
 
@@ -143,7 +143,7 @@ class TestMcpImport:
         that is only honest if an author was told the block is empty.
         """
         code = run_mcp_import_command(
-            [foreign_url, "--out", str(tmp_path / "imported.tools.json")],
+            [server_url, "--out", str(tmp_path / "imported.tools.json")],
             sys.stdout,
             sys.stderr,
         )
@@ -189,7 +189,7 @@ class TestMcpImport:
 
         assert "usage: neurokit mcp import" in capsys.readouterr().err
 
-    def test_main_routes_import_past_mcp_serve(self, foreign_url, tmp_path):
+    def test_main_routes_import_past_mcp_serve(self, server_url, tmp_path):
         """``neurokit mcp import`` writes the file, not serve's usage.
 
         ``neurokit mcp`` serves tool files, so a wrong route would send
@@ -197,7 +197,7 @@ class TestMcpImport:
         """
         out = tmp_path / "fake.tools.json"
 
-        code = main(["mcp", "import", foreign_url, "--out", str(out)])
+        code = main(["mcp", "import", server_url, "--out", str(out)])
 
         assert code == 0
         assert out.exists()

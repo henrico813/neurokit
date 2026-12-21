@@ -4,9 +4,13 @@
 
 This page imports an MCP server that someone else wrote into a NeuroKit app, such as Playwright MCP or a community server for a home automation hub. The server's tools become commands your chat model can call, with no tool code of your own.
 
-The server answers in plain MCP. It sends text for a result and an error flag for a refusal, but no write state and no error code. So you keep a copy of its tool list in your app and declare what a refusal means. NeuroKit never discovers tools on its own. The file you commit is the file the app offers.
+The server answers in plain MCP. It sends text for a result and an error flag for a refusal, but no write state and no error code. So you keep a copy of its tool list in your app and declare what a refusal means.
 
-Import a server when its tools should reach the model nearly as they are. When a command needs your own rules, such as refusing certain links or renumbering results, write a Python tool that calls the server itself, as [Write a Python tool](write-a-python-tool.md) shows. Then give the model only your commands. A tools file can hold declarations, but only code can hold rules.
+NeuroKit never discovers tools on its own. The file you commit is the file the app offers.
+
+Import a server when its tools should reach the model nearly as they are. A tools file can hold declarations, but only code can hold rules.
+
+When a command needs your own rules, such as refusing certain links or renumbering results, write a Python tool that calls the server itself, as [Write a Python tool](write-a-python-tool.md) shows. Then give the model only your commands.
 
 The server cannot return files. When you need a screenshot or a saved page, the value must be a link, or the tool belongs on [Serve a tool over MCP](serve-a-tool-over-mcp.md).
 
@@ -44,7 +48,9 @@ Each mutating command's `mcp` block answers the questions the server cannot. Thi
 The block says `unknown` because Playwright refuses a bad link only after the browser has tried to open it.
 
 - `failure_code` is the code your app shows when the server refuses. Name it for the reason the person should see.
-- `failure_write` is the write state after a refusal. Say `not-sent` only when the server checks its arguments before it changes anything. When you cannot tell, say `unknown`. Callers retry a `not-sent` change, so a wrong `not-sent` can repeat the change, such as a second delete.
+- `failure_write` is the write state after a refusal. Say `not-sent` only when the server checks its arguments before it changes anything. When you cannot tell, say `unknown`.
+
+Callers retry a `not-sent` change, so a wrong `not-sent` can repeat the change, such as a second delete.
 
 Either key may stay out. Without `failure_code`, a refusal's code is `unexpected`. Without `failure_write`, its write state is `unknown`.
 
@@ -66,7 +72,9 @@ server_token_env = "BROWSER_MCP_TOKEN"
 tools_file = "playwright.tools.json"
 ```
 
-Set the two variables where the gateway runs, such as the gateway service's `environment:` in `compose.yaml`, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows. The URL must be one the gateway can reach. Inside a container, `127.0.0.1` is the container itself. So run the server as its own compose service and use its service name, such as `http://browser-mcp:8931/mcp`.
+Set the two variables where the gateway runs, such as the gateway service's `environment:` in `compose.yaml`, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows. The URL must be one the gateway can reach.
+
+Inside a container, `127.0.0.1` is the container itself. So run the server as its own compose service and use its service name, such as `http://browser-mcp:8931/mcp`.
 
 The gateway sends the token as a bearer token on every call. It refuses to load a tool whose token variable is unset or empty. When the server has no auth of its own, set the variable to any value, such as `none`.
 

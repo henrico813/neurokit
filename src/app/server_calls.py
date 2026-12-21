@@ -3,7 +3,7 @@
 The server runs in its own container and holds the tool's secret; see
 ``neurokit mcp``. Read ``load_server_tool`` first, then
 ``call_server_command``. An app.toml entry whose kind is "mcp" names a
-foreign server, which answers in plain MCP; ``_convert_foreign_reply``
+imported server, which answers in plain MCP; ``_convert_imported_reply``
 turns such a reply into a NeuroKit one, with the tools file's declared
 failure policy.
 """
@@ -30,10 +30,10 @@ DEADLINE_META_KEY = "neurokit/deadline_ms"
 # What fastmcp's client raises when the server cannot be reached, refuses
 # the token, or drops the call. httpx2 is fastmcp's HTTP library.
 _CALL_ERRORS = (MCPError, RuntimeError, httpx2.HTTPError)
-# The write states a foreign command may declare for a failed call. A
-# successful foreign call is always unknown, since no reply reads the
+# The write states an imported command may declare for a failed call. A
+# successful imported call is always unknown, since no reply reads the
 # change back.
-_FOREIGN_FAILURE_WRITES = {NOT_SENT, UNKNOWN}
+_IMPORTED_FAILURE_WRITES = {NOT_SENT, UNKNOWN}
 # The most reply text, in UTF-8 bytes, that reaches the model. It matches
 # the output limit of ``neurokit mcp``.
 _MAX_REPLY_BYTES = 64 * 1024
@@ -41,10 +41,10 @@ _CUT_NOTE = "\n[reply cut at 64 KiB]"
 
 
 @dataclass(frozen=True)
-class ForeignPolicy:
-    """What to say about one command on a foreign MCP server.
+class ImportedCommandPolicy:
+    """What to say about one command on an imported MCP server.
 
-    The tools file's ``mcp`` block declares it, because a foreign server
+    The tools file's ``mcp`` block declares it, because an imported server
     answers without NeuroKit's error code and write state.
     ``failure_code`` and ``failure_write`` are the code and write state
     for an error reply to a mutating command. Left out, they are
@@ -62,7 +62,7 @@ class ServerTool:
     ``tool`` is the tools file's tool name, which keys install.toml's
     ``tool_output_dirs``. ``commands`` maps each command's name to its
     tools file entry. ``kind`` is app.toml's: "neurokit" or "mcp".
-    ``policies`` maps each command of a foreign tool to its declared
+    ``policies`` maps each command of an imported tool to its declared
     reply policy, and is empty for a neurokit tool.
     """
 
@@ -71,7 +71,7 @@ class ServerTool:
     tool: str
     commands: Mapping[str, dict]
     kind: str = "neurokit"
-    policies: Mapping[str, ForeignPolicy] = field(default_factory=dict)
+    policies: Mapping[str, ImportedCommandPolicy] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -133,7 +133,7 @@ def load_server_tool(
     commands = {entry["name"]: entry for entry in tools_file["commands"]}
     policies = (
         {
-            name: _read_foreign_policy(name, entry)
+            name: _read_imported_policy(name, entry)
             for name, entry in commands.items()
         }
         if ref.kind == "mcp"
@@ -149,10 +149,10 @@ def load_server_tool(
     )
 
 
-def _read_foreign_policy(
+def _read_imported_policy(
     command: str, entry: Mapping[str, object]
-) -> ForeignPolicy:
-    """Returns the declared failure policy for one foreign command.
+) -> ImportedCommandPolicy:
+    """Returns the declared failure policy for one imported command.
 
     Args:
         command: The command name, for the refusal message.
@@ -160,7 +160,7 @@ def _read_foreign_policy(
             optional ``mcp`` block declares the policy.
 
     Returns:
-        The ForeignPolicy from the block, with the defaults for any key
+        The ImportedCommandPolicy from the block, with the defaults for any key
         the author left out.
 
     Raises:
@@ -177,14 +177,14 @@ def _read_foreign_policy(
     if unknown:
         raise ValueError(f"{command}: mcp has no {unknown[0]}")
     write = block.get("failure_write", UNKNOWN)
-    if write not in _FOREIGN_FAILURE_WRITES:
+    if write not in _IMPORTED_FAILURE_WRITES:
         raise ValueError(
             f"{command}: mcp failure_write is {write!r};"
-            f" it is one of {', '.join(sorted(_FOREIGN_FAILURE_WRITES))}"
+            f" it is one of {', '.join(sorted(_IMPORTED_FAILURE_WRITES))}"
         )
     if not isinstance(block.get("failure_code", ""), str):
         raise ValueError(f"{command}: mcp failure_code must be a string")
-    return ForeignPolicy(
+    return ImportedCommandPolicy(
         **{key: block[key] for key in allowed if key in block}
     )
 
@@ -268,7 +268,7 @@ async def _send_call(
 
     A mutating call stopped before it was sent says write not-sent. A
     call lost after it was sent is change-unknown when mutating, since
-    its handler may have run. A foreign server gets neither meta key;
+    its handler may have run. An imported server gets neither meta key;
     its timeout still bounds the call.
 
     Args:
@@ -311,7 +311,7 @@ async def _send_call(
             result = await client.call_tool(
                 command,
                 dict(args),
-                # A foreign server does not read the NeuroKit meta keys,
+                # An imported server does not read the NeuroKit meta keys,
                 # so only a NeuroKit server gets them.
                 meta=(
                     None
@@ -342,8 +342,10 @@ async def _send_call(
             ) from None
         raise Fail("unexpected", "The tool's server did not answer.") from None
     if tool.kind == "mcp":
-        return _convert_foreign_reply(
-            result, mutating, tool.policies.get(command, ForeignPolicy())
+        return _convert_imported_reply(
+            result,
+            mutating,
+            tool.policies.get(command, ImportedCommandPolicy()),
         )
     content = result.structured_content or {}
     if result.is_error:
@@ -365,12 +367,12 @@ async def _send_call(
     return content["result"]
 
 
-def _convert_foreign_reply(
-    result: object, mutating: bool, policy: ForeignPolicy
+def _convert_imported_reply(
+    result: object, mutating: bool, policy: ImportedCommandPolicy
 ) -> object:
-    """Returns the NeuroKit result for one foreign server's reply.
+    """Returns the NeuroKit result for one imported server's reply.
 
-    A foreign reply carries no write state and no NeuroKit error code,
+    An imported reply carries no write state and no NeuroKit error code,
     so the reply's words become the result or the Fail message. A
     mutating command's success comes back as Done with write unknown,
     and its error takes the declared policy. A read-only command's
@@ -379,7 +381,7 @@ def _convert_foreign_reply(
     Args:
         result: The fastmcp call result, error or not.
         mutating: True when the tools file marks the command mutating.
-        policy: The command's declared ForeignPolicy.
+        policy: The command's declared ImportedCommandPolicy.
 
     Returns:
         The reply's text, or Done with write unknown when the command

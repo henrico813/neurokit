@@ -1,6 +1,6 @@
-"""Copies a foreign MCP server's tool list into a NeuroKit tools file.
+"""Copies an existing MCP server's tool list into a NeuroKit tools file.
 
-The author runs this against a running foreign server, commits the
+The author runs this against the running server, commits the
 file it writes, and fills each command's ``mcp`` policy block before
 app.toml points at the server. Each run writes the whole file again,
 so edits to an earlier copy are lost. Read ``run_mcp_import_command``
@@ -37,7 +37,7 @@ _IMPORT_ERRORS = (
 def run_mcp_import_command(
     args: Sequence[str], stdout: TextIO, stderr: TextIO
 ) -> int:
-    """Writes a starting tools file for the foreign server in args.
+    """Writes a starting tools file for the server in args.
 
     The server gets one plain ``tools/list`` call; nothing runs on it.
     Each command's ``mcp`` block is left empty and named on stderr, so

@@ -240,7 +240,7 @@ class ToolRef(_StrictModel):
     server has no ``path``; its two fields name the variables holding the
     server's URL and token. ``kind`` says how the tool answers:
     ``"neurokit"``, the default, for a tool built on NeuroKit, or
-    ``"mcp"``, for a foreign server that answers in plain MCP. Kind
+    ``"mcp"``, for an imported server that answers in plain MCP. Kind
     ``"mcp"`` needs the two server fields.
     """
 

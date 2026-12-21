@@ -1,6 +1,6 @@
-"""Tests for app.toml kind "mcp": tools behind a foreign MCP server.
+"""Tests for app.toml kind "mcp": tools behind an imported MCP server.
 
-The server is tests/fake_foreign_server.py, a plain fastmcp server with
+The server is tests/fake_existing_server.py, a plain fastmcp server with
 no NeuroKit reply, called through call_server_command over HTTP, as the
 plugin would from an app.toml entry of kind "mcp".
 """
@@ -24,7 +24,7 @@ from neurokit.app.config import ToolRef
 from neurokit.app.server_calls import call_server_command, load_server_tool
 from neurokit.app.state import StateStore
 
-FAKE = Path(__file__).parent / "fake_foreign_server.py"
+FAKE = Path(__file__).parent / "fake_existing_server.py"
 TOKEN = "test-token-not-a-secret"
 REQUEST = Request(
     person="person-1",
@@ -87,7 +87,7 @@ def _start_fake_server(tmp_path: Path):
 
 
 @contextmanager
-def _start_foreign_tool(tmp_path: Path, mcp_blocks: dict | None = None):
+def _start_imported_tool(tmp_path: Path, mcp_blocks: dict | None = None):
     """Yields a kind "mcp" ServerTool for the fake server.
 
     Args:
@@ -117,7 +117,7 @@ def _start_foreign_tool(tmp_path: Path, mcp_blocks: dict | None = None):
     for entry in commands:
         if mcp_blocks and entry["name"] in mcp_blocks:
             entry["mcp"] = mcp_blocks[entry["name"]]
-    tools_file = {"tool": "fake-foreign", "commands": commands}
+    tools_file = {"tool": "fake-existing", "commands": commands}
     (tmp_path / "fake.tools.json").write_text(json.dumps(tools_file))
     with _start_fake_server(tmp_path) as url:
         ref = ToolRef(
@@ -135,9 +135,9 @@ def _start_foreign_tool(tmp_path: Path, mcp_blocks: dict | None = None):
 
 
 @pytest.fixture
-def foreign(tmp_path):
+def imported(tmp_path):
     """A kind "mcp" ServerTool for the fake server, no policy declared."""
-    with _start_foreign_tool(tmp_path) as server:
+    with _start_imported_tool(tmp_path) as server:
         yield server
 
 
@@ -164,31 +164,31 @@ def _read_audit(db_path):
 
 
 class TestCallServerCommand:
-    """call_server_command on a foreign server: results, Fails, audit rows."""
+    """call_server_command on an imported server: results, Fails, audit rows."""
 
-    def test_read_only_reply_returns_text_unaudited(self, foreign, tmp_path):
+    def test_read_only_reply_returns_text_unaudited(self, imported, tmp_path):
         """A read-only text reply comes back as its words, with no row.
 
-        Foreign servers send text, not NeuroKit's structured reply, so
+        Imported servers send text, not NeuroKit's structured reply, so
         the model would get nothing if the text were dropped. Reads
         write no audit row, as for a NeuroKit server.
         """
         state = StateStore(tmp_path / "kit.db")
 
-        result = _call(foreign, "read_note", {"index": 3}, state)
+        result = _call(imported, "read_note", {"index": 3}, state)
 
         assert result == "note 3"
         assert _read_audit(tmp_path / "kit.db") == []
 
-    def test_mutating_reply_audited_as_unknown_write(self, foreign, tmp_path):
-        """A mutating foreign reply is Done with write unknown, audited.
+    def test_mutating_reply_audited_as_unknown_write(self, imported, tmp_path):
+        """A mutating imported reply is Done with write unknown, audited.
 
         The server never reads its change back, so the person is told
         a change may have happened, and the audit row says the same.
         """
         state = StateStore(tmp_path / "kit.db")
 
-        result = _call(foreign, "add_note", {"text": "a note"}, state)
+        result = _call(imported, "add_note", {"text": "a note"}, state)
 
         assert result.write == "unknown"
         assert result.result == "kept a note"
@@ -196,7 +196,7 @@ class TestCallServerCommand:
             ("tv-app", "person-1", "add_note", None, "unknown")
         ]
 
-    def test_failed_read_skips_write_and_audit(self, foreign, tmp_path):
+    def test_failed_read_skips_write_and_audit(self, imported, tmp_path):
         """A read-only command's error carries no write state and no row.
 
         A write state on a failed read would tell the model a change
@@ -206,13 +206,13 @@ class TestCallServerCommand:
         state = StateStore(tmp_path / "kit.db")
 
         with pytest.raises(Fail) as caught:
-            _call(foreign, "read_missing", {}, state)
+            _call(imported, "read_missing", {}, state)
 
         assert caught.value.write is None
         assert _read_audit(tmp_path / "kit.db") == []
 
     def test_mutating_error_audited_with_default_policy(
-        self, foreign, tmp_path
+        self, imported, tmp_path
     ):
         """With no mcp block, a mutating error is unexpected and unknown.
 
@@ -224,7 +224,7 @@ class TestCallServerCommand:
         state = StateStore(tmp_path / "kit.db")
 
         with pytest.raises(Fail) as caught:
-            _call(foreign, "boom", {}, state)
+            _call(imported, "boom", {}, state)
 
         assert (caught.value.code, caught.value.write) == (
             "unexpected",
@@ -241,7 +241,7 @@ class TestCallServerCommand:
         A server that checks its arguments before any change can say a
         refused call changed nothing, under the author's own code.
         """
-        with _start_foreign_tool(
+        with _start_imported_tool(
             tmp_path,
             {
                 "boom": {
@@ -262,28 +262,28 @@ class TestCallServerCommand:
             ("tv-app", "person-1", "boom", "page-refused", "not-sent")
         ]
 
-    def test_long_reply_cut_at_64_kib(self, foreign, tmp_path):
+    def test_long_reply_cut_at_64_kib(self, imported, tmp_path):
         """A reply over 64 KiB reaches the model cut, with a note.
 
-        A foreign server, such as a browser's page snapshot, can send
+        An imported server, such as a browser's page snapshot, can send
         megabytes, which would fill the model's context in one reply.
         """
         state = StateStore(tmp_path / "kit.db")
 
-        result = _call(foreign, "read_page", {"size": 100_000}, state)
+        result = _call(imported, "read_page", {"size": 100_000}, state)
 
         assert result == "x" * 65536 + "\n[reply cut at 64 KiB]"
 
-    def test_hung_mutating_call_audited_as_unknown(self, foreign, tmp_path):
+    def test_hung_mutating_call_audited_as_unknown(self, imported, tmp_path):
         """A mutating call the server never answers fails as unknown.
 
-        A foreign server is not told the deadline, so the client's
+        An imported server is not told the deadline, so the client's
         timeout alone ends the call, and the change may have happened.
         """
         state = StateStore(tmp_path / "kit.db")
 
         with pytest.raises(Fail) as caught:
-            _call(foreign, "slow_note", {}, state, seconds=1.0)
+            _call(imported, "slow_note", {}, state, seconds=1.0)
 
         assert (caught.value.code, caught.value.write) == (
             "change-unknown",
@@ -293,7 +293,7 @@ class TestCallServerCommand:
             ("tv-app", "person-1", "slow_note", "change-unknown", "unknown")
         ]
 
-    def test_mutating_502_audited_as_unknown(self, foreign, tmp_path):
+    def test_mutating_502_audited_as_unknown(self, imported, tmp_path):
         """An HTTP 502 on a mutating call fails as change-unknown, audited.
 
         The call was sent before the proxy failed, so the server may
@@ -302,7 +302,7 @@ class TestCallServerCommand:
         state = StateStore(tmp_path / "kit.db")
 
         with pytest.raises(Fail) as caught:
-            _call(foreign, "save_via_proxy", {}, state)
+            _call(imported, "save_via_proxy", {}, state)
 
         assert (caught.value.code, caught.value.write) == (
             "change-unknown",
@@ -318,7 +318,7 @@ class TestCallServerCommand:
             )
         ]
 
-    def test_read_502_skips_write_and_audit(self, foreign, tmp_path):
+    def test_read_502_skips_write_and_audit(self, imported, tmp_path):
         """An HTTP 502 on a read fails as unexpected, with no write or row.
 
         A read changes nothing, so a write state would tell the model a
@@ -327,7 +327,7 @@ class TestCallServerCommand:
         state = StateStore(tmp_path / "kit.db")
 
         with pytest.raises(Fail) as caught:
-            _call(foreign, "read_via_proxy", {}, state)
+            _call(imported, "read_via_proxy", {}, state)
 
         assert (caught.value.code, caught.value.write) == ("unexpected", None)
         assert _read_audit(tmp_path / "kit.db") == []
@@ -337,12 +337,12 @@ class TestLoadServerTool:
     """The tools file's mcp blocks, checked when load_server_tool runs."""
 
     def _load(self, tmp_path, block):
-        """Loads a one-command foreign entry whose mcp block is block."""
+        """Loads a one-command imported entry whose mcp block is block."""
         entry = {"name": "add_note", "annotations": {"readOnlyHint": False}}
         if block is not None:
             entry["mcp"] = block
         (tmp_path / "fake.tools.json").write_text(
-            json.dumps({"tool": "fake-foreign", "commands": [entry]})
+            json.dumps({"tool": "fake-existing", "commands": [entry]})
         )
         ref = ToolRef(
             kind="mcp",
@@ -362,7 +362,7 @@ class TestLoadServerTool:
 
         An ignored key would fall back to the default and quietly
         change what the person is told. success_write is one such key,
-        since a foreign success is always unknown.
+        since an imported success is always unknown.
         """
         with pytest.raises(ValueError) as caught:
             self._load(tmp_path, {"success_write": "verified"})
@@ -371,7 +371,7 @@ class TestLoadServerTool:
         assert "success_write" in str(caught.value)
 
     def test_sent_failure_write_refused(self, tmp_path):
-        """A foreign command cannot declare its failure_write "sent".
+        """An imported command cannot declare its failure_write "sent".
 
         Only not-sent and unknown are offered, so a guessed state never
         reaches the person or the audit row unchecked.

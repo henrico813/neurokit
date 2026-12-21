@@ -272,10 +272,10 @@ channels = [{ a = 1 }]
         assert str(refused.value) == message
 
     def test_tool_entry_with_kind_mcp_loads(self, tmp_path):
-        """A server entry with kind "mcp" loads, marking it foreign.
+        """A server entry with kind "mcp" loads, marking it imported.
 
-        A foreign MCP server answers in plain MCP, so the gateway must
-        know the entry is foreign before it reads any reply.
+        An imported MCP server answers in plain MCP, so the gateway must
+        know the entry is imported before it reads any reply.
         """
         path = tmp_path / "app.toml"
         path.write_text(
@@ -293,7 +293,7 @@ channels = [{ a = 1 }]
     def test_kind_mcp_with_path_refused(self, tmp_path):
         """Kind "mcp" on an in-process tool is refused at load.
 
-        Kind "mcp" means a foreign server reached by URL, and an
+        Kind "mcp" means an imported server reached by URL, and an
         in-process tool has no server, so the mark is a mistake.
         """
         path = tmp_path / "app.toml"

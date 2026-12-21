@@ -108,7 +108,7 @@ MCP_IMPORT_USAGE = """usage: neurokit mcp import <url> --out <file> [--tool <nam
     [--token-env <VAR>]
 example: neurokit mcp import http://127.0.0.1:8931/mcp
     --out browser.tools.json
-  writes a starting tools file from a foreign MCP server"""
+  writes a starting tools file from an existing MCP server"""
 _HELP_HEAD = """usage: neurokit <command> [--app <name>] ...
 
 Look after NeuroKit apps from the machine that
@@ -202,7 +202,7 @@ COMMANDS = (
     Command(
         "mcp import",
         CommandGroup.INTERNAL,
-        "import a foreign MCP server's tool list (build step)",
+        "import an existing MCP server's tool list (build step)",
         MCP_IMPORT_USAGE,
         "neurokit mcp import http://127.0.0.1:8931/mcp "
         "--out browser.tools.json",

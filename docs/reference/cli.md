@@ -203,14 +203,14 @@ neurokit mcp --port 8080 --token-env MCP_TOKEN fetch.tools.json
 
 ### mcp import
 
-Import a foreign MCP server's tool list (build step).
+Import an existing MCP server's tool list (build step).
 
 ```text
 usage: neurokit mcp import <url> --out <file> [--tool <name>]
     [--token-env <VAR>]
 example: neurokit mcp import http://127.0.0.1:8931/mcp
     --out browser.tools.json
-  writes a starting tools file from a foreign MCP server
+  writes a starting tools file from an existing MCP server
 ```
 
 Example:
