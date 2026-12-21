@@ -97,10 +97,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             from neurokit.tools import run_tools_command
 
             return run_tools_command(words, sys.stdout, sys.stderr)
-        case "tools-pull":
-            from neurokit.tools_pull import run_tools_pull_command
+        case "mcp" if words[:1] == ["import"]:
+            from neurokit.mcp_import import run_mcp_import_command
 
-            return run_tools_pull_command(words, sys.stdout, sys.stderr)
+            return run_mcp_import_command(words[1:], sys.stdout, sys.stderr)
         case "mcp":
             from neurokit.mcp import run_mcp_command
 

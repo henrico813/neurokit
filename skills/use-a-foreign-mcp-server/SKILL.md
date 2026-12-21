@@ -1,6 +1,6 @@
 ---
 name: use-a-foreign-mcp-server
-description: Points a NeuroKit app at an MCP server someone else wrote, such as Playwright MCP, by vendoring its tool list with neurokit tools-pull, filling each mutating command's mcp block and adding a kind "mcp" app.toml entry. Use when the chat model should call another project's MCP tools nearly as that project made them. Not for commands that need their own rules, which wrap-neurokit-tool covers, or a tool's login, which keep-neurokit-secret covers.
+description: Points a NeuroKit app at an MCP server someone else wrote, such as Playwright MCP, by importing its tool list with neurokit mcp import, filling each mutating command's mcp block and adding a kind "mcp" app.toml entry. Use when the chat model should call another project's MCP tools nearly as that project made them. Not for commands that need their own rules, which wrap-neurokit-tool covers, or a tool's login, which keep-neurokit-secret covers.
 metadata:
   scope: extra
 ---
@@ -21,7 +21,7 @@ which `keep-neurokit-secret` covers.
 
 ## Inputs
 
-- The URL the pull can reach from the app folder, such as
+- The URL the import can reach from the app folder, such as
   `http://127.0.0.1:8931/mcp`.
 - The URL the gateway will reach the server at. In a container it
   differs from the first one, as the page's "Point app.toml at the
@@ -37,7 +37,7 @@ which `keep-neurokit-secret` covers.
    and when it does not" says. If any command needs a rule of your
    own, stop and write a Python tool with `wrap-neurokit-tool`
    instead.
-2. Run the pull, as "Vendor the tool list" says. Read every
+2. Run the import, as "Import the tool list" says. Read every
    command's title and description, as "What reaches the model"
    says, and delete the commands the people never need.
 3. Check each kept command's `readOnlyHint` and fill each kept
@@ -55,11 +55,11 @@ which `keep-neurokit-secret` covers.
 
 ## Drift
 
-When the server ships a rename or a schema change, pull again as
-"Vendor the tool list" says, which wipes your edits. Then repeat
-steps 2 and 3 for each command the pull added or brought back. A
-renamed command comes back under its new name, so copy the old
-name's edits to it.
+When the server ships a rename or a schema change, run the import
+again as "Import the tool list" says, which wipes your edits. Then
+repeat steps 2 and 3 for each command the import added or brought
+back. A renamed command comes back under its new name, so copy the
+old name's edits to it.
 
 ## References
 

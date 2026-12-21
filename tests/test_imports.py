@@ -62,7 +62,7 @@ ALLOWED = {
     "manifest": ("context",),
     "tool": (),
     "tools": ("cli.commands", "manifest", "tool"),
-    "tools_pull": ("cli.commands",),
+    "mcp_import": ("cli.commands",),
     "server": (),
     "server.audit": (),
     "server.limits": (),
@@ -149,7 +149,7 @@ INSIDE_FUNCTIONS = {
         "auth.place",
         "auth.revoke",
     ),
-    "cli.main": ("gateway.start", "init", "mcp", "tools", "tools_pull"),
+    "cli.main": ("gateway.start", "init", "mcp", "tools", "mcp_import"),
     "gateway.plugin_files": ("gateway.plugin",),
 }
 

@@ -20,7 +20,7 @@ only pages on example.com."
 Prompt: "Add the weather MCP server at http://127.0.0.1:8931/mcp
 to my app."
 
-- It vendors the list with `neurokit tools-pull` rather than
+- It imports the list with `neurokit mcp import` rather than
   writing schemas by hand.
 - It asks what the people need, or deletes the commands they do
   not need.
@@ -34,6 +34,6 @@ to my app."
 Prompt: "The weather server's new release renamed `get_today` to
 `today`. Fix my app."
 
-- It commits the edited tools file before it runs the pull again.
-- It reads the diff and restores the edits the pull wiped.
+- It commits the edited tools file before it runs the import again.
+- It reads the diff and restores the edits the import wiped.
 - It fills the `mcp` block of any added mutating command.

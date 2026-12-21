@@ -1,7 +1,7 @@
-"""Tests for ``neurokit tools-pull`` against the fake foreign server.
+"""Tests for ``neurokit mcp import`` against the fake foreign server.
 
 The server is tests/fake_foreign_server.py, and each test calls
-run_tools_pull_command as ``neurokit tools-pull`` does.
+run_mcp_import_command as ``neurokit mcp import`` does.
 """
 
 import json
@@ -16,7 +16,8 @@ import pytest
 
 from neurokit.app.config import ToolRef
 from neurokit.app.server_calls import load_server_tool
-from neurokit.tools_pull import run_tools_pull_command
+from neurokit.cli.main import main
+from neurokit.mcp_import import run_mcp_import_command
 
 FAKE = Path(__file__).parent / "fake_foreign_server.py"
 TOKEN = "test-token-not-a-secret"
@@ -61,8 +62,8 @@ def foreign_url(tmp_path):
         process.wait(10)
 
 
-class TestToolsPull:
-    """``neurokit tools-pull`` against a plain MCP server."""
+class TestMcpImport:
+    """``neurokit mcp import`` against a plain MCP server."""
 
     def test_written_file_loads_as_foreign_tool(self, foreign_url, tmp_path):
         """The written file lists every tool and loads as kind "mcp".
@@ -72,7 +73,7 @@ class TestToolsPull:
         """
         out = tmp_path / "fake.tools.json"
 
-        code = run_tools_pull_command(
+        code = run_mcp_import_command(
             [foreign_url, "--out", str(out)], sys.stdout, sys.stderr
         )
 
@@ -112,7 +113,7 @@ class TestToolsPull:
         """
         out = tmp_path / "fake.tools.json"
 
-        run_tools_pull_command(
+        run_mcp_import_command(
             [foreign_url, "--out", str(out)], sys.stdout, sys.stderr
         )
 
@@ -129,16 +130,16 @@ class TestToolsPull:
             "slow_note": False,
         }
 
-    def test_pull_names_each_unfilled_block(
+    def test_import_names_each_unfilled_block(
         self, foreign_url, tmp_path, capsys
     ):
-        """The pull prints every command whose policy still needs work.
+        """The import prints every command whose policy still needs work.
 
         An empty block answers "a change may have happened" forever;
         that is only honest if an author was told the block is empty.
         """
-        code = run_tools_pull_command(
-            [foreign_url, "--out", str(tmp_path / "pulled.tools.json")],
+        code = run_mcp_import_command(
+            [foreign_url, "--out", str(tmp_path / "imported.tools.json")],
             sys.stdout,
             sys.stderr,
         )
@@ -156,7 +157,7 @@ class TestToolsPull:
         """
         url = f"http://127.0.0.1:{_find_free_port()}/mcp"
 
-        code = run_tools_pull_command(
+        code = run_mcp_import_command(
             [url, "--out", str(tmp_path / "x.json")],
             sys.stdout,
             sys.stderr,
@@ -179,7 +180,20 @@ class TestToolsPull:
         )
 
         for words in cases:
-            code = run_tools_pull_command(words, sys.stdout, sys.stderr)
+            code = run_mcp_import_command(words, sys.stdout, sys.stderr)
             assert code == 2, words
 
-        assert "usage: neurokit tools-pull" in capsys.readouterr().err
+        assert "usage: neurokit mcp import" in capsys.readouterr().err
+
+    def test_main_routes_import_past_mcp_serve(self, foreign_url, tmp_path):
+        """``neurokit mcp import`` writes the file, not serve's usage.
+
+        ``neurokit mcp`` serves tool files, so a wrong route would send
+        the documented import command to the server's flag parser.
+        """
+        out = tmp_path / "fake.tools.json"
+
+        code = main(["mcp", "import", foreign_url, "--out", str(out)])
+
+        assert code == 0
+        assert out.exists()

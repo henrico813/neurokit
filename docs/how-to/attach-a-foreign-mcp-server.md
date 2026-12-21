@@ -10,23 +10,23 @@ Use this page when the server's tools should reach the model nearly as they are.
 
 When a command needs your own rules, such as refusing certain links or renumbering results, write a Python tool that calls the server itself, as [Write a Python tool](write-a-python-tool.md) shows, and give the model only your commands. A tools file can hold declarations; only code can hold rules.
 
-## Vendor the tool list
+## Import the tool list
 
-Start the server somewhere you can reach, then run the pull from your app's folder:
+Start the server somewhere you can reach, then run the import from your app's folder:
 
 ```sh
-neurokit tools-pull \
+neurokit mcp import \
   http://127.0.0.1:8931/mcp \
   --out playwright.tools.json
 ```
 
 When the server checks a bearer token, put the token in a variable and name it with `--token-env`, such as `--token-env BROWSER_MCP_TOKEN`.
 
-The pull makes one `tools/list` call and writes every tool with an empty `mcp` block. It prints each command whose block is still empty, because an empty block is a decision you have not made.
+The import makes one `tools/list` call and writes every tool with an empty `mcp` block. It prints each command whose block is still empty, because an empty block is a decision you have not made.
 
-Review the file before you commit it. A rename or a changed schema reaches your app only when you run the pull again and read the diff.
+Review the file before you commit it. A rename or a changed schema reaches your app only when you run the import again and read the diff.
 
-Running the pull again writes the whole file from scratch. Every `mcp` block comes back empty, every `readOnlyHint` comes back as the server gives it, and every command you removed comes back. Commit your edited file first, then pull, and restore your edits from the diff.
+Running the import again writes the whole file from scratch. Every `mcp` block comes back empty, every `readOnlyHint` comes back as the server gives it, and every command you removed comes back. Commit your edited file first, then run the import, and restore your edits from the diff.
 
 ## Declare what a refusal means
 
