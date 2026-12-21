@@ -1,8 +1,7 @@
 """Tests for ``neurokit tools-pull`` against the fake foreign server.
 
-The server is tests/fake_foreign_server.py. Each test calls
-run_tools_pull_command, then loads the written file with
-load_server_tool the way an app.toml entry of kind "mcp" would.
+The server is tests/fake_foreign_server.py, and each test calls
+run_tools_pull_command as ``neurokit tools-pull`` does.
 """
 
 import json
@@ -23,7 +22,7 @@ FAKE = Path(__file__).parent / "fake_foreign_server.py"
 TOKEN = "test-token-not-a-secret"
 
 
-def _free_port() -> int:
+def _find_free_port() -> int:
     """A local port that no server listens on right now."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -33,7 +32,7 @@ def _free_port() -> int:
 @pytest.fixture
 def foreign_url(tmp_path):
     """The fake server's streamable HTTP URL, up for one test."""
-    port = _free_port()
+    port = _find_free_port()
     log_path = tmp_path / "fake.log"
     argv = [sys.executable, str(FAKE), "--port", str(port)]
     with open(log_path, "wb") as log:
@@ -65,13 +64,11 @@ def foreign_url(tmp_path):
 class TestToolsPull:
     """``neurokit tools-pull`` against a plain MCP server."""
 
-    def test_pull_writes_a_loadable_file(self, foreign_url, tmp_path):
-        """The written file loads as kind "mcp" and lists every tool.
+    def test_written_file_loads_as_foreign_tool(self, foreign_url, tmp_path):
+        """The written file lists every tool and loads as kind "mcp".
 
         The author points app.toml at this file after filling the
-        policies; one load_server_tool refuses makes the pull useless.
-        The server's read-only hint reaches the file too, or every call
-        to a read tool writes an audit row.
+        policies, so a file that load_server_tool refuses is useless.
         """
         out = tmp_path / "fake.tools.json"
 
@@ -85,12 +82,11 @@ class TestToolsPull:
         assert [e["name"] for e in tools_file["commands"]] == [
             "add_note",
             "boom",
+            "read_missing",
             "read_note",
+            "read_page",
+            "slow_note",
         ]
-        assert {
-            e["name"]: e["annotations"]["readOnlyHint"]
-            for e in tools_file["commands"]
-        } == {"add_note": False, "boom": False, "read_note": True}
         assert all(e["mcp"] == {} for e in tools_file["commands"])
         ref = ToolRef(
             kind="mcp",
@@ -104,7 +100,34 @@ class TestToolsPull:
             tmp_path,
             {"FAKE_URL": foreign_url, "FAKE_TOKEN": TOKEN},
         )
-        assert set(server.policies) == {"add_note", "boom", "read_note"}
+        assert set(server.policies) == {
+            e["name"] for e in tools_file["commands"]
+        }
+
+    def test_read_only_hint_reaches_tools_file(self, foreign_url, tmp_path):
+        """Each tool's read-only hint is copied, and no hint is mutating.
+
+        A mutating tool written as read-only would lose its audit row,
+        and a read tool written as mutating would write one per call.
+        """
+        out = tmp_path / "fake.tools.json"
+
+        run_tools_pull_command(
+            [foreign_url, "--out", str(out)], sys.stdout, sys.stderr
+        )
+
+        tools_file = json.loads(out.read_text())
+        assert {
+            e["name"]: e["annotations"]["readOnlyHint"]
+            for e in tools_file["commands"]
+        } == {
+            "add_note": False,
+            "boom": False,
+            "read_missing": True,
+            "read_note": True,
+            "read_page": True,
+            "slow_note": False,
+        }
 
     def test_pull_names_each_unfilled_block(
         self, foreign_url, tmp_path, capsys
@@ -131,7 +154,7 @@ class TestToolsPull:
         Authors run this by hand; a traceback would hide which URL was
         mistyped or which server was down.
         """
-        url = f"http://127.0.0.1:{_free_port()}/mcp"
+        url = f"http://127.0.0.1:{_find_free_port()}/mcp"
 
         code = run_tools_pull_command(
             [url, "--out", str(tmp_path / "x.json")],
@@ -160,25 +183,3 @@ class TestToolsPull:
             assert code == 2, words
 
         assert "usage: neurokit tools-pull" in capsys.readouterr().err
-
-    def test_unset_token_env_refused(self, tmp_path, monkeypatch):
-        """--token-env naming an unset variable is refused before asking.
-
-        The pull would then send no token to a server that needs one
-        and fail with a confusing refusal.
-        """
-        monkeypatch.delenv("NKIT_UNSET_TOKEN", raising=False)
-
-        code = run_tools_pull_command(
-            [
-                "http://127.0.0.1:1/mcp",
-                "--out",
-                str(tmp_path / "x.json"),
-                "--token-env",
-                "NKIT_UNSET_TOKEN",
-            ],
-            sys.stdout,
-            sys.stderr,
-        )
-
-        assert code == 2

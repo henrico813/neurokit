@@ -231,6 +231,6 @@ def render_help() -> str:
                 lines.append("")
             lines.append(command.group)
             group = command.group
-        lines.append(f"  {command.name:<10}{command.summary}")
+        lines.append(f"  {command.name:<12}{command.summary}")
     lines.append(_HELP_TAIL)
     return "\n".join(lines)

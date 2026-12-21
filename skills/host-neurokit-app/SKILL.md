@@ -29,6 +29,9 @@ tool's login, which `keep-neurokit-secret` covers.
   first, with tools added later.
 - Each tool server's folder and token file, from
   `keep-neurokit-secret`, when a tool holds a secret.
+- Each foreign MCP server the app attaches, with its image and its
+  two variables, from `use-a-foreign-mcp-server`. Give it its own
+  service, as each tool server gets.
 - From the user: whether the bot is on Discord or Matrix, whether
   its bot account exists, and the model to use. Ask for these, since
   a wrong guess makes a bot that cannot start.

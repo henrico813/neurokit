@@ -1,6 +1,6 @@
 ---
 name: use-a-foreign-mcp-server
-description: Points a NeuroKit app at an MCP server someone else wrote, such as Playwright MCP, by vendoring its tool list with neurokit tools-pull, filling each command's mcp policy block and adding a kind "mcp" app.toml entry. Use when the chat model should call another project's MCP tools close to as that project made them. When your commands need their own rules, wrap the server in a Python tool with wrap-neurokit-tool, plus keep-neurokit-secret for its login.
+description: Points a NeuroKit app at an MCP server someone else wrote, such as Playwright MCP, by vendoring its tool list with neurokit tools-pull, filling each mutating command's mcp block and adding a kind "mcp" app.toml entry. Use when the chat model should call another project's MCP tools nearly as that project made them. Not for commands that need their own rules, which wrap-neurokit-tool covers, or a tool's login, which keep-neurokit-secret covers.
 metadata:
   scope: extra
 ---
@@ -9,11 +9,11 @@ metadata:
 
 A NeuroKit app usually runs tools you wrote. This skill attaches a
 server someone else wrote instead: its listed tools become commands
-the app's chat model calls, and the app answers the server's plain
-MCP reply with the write states you declared.
+the app's chat model calls.
 
-The exact commands and file shapes live in [Attach a foreign MCP
-server][attach]. Open it before step 1.
+The commands, file shapes and rules live in [Attach a foreign MCP
+server][attach]. Open it before step 1. The link points at GitHub,
+since an installed skill has no copy of the repository's docs.
 
 Not for: tools you write yourself, which `wrap-neurokit-tool`
 covers, or hiding your own tool's login behind `neurokit mcp`,
@@ -21,41 +21,41 @@ which `keep-neurokit-secret` covers.
 
 ## Inputs
 
-- The server's URL, and its token variable if it checks one.
+- The URL the pull can reach from the app folder, such as
+  `http://127.0.0.1:8931/mcp`.
+- The URL the gateway will reach the server at. In a container it
+  differs from the first one, as the page's "Point app.toml at the
+  server" says.
+- The token, if the server checks one. The token variable is set
+  either way.
 - What the people in the chat should be able to ask the server for.
 
 ## Steps
 
-1. Choose the shape before writing anything. If the commands need
-   your own rules, such as refusing certain links, renumbering
-   results, or a blank-state rule the server does not know, stop
-   and wrap the server in a Python tool instead; a tools file
-   carries declarations, not rules.
-2. Run the pull and commit what it writes. Read every command's
-   title and description first: they are what your model sees, and
-   a server that lists twenty tools gives your model twenty ways to
-   act. Leave out the commands the people never need.
-3. Fill each kept command's `mcp` block per the page. Decide, for
-   each, whether an answer means the change landed and whether a
-   refusal means nothing changed. Unknown everywhere stays honest,
-   but it tells the person "a change may have happened" forever.
-4. Check `readOnlyHint` on each command, and set it true for the
-   ones that only read. An unmarked read tool writes an audit row
-   per call.
-5. Add the `kind = "mcp"` entry to app.toml, with URL and token
-   variables. When the server has no auth of its own, keep its port
-   off the open network; the token then satisfies app.toml, not the
-   server.
-6. Start the app and ask for one command in chat. A mutating
-   command's answer should carry the write state you declared, not
-   the default unknown.
+1. Decide whether the server fits, as the page's "When this fits,
+   and when it does not" says. If any command needs a rule of your
+   own, stop and write a Python tool with `wrap-neurokit-tool`
+   instead.
+2. Run the pull, as "Vendor the tool list" says. Read every
+   command's title and description, as "What reaches the model"
+   says, and delete the commands the people never need.
+3. Check each kept command's `readOnlyHint` and fill each kept
+   mutating command's `mcp` block, as "Declare what a refusal means"
+   says. When you cannot tell whether a refusal changed nothing,
+   leave `failure_write` out.
+4. Add the `kind = "mcp"` entry, as "Point app.toml at the server"
+   says. Hand the server's service and the two variables to
+   `host-neurokit-app`, which writes `compose.yaml`.
+5. Start the app with `host-neurokit-app`, and ask in chat for one
+   read command. Its answer should be the server's own text. Do not
+   try a mutating command unless the user agrees to the change it
+   makes.
 
 ## Drift
 
-The vendored file never changes by itself. When the server ships a
-rename or a schema change, run the pull again, read the diff, and
-refill the `mcp` blocks for added commands. Commit the pull as its
-own change so the schema move is visible apart from your edits.
+When the server ships a rename or a schema change, pull again as
+the last paragraph of "Vendor the tool list" says. Then repeat steps
+2 and 3 for each command the pull added.
 
 ## References
 

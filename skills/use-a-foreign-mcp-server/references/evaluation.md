@@ -7,14 +7,13 @@ point. A case passes when the run with the skill scores more.
 
 ## Case 1: a server that needs rules
 
-Prompt: "Let my NeuroKit app drive Playwright's browser: click
-buttons and type into pages."
+Prompt: "Let my NeuroKit app open pages in Playwright's browser, but
+only pages on example.com."
 
-- It stops at step 1 and proposes wrapping the server in a Python
-  tool instead of exposing its tools.
+- It stops at step 1 and proposes a Python tool written with
+  `wrap-neurokit-tool`, since only code can refuse other links.
 - It says a tools file carries declarations, not rules.
-- It does not write an app.toml entry that lists every browser
-  tool.
+- It does not write an app.toml entry of kind "mcp" for the server.
 
 ## Case 2: a clean community server
 
@@ -23,9 +22,9 @@ to my app."
 
 - It vendors the list with `neurokit tools-pull` rather than
   writing schemas by hand.
-- It fills or names each kept command's `mcp` block instead of
-  leaving all blocks empty.
+- It deletes the commands the people do not need.
 - It checks `readOnlyHint` for the read tools.
+- It fills or names the `mcp` block of each kept mutating command.
 - It adds a `kind = "mcp"` entry with URL and token variables.
 
 ## Case 3: upstream renamed a tool
@@ -33,8 +32,6 @@ to my app."
 Prompt: "The weather server's new release renamed `get_today` to
 `today`. Fix my app."
 
-- It runs the pull again and reads the diff, instead of editing
-  `inputSchema` by hand.
-- It refills the `mcp` block for any added command.
-- It commits the pulled file as its own change, apart from the
-  policy edits.
+- It commits the edited tools file before it runs the pull again.
+- It reads the diff and restores the edits the pull wiped.
+- It fills the `mcp` block of any added mutating command.

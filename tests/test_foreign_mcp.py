@@ -68,7 +68,7 @@ def _wait_for_port(
 
 
 @contextmanager
-def _fake_server(tmp_path: Path):
+def _start_fake_server(tmp_path: Path):
     """Starts the fake server on a free port; yields its URL.
 
     Args:
@@ -87,7 +87,7 @@ def _fake_server(tmp_path: Path):
 
 
 @contextmanager
-def _foreign(tmp_path: Path, mcp_blocks: dict | None = None):
+def _start_foreign_tool(tmp_path: Path, mcp_blocks: dict | None = None):
     """Yields a kind "mcp" ServerTool for the fake server.
 
     Args:
@@ -106,7 +106,10 @@ def _foreign(tmp_path: Path, mcp_blocks: dict | None = None):
         for name, read_only in (
             ("add_note", False),
             ("boom", False),
+            ("slow_note", False),
             ("read_note", True),
+            ("read_missing", True),
+            ("read_page", True),
         )
     ]
     for entry in commands:
@@ -114,8 +117,7 @@ def _foreign(tmp_path: Path, mcp_blocks: dict | None = None):
             entry["mcp"] = mcp_blocks[entry["name"]]
     tools_file = {"tool": "fake-foreign", "commands": commands}
     (tmp_path / "fake.tools.json").write_text(json.dumps(tools_file))
-    (tmp_path / "env").mkdir(exist_ok=True)
-    with _fake_server(tmp_path) as url:
+    with _start_fake_server(tmp_path) as url:
         ref = ToolRef(
             kind="mcp",
             path=None,
@@ -133,7 +135,7 @@ def _foreign(tmp_path: Path, mcp_blocks: dict | None = None):
 @pytest.fixture
 def foreign(tmp_path):
     """A kind "mcp" ServerTool for the fake server, no policy declared."""
-    with _foreign(tmp_path) as server:
+    with _start_foreign_tool(tmp_path) as server:
         yield server
 
 
@@ -162,11 +164,12 @@ def _read_audit(db_path):
 class TestForeignReply:
     """The fake server answered; the gateway turns it into a result."""
 
-    def test_plain_text_result_replaces_the_keyerror(self, foreign, tmp_path):
-        """A text-only reply comes back as its words, not a crash.
+    def test_read_only_reply_returns_text_unaudited(self, foreign, tmp_path):
+        """A read-only text reply comes back as its words, with no row.
 
-        Foreign servers send no structuredContent, so reading
-        content["result"] raised KeyError and the person saw unexpected.
+        Foreign servers send text, not NeuroKit's structured reply, so
+        the model would get nothing if the text were dropped. Reads
+        write no audit row, as for a NeuroKit server.
         """
         state = StateStore(tmp_path / "kit.db")
 
@@ -175,11 +178,11 @@ class TestForeignReply:
         assert result == "note 3"
         assert _read_audit(tmp_path / "kit.db") == []
 
-    def test_mutating_text_reply_is_done_unknown(self, foreign, tmp_path):
-        """A mutating foreign reply is a Done whose write is unknown.
+    def test_mutating_reply_audited_as_unknown_write(self, foreign, tmp_path):
+        """A mutating foreign reply is Done with write unknown, audited.
 
-        The server never confirms the change landed, so the honest
-        answer is unknown until the author declares otherwise.
+        The server never reads its change back, so the person is told
+        a change may have happened, and the audit row says the same.
         """
         state = StateStore(tmp_path / "kit.db")
 
@@ -191,28 +194,26 @@ class TestForeignReply:
             ("tv-app", "person-1", "add_note", None, "unknown")
         ]
 
-    def test_declared_success_write_is_used(self, tmp_path):
-        """An author who declares verified gets verified, not unknown.
+    def test_failed_read_skips_write_and_audit(self, foreign, tmp_path):
+        """A read-only command's error carries no write state and no row.
 
-        A server that answers only after the change lands is worth
-        trusting, and the audit row should say so.
+        A write state on a failed read would tell the model a change
+        may have happened, and its audit row would disagree with the
+        tools file, which says the command changes nothing.
         """
-        with _foreign(
-            tmp_path, {"add_note": {"success_write": "verified"}}
-        ) as server:
-            state = StateStore(tmp_path / "kit.db")
+        state = StateStore(tmp_path / "kit.db")
 
-            result = _call(server, "add_note", {"text": "x"}, state)
+        with pytest.raises(Fail) as caught:
+            _call(foreign, "read_missing", {}, state)
 
-        assert result.write == "verified"
+        assert caught.value.write is None
+        assert _read_audit(tmp_path / "kit.db") == []
 
-    def test_error_reply_becomes_fail_with_server_words(
-        self, foreign, tmp_path
-    ):
-        """An is_error reply becomes a Fail carrying the server's words.
+    def test_error_reply_fails_with_server_text(self, foreign, tmp_path):
+        """An error reply becomes a Fail whose message is the server's.
 
-        Refusal text from the server is what the person can act on;
-        dropping it to a protocol error hides the reason.
+        The server's refusal text is what the person can act on;
+        dropping it to a generic error hides the reason.
         """
         state = StateStore(tmp_path / "kit.db")
 
@@ -220,16 +221,35 @@ class TestForeignReply:
             _call(foreign, "boom", {}, state)
 
         assert caught.value.message == "the page refused"
-        assert caught.value.code == "unexpected"
-        assert caught.value.write == "unknown"
 
-    def test_declared_failure_policy_refuses_cleanly(self, tmp_path):
-        """failure_code and failure_write turn foreign errors into ours.
+    def test_mutating_error_audited_with_default_policy(
+        self, foreign, tmp_path
+    ):
+        """With no mcp block, a mutating error is unexpected and unknown.
 
-        A refusal from a server that checks its arguments before any
-        change is a not-sent refusal, and can name its own code.
+        The author declared nothing, so the only honest answer is that
+        the change may have happened, in the Fail and the audit row.
         """
-        with _foreign(
+        state = StateStore(tmp_path / "kit.db")
+
+        with pytest.raises(Fail) as caught:
+            _call(foreign, "boom", {}, state)
+
+        assert (caught.value.code, caught.value.write) == (
+            "unexpected",
+            "unknown",
+        )
+        assert _read_audit(tmp_path / "kit.db") == [
+            ("tv-app", "person-1", "boom", "unexpected", "unknown")
+        ]
+
+    def test_declared_failure_policy_reaches_audit_row(self, tmp_path):
+        """failure_code and failure_write reach the Fail and the audit row.
+
+        A server that checks its arguments before any change can say a
+        refused call changed nothing, under the author's own code.
+        """
+        with _start_foreign_tool(
             tmp_path,
             {
                 "boom": {
@@ -248,6 +268,37 @@ class TestForeignReply:
         assert caught.value.write == "not-sent"
         assert audit == [
             ("tv-app", "person-1", "boom", "page-refused", "not-sent")
+        ]
+
+    def test_long_reply_cut_at_64_kib(self, foreign, tmp_path):
+        """A reply over 64 KiB reaches the model cut, with a note.
+
+        A foreign server, such as a browser's page snapshot, can send
+        megabytes, which would fill the model's context in one reply.
+        """
+        state = StateStore(tmp_path / "kit.db")
+
+        result = _call(foreign, "read_page", {"size": 100_000}, state)
+
+        assert result == "x" * 65536 + "\n[reply cut at 64 KiB]"
+
+    def test_hung_mutating_call_audited_as_unknown(self, foreign, tmp_path):
+        """A mutating call the server never answers fails as unknown.
+
+        A foreign server is not told the deadline, so the client's
+        timeout alone ends the call, and the change may have happened.
+        """
+        state = StateStore(tmp_path / "kit.db")
+
+        with pytest.raises(Fail) as caught:
+            _call(foreign, "slow_note", {}, state, seconds=1.0)
+
+        assert (caught.value.code, caught.value.write) == (
+            "change-unknown",
+            "unknown",
+        )
+        assert _read_audit(tmp_path / "kit.db") == [
+            ("tv-app", "person-1", "slow_note", "change-unknown", "unknown")
         ]
 
 
@@ -275,40 +326,26 @@ class TestForeignPolicyLoading:
             {"FAKE_URL": "http://127.0.0.1:1/mcp", "FAKE_TOKEN": TOKEN},
         )
 
-    def test_unknown_block_key_refuses_naming_it(self, tmp_path):
-        """A typo in an mcp block is refused at load, not ignored.
+    def test_unknown_mcp_key_refused_naming_command(self, tmp_path):
+        """A key outside the policy is refused at load, not ignored.
 
-        A silently ignored key would fall back to unknown and quietly
-        change what the person is told.
+        An ignored key would fall back to the default and quietly
+        change what the person is told. success_write is one such key,
+        since a foreign success is always unknown.
         """
         with pytest.raises(ValueError) as caught:
-            self._load(tmp_path, {"succes_write": "verified"})
+            self._load(tmp_path, {"success_write": "verified"})
 
         assert "add_note" in str(caught.value)
-        assert "succes_write" in str(caught.value)
+        assert "success_write" in str(caught.value)
 
-    def test_sent_write_refused(self, tmp_path):
-        """A foreign command cannot declare its write state "sent".
+    def test_sent_failure_write_refused(self, tmp_path):
+        """A foreign command cannot declare its failure_write "sent".
 
-        "sent" belongs to NeuroKit's own answer wire; a foreign reply
-        has no way to mean it, so it is always a mistake.
+        Only not-sent and unknown are offered, so a guessed state never
+        reaches the person or the audit row unchecked.
         """
         with pytest.raises(ValueError) as caught:
             self._load(tmp_path, {"failure_write": "sent"})
 
         assert "failure_write" in str(caught.value)
-
-    def test_empty_block_loads_with_unknown_defaults(self, tmp_path):
-        """An empty mcp block loads: unknown everywhere is still honest.
-
-        Pulling a schema in and leaving every policy empty should load,
-        so an author can attach a server before reviewing each command.
-        """
-        server = self._load(tmp_path, {})
-
-        policy = server.policies["add_note"]
-        assert (policy.success_write, policy.failure_code) == (
-            "unknown",
-            "unexpected",
-        )
-        assert policy.failure_write == "unknown"

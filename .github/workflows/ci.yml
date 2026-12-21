@@ -54,7 +54,8 @@ jobs:
       - run: sh tests/tag-version/run.sh
 
   # The Hermes image pins fastmcp 4.1.1 and mcp 2.0.0, below the mcp
-  # extra's range, so this job installs those and runs the MCP server test.
+  # extra's range, so this job installs those and runs the MCP server and
+  # foreign server tests.
   fastmcp-4-1:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -72,7 +73,7 @@ jobs:
           uv run --isolated --no-project --python 3.12
           --with . --with fastmcp==4.1.1 --with mcp==2.0.0
           --with pydantic==2.14.4 --with pytest==9.1.1
-          pytest tests/test_mcp_command.py
+          pytest tests/test_mcp_command.py tests/test_foreign_mcp.py
 
   # Tags v<version> from pyproject.toml when origin has no such tag.
   tag:

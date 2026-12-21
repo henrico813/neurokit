@@ -8,6 +8,7 @@ Run: python tests/fake_foreign_server.py --port <n>
 """
 
 import argparse
+import asyncio
 
 from fastmcp import FastMCP
 from fastmcp.tools import ToolResult
@@ -18,7 +19,8 @@ def build_server() -> FastMCP:
     """Returns the server holding the tools the foreign tests call.
 
     Returns:
-        The FastMCP server, with read_note, add_note and boom.
+        The FastMCP server, with read_note, read_missing, read_page,
+        add_note, boom and slow_note.
     """
     server = FastMCP("fake-foreign")
 
@@ -29,9 +31,22 @@ def build_server() -> FastMCP:
             content=[TextContent(type="text", text=f"note {index}")]
         )
 
+    @server.tool(annotations={"read_only_hint": True})
+    def read_missing() -> ToolResult:
+        """Fail a read with error text, as a server does for a lost page."""
+        return ToolResult(
+            content=[TextContent(type="text", text="no such note")],
+            is_error=True,
+        )
+
+    @server.tool(annotations={"read_only_hint": True})
+    def read_page(size: int) -> ToolResult:
+        """Answer with size letters x, as a large page snapshot would."""
+        return ToolResult(content=[TextContent(type="text", text="x" * size)])
+
     @server.tool
     def add_note(text: str) -> ToolResult:
-        """Answer with text only; the change itself is a kept flag."""
+        """Answer with text only, changing nothing."""
         return ToolResult(
             content=[TextContent(type="text", text=f"kept {text}")]
         )
@@ -43,6 +58,12 @@ def build_server() -> FastMCP:
             content=[TextContent(type="text", text="the page refused")],
             is_error=True,
         )
+
+    @server.tool
+    async def slow_note() -> ToolResult:
+        """Never answer in time, as a hung server does."""
+        await asyncio.sleep(60)
+        return ToolResult(content=[TextContent(type="text", text="late")])
 
     return server
 

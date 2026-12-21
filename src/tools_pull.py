@@ -1,8 +1,10 @@
-"""Vendors a foreign MCP server's tool list into a NeuroKit tools file.
+"""Copies a foreign MCP server's tool list into a NeuroKit tools file.
 
 The author runs this against a running foreign server, commits the
 file it writes, and fills each command's ``mcp`` policy block before
-app.toml points at the server. Read ``run_tools_pull_command`` first.
+app.toml points at the server. Each run writes the whole file again,
+so edits to an earlier copy are lost. Read ``run_tools_pull_command``
+first.
 """
 
 import asyncio
@@ -12,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
 
+import httpx2
 from fastmcp import Client
 from fastmcp.client.auth import BearerAuth
 from mcp.shared.exceptions import MCPError
@@ -20,6 +23,9 @@ from neurokit.cli.commands import TOOLS_PULL_USAGE
 
 # Seconds the pull waits for the server to open and to list its tools.
 _PULL_TIMEOUT = 15
+# What the fastmcp client raises when the server cannot be reached,
+# refuses the token or drops the call. httpx2 is fastmcp's HTTP library.
+_PULL_ERRORS = (OSError, RuntimeError, ValueError, MCPError, httpx2.HTTPError)
 
 
 def run_tools_pull_command(
@@ -39,8 +45,9 @@ def run_tools_pull_command(
         stderr: Where usage mistakes and unfilled commands are printed.
 
     Returns:
-        0 when the file is written, 1 when the server cannot be reached
-        or the file cannot be written, and 2 for a usage mistake.
+        0 when the file is written; 1 when the server cannot be reached,
+        lists no tools, or the file cannot be written; 2 for a usage
+        mistake or an unset ``--token-env`` variable.
     """
     if list(args) in (["-h"], ["--help"]):
         print(TOOLS_PULL_USAGE, file=stdout)
@@ -60,7 +67,7 @@ def run_tools_pull_command(
             return 2
     try:
         tools_file = _pull_tools_file(urls[0], token, tool_name)
-    except (OSError, RuntimeError, ValueError, MCPError) as error:
+    except _PULL_ERRORS as error:
         print(f"neurokit tools-pull: {urls[0]}: {error}", file=stderr)
         return 1
     try:
@@ -139,11 +146,15 @@ def _pull_tools_file(url: str, token: str, name: str | None) -> dict:
     Raises:
         ValueError: The server listed no tools. The client's own
             failures, such as an unreachable URL or a refused token,
-            raise OSError, RuntimeError, MCPError or ValueError here
-            too; the caller catches all four.
+            raise one of ``_PULL_ERRORS``, which the caller catches.
     """
 
     async def fetch() -> tuple[list, str | None]:
+        """Asks the server for its tools in one session.
+
+        Returns:
+            The listed tools, and the server's own name or None.
+        """
         auth = BearerAuth(token) if token else None
         async with Client(
             url, auth=auth, timeout=_PULL_TIMEOUT, init_timeout=_PULL_TIMEOUT
@@ -158,12 +169,13 @@ def _pull_tools_file(url: str, token: str, name: str | None) -> dict:
     return {
         "tool": name or server_name or url,
         "commands": [
-            _entry(tool) for tool in sorted(tools, key=lambda t: t.name)
+            _build_tools_entry(tool)
+            for tool in sorted(tools, key=lambda t: t.name)
         ],
     }
 
 
-def _entry(tool: object) -> dict:
+def _build_tools_entry(tool: object) -> dict:
     """Returns the starting tools file entry for one MCP tool.
 
     Args:
@@ -177,9 +189,8 @@ def _entry(tool: object) -> dict:
     annotations = getattr(tool, "annotations", None)
     hints = annotations.model_dump(exclude_none=True) if annotations else {}
     # The mcp SDK v2 names this hint read_only_hint, and the older SDK
-    # named it readOnlyHint. No hint from the server reads as
-    # mutating: the safer guess, since an unrecorded change loses its
-    # audit row.
+    # named it readOnlyHint. No hint reads as mutating, since a change
+    # marked read-only loses its audit row.
     read_only = hints.get("read_only_hint", hints.get("readOnlyHint", False))
     return {
         "name": tool.name,

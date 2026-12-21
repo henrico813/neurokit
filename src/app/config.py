@@ -238,9 +238,10 @@ class ToolRef(_StrictModel):
     ``path`` is an in-process tool's module file. Both are relative to the
     app folder, such as ``../sample_tools/notes.py``. A tool behind an MCP
     server has no ``path``; its two fields name the variables holding the
-    server's URL and token. ``kind`` says whose server it is:
-    ``"neurokit"``, which answers in the NeuroKit reply, or ``"mcp"``, a
-    foreign server that answers in plain MCP. It only fits a server entry.
+    server's URL and token. ``kind`` says how the tool answers:
+    ``"neurokit"``, the default, for a tool built on NeuroKit, or
+    ``"mcp"``, for a foreign server that answers in plain MCP. Kind
+    ``"mcp"`` needs the two server fields.
     """
 
     kind: Literal["neurokit", "mcp"] = "neurokit"
@@ -251,7 +252,7 @@ class ToolRef(_StrictModel):
 
     @model_validator(mode="after")
     def refuse_mixed_tool_kinds(self) -> "ToolRef":
-        """Refuses an entry that mixes kinds, or sets half a server pair.
+        """Refuses an entry that is not one of in-process or on a server.
 
         Pydantic runs it after all fields are set, so both server fields
         and kind are visible.
@@ -260,8 +261,9 @@ class ToolRef(_StrictModel):
             The entry itself, when it is valid.
 
         Raises:
-            ValueError: When the entry mixes the two kinds, sets half a
-                server pair, or sets kind "mcp" on an in-process tool.
+            ValueError: When the entry sets neither a path nor both server
+                fields, sets a path with a server field, or sets kind
+                "mcp" with a path.
         """
         server_envs = (self.server_url_env, self.server_token_env)
         in_process = self.path is not None and server_envs == (None, None)
