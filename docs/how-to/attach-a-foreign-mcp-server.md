@@ -30,14 +30,16 @@ Running the pull again writes the whole file from scratch. Every `mcp` block com
 
 ## Declare what a refusal means
 
-Each mutating command's `mcp` block answers the questions the server cannot. A block looks like this:
+Each mutating command's `mcp` block answers the questions the server cannot. A block for Playwright MCP's `browser_navigate` looks like this:
 
 ```json
 "mcp": {
   "failure_code": "browser-refused",
-  "failure_write": "not-sent"
+  "failure_write": "unknown"
 }
 ```
+
+The block says `unknown` because Playwright refuses a bad link only after the browser has tried to open it.
 
 - `failure_code`: the code your app shows when the server refuses. Name it for the reason the person should see.
 - `failure_write`: after a refusal, say `not-sent` only when the server checks its arguments before it changes anything. When you cannot tell, say `unknown`, since callers retry a `not-sent` change, and a wrong one can repeat it, such as a second delete.
