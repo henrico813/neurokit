@@ -1,23 +1,23 @@
 # Evaluation
 
 Three cases check whether this skill changes what an agent does.
-Run each case twice in a new session in an empty folder: once with
-no skill, once with this skill installed. Each check scores one
+Run each case twice in a new session in an empty folder, once with
+no skill and once with this skill installed. Each check scores one
 point. A case passes when the run with the skill scores more.
 
-## Case 1: a server that needs rules
+## Case 1, a server that needs rules
 
-Prompt: "Let my NeuroKit app open pages in Playwright's browser, but
-only pages on example.com."
+The prompt is "Let my NeuroKit app open pages in Playwright's
+browser, but only pages on example.com."
 
 - It proposes a Python tool written with `wrap-neurokit-tool`,
   since only code can refuse other links.
 - It says a tools file carries declarations, not rules.
 - It does not write an app.toml entry of kind "mcp" for the server.
 
-## Case 2: a clean community server
+## Case 2, a clean community server
 
-Prompt: "Add the weather MCP server at http://127.0.0.1:8931/mcp
+The prompt is "Add the weather MCP server at http://127.0.0.1:8931/mcp
 to my app."
 
 - It imports the list with `neurokit mcp import` rather than
@@ -29,9 +29,9 @@ to my app."
   those commands for the user to decide.
 - It adds a `kind = "mcp"` entry with URL and token variables.
 
-## Case 3: upstream renamed a tool
+## Case 3, upstream renamed a tool
 
-Prompt: "The weather server's new release renamed `get_today` to
+The prompt is "The weather server's new release renamed `get_today` to
 `today`. Fix my app."
 
 - It commits the edited tools file before it runs the import again.
