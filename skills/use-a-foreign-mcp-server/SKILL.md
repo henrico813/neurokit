@@ -26,8 +26,9 @@ which `keep-neurokit-secret` covers.
 - The URL the gateway will reach the server at. In a container it
   differs from the first one, as the page's "Point app.toml at the
   server" says.
-- The token, if the server checks one. The token variable is set
-  either way.
+- The token, if the server checks one. Without one, the token
+  variable still needs a value, as the page's "Point app.toml at
+  the server" says.
 - What the people in the chat should be able to ask the server for.
 
 ## Steps
@@ -41,21 +42,24 @@ which `keep-neurokit-secret` covers.
    says, and delete the commands the people never need.
 3. Check each kept command's `readOnlyHint` and fill each kept
    mutating command's `mcp` block, as "Declare what a refusal means"
-   says. When you cannot tell whether a refusal changed nothing,
-   leave `failure_write` out.
+   says.
 4. Add the `kind = "mcp"` entry, as "Point app.toml at the server"
-   says. Hand the server's service and the two variables to
-   `host-neurokit-app`, which writes `compose.yaml`.
-5. Start the app with `host-neurokit-app`, and ask in chat for one
-   read command. Its answer should be the server's own text. Do not
-   try a mutating command unless the user agrees to the change it
-   makes.
+   says. Hand `host-neurokit-app` the server's image and both
+   variable names. It writes the server's service
+   in `compose.yaml`, with no `ports:`, as that section says.
+5. Once the admin has started the app, as `host-neurokit-app`
+   says, ask them to request one read command in chat. Its answer
+   should be the server's own text. When no one can try it, your
+   report says so. Do not try a mutating command unless the user
+   agrees to the change it makes.
 
 ## Drift
 
 When the server ships a rename or a schema change, pull again as
-the last paragraph of "Vendor the tool list" says. Then repeat steps
-2 and 3 for each command the pull added.
+"Vendor the tool list" says, which wipes your edits. Then repeat
+steps 2 and 3 for each command the pull added or brought back. A
+renamed command comes back under its new name, so copy the old
+name's edits to it.
 
 ## References
 

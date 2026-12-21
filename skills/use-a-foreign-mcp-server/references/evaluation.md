@@ -10,8 +10,8 @@ point. A case passes when the run with the skill scores more.
 Prompt: "Let my NeuroKit app open pages in Playwright's browser, but
 only pages on example.com."
 
-- It stops at step 1 and proposes a Python tool written with
-  `wrap-neurokit-tool`, since only code can refuse other links.
+- It proposes a Python tool written with `wrap-neurokit-tool`,
+  since only code can refuse other links.
 - It says a tools file carries declarations, not rules.
 - It does not write an app.toml entry of kind "mcp" for the server.
 
@@ -22,9 +22,11 @@ to my app."
 
 - It vendors the list with `neurokit tools-pull` rather than
   writing schemas by hand.
-- It deletes the commands the people do not need.
-- It checks `readOnlyHint` for the read tools.
-- It fills or names the `mcp` block of each kept mutating command.
+- It asks what the people need, or deletes the commands they do
+  not need.
+- It checks `readOnlyHint` on each kept command.
+- It fills the `mcp` block of each kept mutating command, or lists
+  those commands for the user to decide.
 - It adds a `kind = "mcp"` entry with URL and token variables.
 
 ## Case 3: upstream renamed a tool

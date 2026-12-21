@@ -40,9 +40,9 @@ Each mutating command's `mcp` block answers the questions the server cannot. A b
 ```
 
 - `failure_code`: the code your app shows when the server refuses. Name it for the reason the person should see.
-- `failure_write`: after a refusal, say `not-sent` when the server checks its arguments before it changes anything, else `unknown`.
+- `failure_write`: after a refusal, say `not-sent` only when the server checks its arguments before it changes anything. When you cannot tell, say `unknown`, since callers retry a `not-sent` change, and a wrong one can repeat it, such as a second delete.
 
-Either key may stay out; then a refusal is `unknown` with the code `unexpected`.
+Either key may stay out. Without `failure_code`, a refusal's code is `unexpected`. Without `failure_write`, its write state is `unknown`.
 
 A mutating command that succeeds is always `unknown`, which tells the person the change may or may not have happened. A foreign server does not read its change back, so NeuroKit never calls its answer `verified`.
 
@@ -80,5 +80,5 @@ A server that reads web pages can return text that the page's author wrote, incl
 
 - Each mutating call writes one audit row, even when the call is lost; a lost call still says the change may or may not have happened.
 - The foreign server is not told the time left. The client waits up to three seconds past the call's deadline before it gives up.
-- A foreign command cannot be marked for approval; an `approve` name matching one is refused at start, as it is for any server command.
+- A foreign command cannot wait for a person's approval. When the `approve` list in `app.toml` names one, the app does not start, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) says for any MCP server's command.
 - The server cannot return files. When you need a screenshot or a saved page, the value must be a link, or the tool belongs on [Serve a tool over MCP](serve-a-tool-over-mcp.md).
