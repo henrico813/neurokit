@@ -2,7 +2,7 @@
 
 ## Overview
 
-This page imports an MCP server that someone else wrote into a NeuroKit app, such as Playwright MCP or a community server for a home automation hub. The server's tools become commands your chat model can call, with no tool code of your own.
+This page shows how to import an MCP server that someone else wrote into a NeuroKit app, such as Playwright MCP or a community server for a home automation hub. The server's tools become commands your chat model can call, with no tool code of your own.
 
 The server answers in plain MCP. It sends text for a result and an error flag for a refusal, but no write state and no error code. So you keep a copy of its tool list in your app and declare what a refusal means.
 
@@ -12,7 +12,7 @@ Import a server when its tools should reach the model nearly as they are. A tool
 
 When a command needs your own rules, such as refusing certain links or renumbering results, write a Python tool that calls the server itself, as [Write a Python tool](write-a-python-tool.md) shows. Then give the model only your commands.
 
-The server cannot return files. When you need a screenshot or a saved page, the value must be a link, or the tool belongs on [Serve a tool over MCP](serve-a-tool-over-mcp.md).
+The server cannot return files. When a command should give a screenshot or a saved page, it must return a link to the file. Otherwise write the tool yourself and serve it as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows.
 
 ## Procedure
 
@@ -32,7 +32,9 @@ The import makes one `tools/list` call and writes every tool with an empty `mcp`
 
 Review the file before you commit it. A rename or a changed schema reaches your app only when you run the import again and read the diff.
 
-Running the import again writes the whole file from scratch. Every `mcp` block comes back empty, every `readOnlyHint` comes back as the server gives it, and every command you removed comes back. Commit your edited file first, then run the import, and restore your edits from the diff.
+Running the import again writes the whole file from scratch. Every `mcp` block comes back empty, every `readOnlyHint` comes back as the server gives it, and every command you removed comes back.
+
+Commit your edited file first, then run the import, and restore your edits from the diff. A renamed command comes back under its new name, so copy the old name's edits to it.
 
 ### Declare what a refusal means
 
@@ -96,4 +98,4 @@ A server that reads web pages can return text that the page's author wrote, incl
 
 ## Conclusion
 
-The app now offers the server's commands to the model, with the declarations you committed. When the server ships a rename or a schema change, run the import again as "Import the tool list" says, and redo your edits for each command it changed.
+The app now offers the server's commands to the model, as your committed tools file declares them. When the server ships a rename or a schema change, run the import again as "Import the tool list" says.

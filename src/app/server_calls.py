@@ -2,10 +2,10 @@
 
 The server runs in its own container and holds the tool's secret; see
 ``neurokit mcp``. Read ``load_server_tool`` first, then
-``call_server_command``. An app.toml entry whose kind is "mcp" names a
-imported server, which answers in plain MCP; ``_convert_imported_reply``
-turns such a reply into a NeuroKit one, with the tools file's declared
-failure policy.
+``call_server_command``. An app.toml entry whose kind is "mcp" names
+an imported server, which answers in plain MCP;
+``_convert_imported_reply`` turns such a reply into a NeuroKit one, with
+the tools file's declared failure policy.
 """
 
 import json

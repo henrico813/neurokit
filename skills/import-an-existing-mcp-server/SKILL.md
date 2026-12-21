@@ -30,6 +30,8 @@ or hiding your own tool's login behind `neurokit mcp`, which
 - The token, if the server checks one. Without one, the token
   variable still needs a value, as the page's "Point app.toml at
   the server" says.
+- The server's image, which `host-neurokit-app` runs as its own
+  compose service.
 - What the people in the chat should be able to ask the server for.
 
 ## Steps
@@ -44,22 +46,22 @@ or hiding your own tool's login behind `neurokit mcp`, which
    mutating command's `mcp` block, as "Declare what a refusal means"
    says.
 4. Add the `kind = "mcp"` entry, as "Point app.toml at the server"
-   says. Hand `host-neurokit-app` the server's image and both
-   variable names. It writes the server's service
-   in `compose.yaml`, with no `ports:`, as that section says.
-5. Once the admin has started the app, as `host-neurokit-app`
-   says, ask them to request one read command in chat. Its answer
-   should be the server's own text. When no one can try it, your
+   says. Hand `host-neurokit-app` the server's image and the names
+   of the URL and token variables. It writes the server's service in
+   `compose.yaml`, with no `ports:`, as the page's "Point app.toml at
+   the server" says.
+5. Once the app's admin has started the app, as `host-neurokit-app`
+   says, ask the admin to request one read command in chat. The
+   answer should be the server's own text. When no one can try it, your
    report says so. Do not try a mutating command unless the user
    agrees to the change it makes.
 
 ## Drift
 
 When the server ships a rename or a schema change, run the import
-again as "Import the tool list" says, which wipes your edits. Then
-repeat steps 2 and 3 for each command the import added or brought
-back. A renamed command comes back under its new name, so copy the
-old name's edits to it.
+again as "Import the tool list" says. That section also says how to
+keep your edits. Then repeat steps 2 and 3 for each command the
+import added or brought back.
 
 ## References
 

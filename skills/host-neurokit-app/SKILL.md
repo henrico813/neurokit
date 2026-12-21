@@ -29,10 +29,10 @@ tool's login, which `keep-neurokit-secret` covers.
   first, with tools added later.
 - Each tool server's folder and token file, from
   `keep-neurokit-secret`, when a tool holds a secret.
-- Each existing MCP server the app imports, from
-  `import-an-existing-mcp-server`. It is another project's MCP
-  server, which the app calls with no tool code of its own. It comes
-  with its image and the names of its URL and token variables.
+- Each MCP server the app imports from another project. The app
+  calls its commands with no tool code of its own. The skill
+  `import-an-existing-mcp-server` hands over the server's image and
+  the names of its URL and token variables.
 - From the user: whether the bot is on Discord or Matrix, whether
   its bot account exists, and the model to use. Ask for these, since
   a wrong guess makes a bot that cannot start.
