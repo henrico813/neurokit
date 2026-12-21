@@ -2,7 +2,10 @@
 
 The server runs in its own container and holds the tool's secret; see
 ``neurokit mcp``. Read ``load_server_tool`` first, then
-``call_server_command``.
+``call_server_command``. An app.toml entry whose kind is "mcp" names
+an imported server, which answers in plain MCP;
+``_convert_imported_reply`` turns such a reply into a NeuroKit one, with
+the tools file's declared failure policy.
 """
 
 import json
@@ -27,6 +30,29 @@ DEADLINE_META_KEY = "neurokit/deadline_ms"
 # What fastmcp's client raises when the server cannot be reached, refuses
 # the token, or drops the call. httpx2 is fastmcp's HTTP library.
 _CALL_ERRORS = (MCPError, RuntimeError, httpx2.HTTPError)
+# The write states an imported command may declare for a failed call. A
+# successful imported call is always unknown, since no reply reads the
+# change back.
+_IMPORTED_FAILURE_WRITES = {NOT_SENT, UNKNOWN}
+# The most reply text, in UTF-8 bytes, that reaches the model. It matches
+# the output limit of ``neurokit mcp``.
+_MAX_REPLY_BYTES = 64 * 1024
+_CUT_NOTE = "\n[reply cut at 64 KiB]"
+
+
+@dataclass(frozen=True)
+class ImportedCommandPolicy:
+    """What to say about one command on an imported MCP server.
+
+    The tools file's ``mcp`` block declares it, because an imported server
+    answers without NeuroKit's error code and write state.
+    ``failure_code`` and ``failure_write`` are the code and write state
+    for an error reply to a mutating command. Left out, they are
+    ``unexpected`` and ``unknown``.
+    """
+
+    failure_code: str = "unexpected"
+    failure_write: str = UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -35,13 +61,17 @@ class ServerTool:
 
     ``tool`` is the tools file's tool name, which keys install.toml's
     ``tool_output_dirs``. ``commands`` maps each command's name to its
-    tools file entry.
+    tools file entry. ``kind`` is app.toml's: "neurokit" or "mcp".
+    ``policies`` maps each command of an imported tool to its declared
+    reply policy, and is empty for a neurokit tool.
     """
 
     url: str
     token: str = field(repr=False)
     tool: str
     commands: Mapping[str, dict]
+    kind: str = "neurokit"
+    policies: Mapping[str, ImportedCommandPolicy] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -101,11 +131,61 @@ def load_server_tool(
         values.append(value)
     tools_file = json.loads((app_dir / ref.tools_file).read_text())
     commands = {entry["name"]: entry for entry in tools_file["commands"]}
+    policies = (
+        {
+            name: _read_imported_policy(name, entry)
+            for name, entry in commands.items()
+        }
+        if ref.kind == "mcp"
+        else {}
+    )
     return ServerTool(
         url=values[0],
         token=values[1],
         tool=tools_file["tool"],
         commands=commands,
+        kind=ref.kind,
+        policies=policies,
+    )
+
+
+def _read_imported_policy(
+    command: str, entry: Mapping[str, object]
+) -> ImportedCommandPolicy:
+    """Returns the declared failure policy for one imported command.
+
+    Args:
+        command: The command name, for the refusal message.
+        entry: The command's entry in the vendored tools file, whose
+            optional ``mcp`` block declares the policy.
+
+    Returns:
+        The ImportedCommandPolicy from the block, with the defaults for any key
+        the author left out.
+
+    Raises:
+        ValueError: The block is not an object, names a key other than
+            ``failure_code`` and ``failure_write``, gives a write state
+            other than not-sent or unknown, or gives a code that is not
+            a string. The message names the command and the key.
+    """
+    block = entry.get("mcp", {})
+    if not isinstance(block, dict):
+        raise ValueError(f"{command}: mcp must be an object, not {block!r}")
+    allowed = {"failure_code", "failure_write"}
+    unknown = sorted(set(block) - allowed)
+    if unknown:
+        raise ValueError(f"{command}: mcp has no {unknown[0]}")
+    write = block.get("failure_write", UNKNOWN)
+    if write not in _IMPORTED_FAILURE_WRITES:
+        raise ValueError(
+            f"{command}: mcp failure_write is {write!r};"
+            f" it is one of {', '.join(sorted(_IMPORTED_FAILURE_WRITES))}"
+        )
+    if not isinstance(block.get("failure_code", ""), str):
+        raise ValueError(f"{command}: mcp failure_code must be a string")
+    return ImportedCommandPolicy(
+        **{key: block[key] for key in allowed if key in block}
     )
 
 
@@ -184,11 +264,12 @@ async def _send_call(
     *,
     mutating: bool,
 ) -> object:
-    """Sends one call with ctx and the time left in its meta.
+    """Sends one call; a NeuroKit server also gets ctx and the time left.
 
     A mutating call stopped before it was sent says write not-sent. A
     call lost after it was sent is change-unknown when mutating, since
-    its handler may have run.
+    its handler may have run. An imported server gets neither meta key;
+    its timeout still bounds the call.
 
     Args:
         command: The tools file name of the command, such as add_note.
@@ -230,10 +311,16 @@ async def _send_call(
             result = await client.call_tool(
                 command,
                 dict(args),
-                meta={
-                    REQUEST_META_KEY: asdict(ctx),
-                    DEADLINE_META_KEY: int(left * 1000),
-                },
+                # An imported server does not read the NeuroKit meta keys,
+                # so only a NeuroKit server gets them.
+                meta=(
+                    None
+                    if tool.kind == "mcp"
+                    else {
+                        REQUEST_META_KEY: asdict(ctx),
+                        DEADLINE_META_KEY: int(left * 1000),
+                    }
+                ),
                 # The server's handler may take GRACE_SECONDS past the
                 # deadline to stop.
                 timeout=left + GRACE_SECONDS + 1,
@@ -254,6 +341,12 @@ async def _send_call(
                 write=UNKNOWN,
             ) from None
         raise Fail("unexpected", "The tool's server did not answer.") from None
+    if tool.kind == "mcp":
+        return _convert_imported_reply(
+            result,
+            mutating,
+            tool.policies.get(command, ImportedCommandPolicy()),
+        )
     content = result.structured_content or {}
     if result.is_error:
         if mutating and "code" not in content:
@@ -272,3 +365,67 @@ async def _send_call(
     if "write" in content:
         return Done(content["result"], write=content["write"])
     return content["result"]
+
+
+def _convert_imported_reply(
+    result: object, mutating: bool, policy: ImportedCommandPolicy
+) -> object:
+    """Returns the NeuroKit result for one imported server's reply.
+
+    An imported reply carries no write state and no NeuroKit error code,
+    so the reply's words become the result or the Fail message. A
+    mutating command's success comes back as Done with write unknown,
+    and its error takes the declared policy. A read-only command's
+    error carries no write state, so it writes no audit row.
+
+    Args:
+        result: The fastmcp call result, error or not.
+        mutating: True when the tools file marks the command mutating.
+        policy: The command's declared ImportedCommandPolicy.
+
+    Returns:
+        The reply's text, or Done with write unknown when the command
+        mutates.
+
+    Raises:
+        Fail: The server replied with an error. For a mutating command
+            its code and write state come from the policy; for a
+            read-only one the code does and the write state is None.
+    """
+    text = _read_reply_text(result)
+    if result.is_error:
+        write = policy.failure_write if mutating else None
+        raise Fail(policy.failure_code, text, write=write)
+    if mutating:
+        return Done(text, write=UNKNOWN)
+    return text
+
+
+def _read_reply_text(result: object) -> str:
+    """Returns one reply's words, structured first, then text parts.
+
+    Text over 64 KiB is cut and ends with a note saying so, since the
+    server is not ours and the text goes to the model as it is.
+
+    Args:
+        result: The fastmcp call result to read.
+
+    Returns:
+        The reply's structured result as text, joined text content
+        parts, or empty text when the server sent none.
+    """
+    content = result.structured_content or {}
+    if "result" in content:
+        payload = content["result"]
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+    else:
+        text = "\n".join(
+            part.text
+            for part in result.content
+            if getattr(part, "type", "") == "text"
+        )
+    data = text.encode()
+    if len(data) <= _MAX_REPLY_BYTES:
+        return text
+    kept = data[:_MAX_REPLY_BYTES].decode(errors="ignore")
+    return kept + _CUT_NOTE

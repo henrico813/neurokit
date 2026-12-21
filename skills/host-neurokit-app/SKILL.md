@@ -29,6 +29,10 @@ tool's login, which `keep-neurokit-secret` covers.
   first, with tools added later.
 - Each tool server's folder and token file, from
   `keep-neurokit-secret`, when a tool holds a secret.
+- Each MCP server the app imports from another project. The app
+  calls its commands with no tool code of its own. The skill
+  `import-an-existing-mcp-server` hands over the server's image and
+  the names of its URL and token variables.
 - From the user: whether the bot is on Discord or Matrix, whether
   its bot account exists, and the model to use. Ask for these, since
   a wrong guess makes a bot that cannot start.
@@ -84,6 +88,10 @@ The exact files live in
      variable unset.
    - A tool with a folder of login files mounts it only in its
      server's service, as `keep-neurokit-secret` says.
+   - Give each imported MCP server its own service from its image,
+     with no `ports:`. Its URL and token variables go in the
+     gateway's `environment`, since the gateway makes each call, as
+     [How to import an existing MCP server][import-mcp] says.
    - For a Matrix bot, change the files as
      [Run an app on Matrix][run-an-app-on-matrix] shows.
 2. Write `.env.example` with empty values, and add `.env` to
@@ -140,6 +148,7 @@ The exact files live in
 - [references/evaluation.md](references/evaluation.md): read only
   when testing or revising this skill.
 
+[import-mcp]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/import-an-existing-mcp-server.md
 [check-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/check-an-app.md
 [look-after-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/look-after-an-app.md
 [run-an-app-on-matrix]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/run-an-app-on-matrix.md

@@ -271,6 +271,46 @@ channels = [{ a = 1 }]
         )
         assert str(refused.value) == message
 
+    def test_tool_entry_with_kind_mcp_loads(self, tmp_path):
+        """A server entry with kind "mcp" loads, marking it imported.
+
+        An imported MCP server answers in plain MCP, so the gateway must
+        know the entry is imported before it reads any reply.
+        """
+        path = tmp_path / "app.toml"
+        path.write_text(
+            _SAMPLE_APP_TOML.read_text().replace(
+                'path = "../sample_tools/notes.py"',
+                'kind = "mcp"\nserver_url_env = "NOTES_URL"\n'
+                'server_token_env = "NOTES_TOKEN"',
+            )
+        )
+
+        app = load_app_config(path)
+
+        assert app.tools[0].kind == "mcp"
+
+    def test_kind_mcp_with_path_refused(self, tmp_path):
+        """Kind "mcp" on an in-process tool is refused at load.
+
+        Kind "mcp" means an imported server reached by URL, and an
+        in-process tool has no server, so the mark is a mistake.
+        """
+        path = tmp_path / "app.toml"
+        path.write_text(
+            _SAMPLE_APP_TOML.read_text().replace(
+                'path = "../sample_tools/notes.py"',
+                'kind = "mcp"\npath = "../sample_tools/notes.py"',
+            )
+        )
+
+        with pytest.raises(ConfigError) as refused:
+            load_app_config(path)
+
+        assert str(refused.value) == (
+            f'{path}: tools.0: kind = "mcp" needs server fields, not path'
+        )
+
     def test_loaders_return_every_field_of_file(self, tmp_path):
         """Each loader returns every field of a full file, paths resolved.
 
