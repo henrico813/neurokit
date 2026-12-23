@@ -41,6 +41,10 @@ _FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 # The model reads the instructions on every turn, so each byte costs
 # tokens on every message.
 _MAX_INSTRUCTIONS_BYTES = 8 * 1024
+# Hermes ends a chat turn after this long with no activity, its
+# HERMES_AGENT_TIMEOUT default. A longer call could end there with no
+# error from NeuroKit.
+_MAX_CALL_SECONDS = 30 * 60
 
 
 def run_gateway_start(
@@ -120,6 +124,7 @@ def _check_app(app_dir: Path, install_path: Path | None) -> _CheckReport:
         app_dir, app, install_path, install
     )
     refusals += _find_call_limit_problems(app_dir, app, install_path, install)
+    refusals += _find_long_call_limits(install_path, install)
     warnings = []
     size = len(app.instructions.encode())
     if size > _MAX_INSTRUCTIONS_BYTES:
@@ -403,8 +408,8 @@ def _find_call_limit_problems(
 
     A misspelt name would leave the real tool at the 120-second default.
     An in-process tool's name is refused too, since only a call to an MCP
-    server has this limit. A tools file that cannot be read ends the check
-    with no lines, since start refuses that file by name.
+    server has this limit. When a tools file cannot be read, this returns
+    no lines, since start refuses that file by name.
 
     Args:
         app_dir: The app folder that each tools file path is relative to.
@@ -429,6 +434,32 @@ def _find_call_limit_problems(
         f"{install_path}: tool_call_seconds: {name} is not a tool on the "
         "app's MCP servers, so its limit is unused"
         for name in unknown
+    ]
+
+
+def _find_long_call_limits(
+    install_path: Path, install: InstallConfig
+) -> list[str]:
+    """Returns a refusal for each tool_call_seconds limit over 30 minutes.
+
+    Hermes can end a chat turn at 30 minutes, and the person would then
+    get no error from NeuroKit.
+
+    Args:
+        install_path: The install.toml path, named in each line.
+        install: The parsed install.toml.
+
+    Returns:
+        One refusal line per limit over _MAX_CALL_SECONDS, or an empty
+        list.
+    """
+    return [
+        f"{install_path}: tool_call_seconds: {name} is {seconds} seconds, "
+        f"over the {_MAX_CALL_SECONDS}-second limit; Hermes can end a chat "
+        f"turn after {_MAX_CALL_SECONDS // 60} minutes, so a longer call "
+        "can fail with no error"
+        for name, seconds in sorted(install.tool_call_seconds.items())
+        if seconds > _MAX_CALL_SECONDS
     ]
 
 

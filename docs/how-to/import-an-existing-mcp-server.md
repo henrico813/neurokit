@@ -82,7 +82,7 @@ The gateway sends the token as a bearer token on every call. It refuses to load 
 
 A server with no auth trusts anyone who reaches it, so the network is its only boundary. Leave out `ports:` in its service, so only containers on the same compose network reach it.
 
-The server is not told how much time the call has left. NeuroKit waits up to three seconds past the call's deadline before it gives up.
+The server is not told how much time the call has left. NeuroKit waits up to three seconds past the call's deadline before it gives up. The deadline is 120 seconds, unless `[tool_call_seconds]` in `install.toml` names the tool, as [How a call travels](serve-a-tool-over-mcp.md#how-a-call-travels) shows.
 
 An imported command cannot wait for a person's approval. When the `approve` list in `app.toml` names one, the app does not start, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) says for any MCP server's command.
 
