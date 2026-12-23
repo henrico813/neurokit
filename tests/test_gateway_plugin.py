@@ -649,12 +649,12 @@ class TestServerCommands:
     def test_server_call_stops_at_time_limit(
         self, tv_app, tmp_path, monkeypatch
     ):
-        """A server call gets no more time than the plugin's limit.
+        """A server call gets no more time than the plugin's default limit.
 
         Without the limit a hung server would hold the chat turn open.
         The limit is set to 0 here, so the call stops before it is sent.
         """
-        monkeypatch.setattr(plugin_module, "_SERVER_CALL_SECONDS", 0)
+        monkeypatch.setattr(plugin_module, "_DEFAULT_CALL_SECONDS", 0)
         context = _register(tmp_path, tv_app)
         _send(context, _FRIEND)
 
@@ -662,6 +662,26 @@ class TestServerCommands:
 
         assert late["code"] == "deadline-exceeded"
         assert late["write"] == "not-sent"
+
+    def test_tool_call_seconds_replaces_default_limit(
+        self, tv_app, tmp_path, monkeypatch
+    ):
+        """A tool named in tool_call_seconds gets its own limit.
+
+        A long job needs more than the default 120 seconds. The default is
+        0 here, so the call runs only when the tool's own limit is used.
+        """
+        monkeypatch.setattr(plugin_module, "_DEFAULT_CALL_SECONDS", 0)
+        install = _INSTALL + "\n[tool_call_seconds]\ntv = 30\n"
+        context = _register(tmp_path, tv_app, install)
+        _send(context, _FRIEND)
+
+        opened = _call(context, "open_link", {"link": "https://example.com"})
+
+        assert opened == {
+            "result": {"opened": "https://example.com"},
+            "write": "verified",
+        }
 
 
 class TestReturnedFiles:

@@ -55,6 +55,35 @@ token_env = "{token_env}"
     return install
 
 
+def _write_server_app(folder: Path, monkeypatch, *tools: str) -> Path:
+    """Writes an app whose named sample tools each run on an MCP server.
+
+    Args:
+        folder: The folder that gets the new ``app`` folder.
+        monkeypatch: Sets the server's URL and token variables.
+        tools: Sample tool names, such as ``fetch``.
+
+    Returns:
+        The app folder, with app.toml and one tools file per tool.
+    """
+    monkeypatch.setenv("SAMPLE_SERVER_URL", "http://tool-server:8000/mcp")
+    monkeypatch.setenv("SAMPLE_SERVER_TOKEN", "server-token")
+    app_dir = folder / "app"
+    app_dir.mkdir()
+    app_toml = 'format = 1\nname = "server-app"\ninstructions = "Pages."\n'
+    for name in tools:
+        module = _SAMPLE_APP.parent / "sample_tools" / f"{name}.py"
+        tools_file = build_tools_file(load_tool(module))
+        (app_dir / f"{name}.tools.json").write_text(json.dumps(tools_file))
+        app_toml += (
+            '\n[[tools]]\nserver_url_env = "SAMPLE_SERVER_URL"\n'
+            'server_token_env = "SAMPLE_SERVER_TOKEN"\n'
+            f'tools_file = "{name}.tools.json"\n'
+        )
+    (app_dir / "app.toml").write_text(app_toml)
+    return app_dir
+
+
 def _run_check(app_dir: Path, install: Path, capsys) -> tuple[int, str, str]:
     """Runs neurokit gateway start; returns code, stdout and stderr.
 
@@ -227,19 +256,7 @@ class TestAppCheck:
         Without one the gateway cannot find the tool's files, so each
         file it returns would fail in chat instead of at setup.
         """
-        monkeypatch.setenv("FETCH_SERVER_URL", "http://fetch-server:8000/mcp")
-        monkeypatch.setenv("FETCH_SERVER_TOKEN", "fetch-token")
-        fetch = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
-        app_dir = tmp_path / "app"
-        app_dir.mkdir()
-        tools_file = build_tools_file(load_tool(fetch))
-        (app_dir / "fetch.tools.json").write_text(json.dumps(tools_file))
-        (app_dir / "app.toml").write_text(
-            'format = 1\nname = "fetch-app"\ninstructions = "Pages."\n\n'
-            '[[tools]]\nserver_url_env = "FETCH_SERVER_URL"\n'
-            'server_token_env = "FETCH_SERVER_TOKEN"\n'
-            'tools_file = "fetch.tools.json"\n'
-        )
+        app_dir = _write_server_app(tmp_path, monkeypatch, "fetch")
         install = _write_install(tmp_path)
 
         code, out, err = _run_check(app_dir, install, capsys)
@@ -249,6 +266,76 @@ class TestAppCheck:
             f"neurokit gateway start: {install}: tool_output_dirs: fetch"
             " returns files but has no output folder, so its files cannot"
             " reach the chat\n"
+        )
+
+    def test_check_refuses_misspelt_call_limit_tool(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A tool_call_seconds name with no server tool is refused by name.
+
+        A misspelt name would leave the real tool at 120 seconds, and the
+        admin would learn it only when a long call fails in chat. The
+        right name beside it is not refused.
+        """
+        app_dir = _write_server_app(tmp_path, monkeypatch, "fetch")
+        install = _write_install(tmp_path)
+        with install.open("a") as file:
+            file.write(
+                '\n[tool_output_dirs]\nfetch = "out"\n'
+                "\n[tool_call_seconds]\nfetch = 600\nfecth = 600\n"
+            )
+
+        code, out, err = _run_check(app_dir, install, capsys)
+
+        assert code == 1
+        assert err == (
+            f"neurokit gateway start: {install}: tool_call_seconds: fecth is"
+            " not a tool on the app's MCP servers, so its limit is unused\n"
+        )
+
+    def test_check_refuses_in_process_tool_limit(self, tmp_path, capsys):
+        """A tool_call_seconds name of an in-process tool is refused by name.
+
+        Only a call to an MCP server has this limit, so the entry would
+        change nothing while the admin believes the tool has longer.
+        """
+        install = _write_install(tmp_path)
+        with install.open("a") as file:
+            file.write("\n[tool_call_seconds]\nnotes = 600\n")
+
+        code, out, err = _run_check(_SAMPLE_APP, install, capsys)
+
+        assert code == 1
+        assert err == (
+            f"neurokit gateway start: {install}: tool_call_seconds: notes is"
+            " not a tool on the app's MCP servers, so its limit is unused\n"
+        )
+
+    def test_check_refuses_call_limit_over_maximum(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A tool_call_seconds limit over 1800 seconds is refused, with why.
+
+        Hermes can end a chat turn after 30 minutes, so a longer call
+        could fail in chat with no error from NeuroKit. The limit of
+        exactly 1800 beside it is not refused.
+        """
+        app_dir = _write_server_app(tmp_path, monkeypatch, "fetch", "notes")
+        install = _write_install(tmp_path)
+        with install.open("a") as file:
+            file.write(
+                '\n[tool_output_dirs]\nfetch = "out"\n'
+                "\n[tool_call_seconds]\nfetch = 1800\nnotes = 1801\n"
+            )
+
+        code, out, err = _run_check(app_dir, install, capsys)
+
+        assert code == 1
+        assert err == (
+            f"neurokit gateway start: {install}: tool_call_seconds: notes is"
+            " 1801 seconds, over the 1800-second limit; Hermes can end a"
+            " chat turn after 30 minutes, so a longer call can fail with no"
+            " error\n"
         )
 
     @pytest.mark.parametrize(

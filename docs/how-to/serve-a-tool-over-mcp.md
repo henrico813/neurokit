@@ -10,7 +10,20 @@ The tool's author writes the tool and its tools file. The admin builds the serve
 
 The app reads the tool's commands from its tools file, so it needs no running server to start. With each call it sends the person, the app and the time left. It writes an audit row with the person for each call that changes something.
 
-Each call gets at most 120 seconds. The server stops a call sooner when the command's own `deadline_ms` is shorter.
+By default each call gets at most 120 seconds. The server stops a call sooner when the command's own `deadline_ms` is shorter.
+
+To give one tool's calls longer, such as a command that runs for minutes, name the tool and its limit in seconds in `install.toml`:
+
+```toml
+[tool_call_seconds]
+tv = 600
+```
+
+- The key is the tool's name, the `tool` field of its tools file. For a tool you write, that is the first argument of its `Tool`. Every other tool keeps 120 seconds.
+- The server still stops a call at the command's own `deadline_ms`, so a command that runs for minutes needs a `deadline_ms` that long too.
+- `neurokit gateway start` refuses a name that is not a tool on one of the app's MCP servers, with a line such as `install.toml: tool_call_seconds: fecth is not a tool on the app's MCP servers, so its limit is unused`.
+- A limit can be at most 1800 seconds. Hermes ends a chat turn after 30 minutes with no activity, so a longer call could fail with no error from NeuroKit.
+- `neurokit gateway start` refuses a larger limit, with a line such as `install.toml: tool_call_seconds: tv is 3600 seconds, over the 1800-second limit; Hermes can end a chat turn after 30 minutes, so a longer call can fail with no error`.
 
 ## Write the tool
 

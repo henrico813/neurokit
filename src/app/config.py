@@ -17,6 +17,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PositiveInt,
     ValidationError,
     ValidationInfo,
     field_validator,
@@ -351,6 +352,9 @@ class InstallConfig(_StrictModel):
     # Tools whose returned files the gateway deletes an hour after they
     # come back. It deletes no other tool's files.
     delete_files_from: _TomlSet = frozenset()
+    # A tool's name, its tools file's "tool", to the most seconds one
+    # call to its MCP server may take. Other tools get the plugin's 120.
+    tool_call_seconds: Mapping[str, PositiveInt] = {}
 
     @field_validator("model_env")
     @classmethod
