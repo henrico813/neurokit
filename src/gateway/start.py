@@ -119,6 +119,7 @@ def _check_app(app_dir: Path, install_path: Path | None) -> _CheckReport:
     refusals += _find_output_folder_problems(
         app_dir, app, install_path, install
     )
+    refusals += _find_call_limit_problems(app_dir, app, install_path, install)
     warnings = []
     size = len(app.instructions.encode())
     if size > _MAX_INSTRUCTIONS_BYTES:
@@ -393,6 +394,42 @@ def _find_output_folder_problems(
                 "has no output folder, so its files cannot reach the chat"
             )
     return problems
+
+
+def _find_call_limit_problems(
+    app_dir: Path, app: AppConfig, install_path: Path, install: InstallConfig
+) -> list[str]:
+    """Returns a refusal for each tool_call_seconds name with no server tool.
+
+    A misspelt name would leave the real tool at the 120-second default.
+    An in-process tool's name is refused too, since only a call to an MCP
+    server has this limit. A tools file that cannot be read ends the check
+    with no lines, since start refuses that file by name.
+
+    Args:
+        app_dir: The app folder that each tools file path is relative to.
+        app: The parsed app.toml.
+        install_path: The install.toml path, named in each line.
+        install: The parsed install.toml.
+
+    Returns:
+        One refusal line per unknown name, or an empty list.
+    """
+    server_tools = set()
+    for tool in app.tools:
+        if tool.path is not None:
+            continue
+        try:
+            tools_file = json.loads((app_dir / tool.tools_file).read_text())
+            server_tools.add(tools_file["tool"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+    unknown = sorted(install.tool_call_seconds.keys() - server_tools)
+    return [
+        f"{install_path}: tool_call_seconds: {name} is not a tool on the "
+        "app's MCP servers, so its limit is unused"
+        for name in unknown
+    ]
 
 
 def _move_gateway_log(log: Path) -> None:

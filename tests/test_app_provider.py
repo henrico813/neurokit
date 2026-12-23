@@ -251,6 +251,43 @@ class TestAppCheck:
             " reach the chat\n"
         )
 
+    def test_check_refuses_misspelt_call_limit_tool(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        """A tool_call_seconds name with no server tool is refused by name.
+
+        A misspelt name would leave the real tool at 120 seconds, and the
+        admin would learn it only when a long call fails in chat. The
+        right name beside it is not refused.
+        """
+        monkeypatch.setenv("FETCH_SERVER_URL", "http://fetch-server:8000/mcp")
+        monkeypatch.setenv("FETCH_SERVER_TOKEN", "fetch-token")
+        fetch = _SAMPLE_APP.parent / "sample_tools" / "fetch.py"
+        app_dir = tmp_path / "app"
+        app_dir.mkdir()
+        tools_file = build_tools_file(load_tool(fetch))
+        (app_dir / "fetch.tools.json").write_text(json.dumps(tools_file))
+        (app_dir / "app.toml").write_text(
+            'format = 1\nname = "fetch-app"\ninstructions = "Pages."\n\n'
+            '[[tools]]\nserver_url_env = "FETCH_SERVER_URL"\n'
+            'server_token_env = "FETCH_SERVER_TOKEN"\n'
+            'tools_file = "fetch.tools.json"\n'
+        )
+        install = _write_install(tmp_path)
+        with install.open("a") as file:
+            file.write(
+                '\n[tool_output_dirs]\nfetch = "out"\n'
+                "\n[tool_call_seconds]\nfetch = 600\nfecth = 600\n"
+            )
+
+        code, out, err = _run_check(app_dir, install, capsys)
+
+        assert code == 1
+        assert err == (
+            f"neurokit gateway start: {install}: tool_call_seconds: fecth is"
+            " not a tool on the app's MCP servers, so its limit is unused\n"
+        )
+
     @pytest.mark.parametrize(
         "value",
         [pytest.param(None, id="unset"), pytest.param("", id="empty")],

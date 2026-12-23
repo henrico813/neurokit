@@ -57,9 +57,10 @@ _UNCHECKED = {
     "write": NOT_SENT,
 }
 _DESCRIPTION = re.compile(r"^description:(.*)$", re.MULTILINE)
-# The most a call to an MCP server may take. The server stops it sooner
-# when the command's own deadline_ms is shorter.
-_SERVER_CALL_SECONDS = 120
+# The most a call to an MCP server may take, unless install.toml's
+# tool_call_seconds names the tool. The server stops it sooner when the
+# command's own deadline_ms is shorter.
+_DEFAULT_CALL_SECONDS = 120
 # Returns the coroutine that runs one checked call for the request.
 _SendCall = Callable[[dict, Request, CallRecord], Coroutine[Any, Any, object]]
 
@@ -123,6 +124,9 @@ def register_app(ctx: object, settings_path: Path) -> None:
                 state=state,
                 output_dir=install.tool_output_dirs.get(server_tool.tool),
                 delete_files=server_tool.tool in install.delete_files_from,
+                call_seconds=install.tool_call_seconds.get(
+                    server_tool.tool, _DEFAULT_CALL_SECONDS
+                ),
                 turns=served.turns,
             )
         ctx.register_tool(
@@ -257,13 +261,14 @@ async def _send_to_server(
     state: StateStore,
     output_dir: Path | None,
     delete_files: bool,
+    call_seconds: int,
     turns: TurnStore,
 ) -> object:
     """Runs the call on the command's MCP server, audited in state.
 
     No server command is marked, so the record's choice goes unused. The
-    call gets at most ``_SERVER_CALL_SECONDS``. Returned files are queued
-    for the reply of the record's session.
+    call gets at most call_seconds. Returned files are queued for the
+    reply of the record's session.
 
     Args:
         command: The name of the command to run.
@@ -277,6 +282,8 @@ async def _send_to_server(
             None when install.toml names none.
         delete_files: True when install.toml deletes this tool's files,
             so the sweep deletes each one an hour after it comes back.
+        call_seconds: The most seconds the call may take, from the tool's
+            tool_call_seconds entry or _DEFAULT_CALL_SECONDS.
         turns: The turn store that queues the reply lines.
 
     Returns:
@@ -292,7 +299,7 @@ async def _send_to_server(
         args,
         request,
         tool=tool,
-        deadline=time.monotonic() + _SERVER_CALL_SECONDS,
+        deadline=time.monotonic() + call_seconds,
         state=state,
     )
     if not isinstance(result, FilesReply):
