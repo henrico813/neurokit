@@ -13,13 +13,14 @@ import signal
 import tempfile
 import threading
 import time
+import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from neurokit.server.audit import JsonLog, Level
 
-# After SIGTERM at the deadline, the handler has this long to exit
-# before SIGKILL.
+# After SIGTERM at the deadline or a stop, the handler has this long
+# to exit before SIGKILL.
 GRACE_SECONDS = 2.0
 # A process that left the group can hold a pipe open for as long as it
 # lives, so reading stops this long after the group is killed.
@@ -33,7 +34,7 @@ _READ_BYTES = 65536
 
 
 class StopSignal(threading.Event):
-    """An Event that also wakes a poll, so a server can stop its runners.
+    """An Event that also wakes a poll, so a cancelled call stops its runner.
 
     ``set`` also writes one byte to a pipe, and ``read_fd`` is the
     pipe's read end, which is never drained. A runner waiting in poll
@@ -43,19 +44,21 @@ class StopSignal(threading.Event):
     def __init__(self) -> None:
         """Opens the pipe, with a non-blocking write end.
 
-        A server makes one StopSignal for each run; ``neurokit mcp`` makes
-        none. Runners poll its read_fd, so a stop wakes them at once.
+        ``neurokit mcp`` makes one for each call. The pipe closes once
+        nothing holds the StopSignal.
         """
         super().__init__()
         self.read_fd, self._write_fd = os.pipe()
         os.set_blocking(self._write_fd, False)
         self._wrote = False
+        weakref.finalize(self, os.close, self.read_fd)
+        weakref.finalize(self, os.close, self._write_fd)
 
     def set(self) -> None:
         """Sets the event and writes the byte, once.
 
-        A server's signal handler calls this on SIGTERM or SIGINT. A later
-        call sets the event again but writes no second byte.
+        ``neurokit mcp`` calls this when the client cancels the call.
+        Setting it again writes no second byte.
         """
         if not self._wrote:
             self._wrote = True

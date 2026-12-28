@@ -49,7 +49,7 @@ from neurokit.server.routes import (
     generate_request_id,
     refuse_before_run,
 )
-from neurokit.server.runner import Process, run_handler
+from neurokit.server.runner import Process, StopSignal, run_handler
 from neurokit.tool import Tool
 from neurokit.tools import _RefusalError, load_tool
 
@@ -291,8 +291,9 @@ class _ServedTool(McpTool):
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         """Runs one call and returns its result or its refusal.
 
-        The handler runs in a thread, so a cancelled call still holds its
-        slots until the handler exits or its deadline kills it.
+        When the client cancels the call, a call still waiting for slots
+        never starts its handler, and a running handler gets SIGTERM. The
+        call holds its slots until that handler exits.
 
         Args:
             arguments: The call's arguments from the MCP client.
@@ -300,6 +301,9 @@ class _ServedTool(McpTool):
         Returns:
             The result, with any files, or an error result that holds the
             refusal.
+
+        Raises:
+            asyncio.CancelledError: When the client cancels the call.
         """
         ctx = get_context()
         meta = ctx.request_context.meta if ctx.request_context else None
@@ -342,17 +346,24 @@ class _ServedTool(McpTool):
                 "way_in": request.way_in,
                 "output_dir": output_dir,
             }
+            stop = StopSignal()
             # One thread waits and runs, so a cancelled call cannot free
             # the slots while its handler still runs.
-            reply, files = await asyncio.to_thread(
-                _run_handler_in_slots,
-                job,
-                limits,
-                self._file,
-                log,
-                call,
-                request_dir,
-            )
+            try:
+                reply, files = await asyncio.to_thread(
+                    _run_handler_in_slots,
+                    job,
+                    limits,
+                    self._file,
+                    log,
+                    call,
+                    request_dir,
+                    stop,
+                )
+            except asyncio.CancelledError:
+                stop.set()
+                log.write_entry(Level.INFO, "call cancelled")
+                raise
         log.write_entry(Level.INFO, "call", code=reply.code, write=reply.write)
         return _to_tool_result(reply, files)
 
@@ -388,14 +399,16 @@ def _run_handler_in_slots(
     log: JsonLog,
     call: dict,
     request_dir: Path | None,
+    stop: StopSignal,
 ) -> tuple[CallerReply, list[dict]]:
     """Waits for slots, runs the handler and returns its reply and files.
 
     The slots are freed only after ``run_handler`` has killed the
-    handler's group. A deadline that passes first refuses the call. The
-    call's folder is made before the handler runs, and removed again when
-    no file goes out, even after an error, so a failed call leaves
-    nothing behind.
+    handler's group. A deadline that passes while the call waits for
+    slots refuses it, and so does a stop that comes before the handler is
+    spawned. A later stop sends the handler SIGTERM. The call's folder is
+    made before the handler runs, and removed again when no file goes out,
+    even after an error, so a failed call leaves nothing behind.
 
     Args:
         job: The call to run, with its stdin and deadline.
@@ -406,6 +419,8 @@ def _run_handler_in_slots(
             NEUROKIT_CALL.
         request_dir: The folder to make for this call's files, or None
             for a command that returns none.
+        stop: Set when the call is cancelled. It ends the wait for slots,
+            and sends a running handler SIGTERM.
 
     Returns:
         The reply to send to the caller, and the entry of each file it
@@ -415,10 +430,18 @@ def _run_handler_in_slots(
     wait = served.slots.acquire_slots(
         count,
         job.deadline,
-        is_stopped=lambda: False,
+        is_stopped=stop.is_set,
         is_client_gone=lambda: False,
     )
+    cancelled_after_wait = wait is SlotWait.TAKEN and stop.is_set()
+    if cancelled_after_wait:
+        # A cancel can land just after the slots are taken. Give them back,
+        # so the call gets the refusal below and its handler never starts.
+        served.slots.release_slots(count)
+        wait = SlotWait.CANCELLED
     if wait is not SlotWait.TAKEN:
+        # A cancelled call gets this refusal too, and no one reads it, since
+        # run has already re-raised the cancel.
         reply = refuse_before_run(
             limits,
             "deadline-exceeded",
@@ -453,6 +476,7 @@ def _run_handler_in_slots(
                     stdin=job.stdin,
                     max_answer_bytes=job.max_response_bytes,
                     deadline=job.deadline,
+                    stop=stop,
                 )
             )
         finally:

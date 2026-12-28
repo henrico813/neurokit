@@ -5,6 +5,7 @@ cap.
 """
 
 import errno
+import gc
 import io
 import json
 import os
@@ -13,7 +14,7 @@ import time
 from pathlib import Path
 
 from neurokit.server.audit import JsonLog
-from neurokit.server.runner import Process, run_handler
+from neurokit.server.runner import Process, StopSignal, run_handler
 
 MAX_ANSWER_BYTES = 100
 
@@ -260,3 +261,23 @@ class TestRunHandler:
             for entry in log_entries(text, "handler_output")
         ]
         assert logged == [("stdout", "x" * 4096), ("stderr", "second")]
+
+
+class TestStopSignal:
+    """The StopSignal that ``neurokit mcp`` makes for each call."""
+
+    def test_pipe_closes_once_signal_is_dropped(self):
+        """Dropping a StopSignal closes both ends of its pipe.
+
+        ``neurokit mcp`` makes one for each call, so a pipe left open
+        would use up the server's file descriptors after enough calls.
+        """
+        # Collect now, so no collection closes another test's leaked
+        # file between the two snapshots.
+        gc.collect()
+        open_before = set(os.listdir("/proc/self/fd"))
+        stop = StopSignal()
+
+        del stop
+
+        assert set(os.listdir("/proc/self/fd")) == open_before
