@@ -98,9 +98,11 @@ def save_note(name: Name, text: Text) -> Done:
 
 The command's name is the function's name with `_` changed to `-`, so `save_note` is `save-note`. `Fail` takes a [shared code](../../README.md#python-tools), such as `verification-failed`, or one listed in the command's `errors`. Any other exception is a crash, which the caller gets as `unexpected`, or `change-unknown` for a mutating command.
 
-A command with `mutating=True` changes something outside the tool, so it must say how far its change got. Return `Done(..., write=VERIFIED)` only after you read the change back, and `write=NOT_SENT` only when nothing was sent. When a change may have happened, never say `NOT_SENT`, because callers treat it as safe to retry.
+A command with `mutating=True` changes something outside the tool, or changes a person's data in tool state (not a preview draft). Return `Done(..., write=VERIFIED)` once you read the change back from an outside service, or when you save to tool state in `kit.db`.
 
-`lock="write"` runs `save-note` alone, so two saves cannot overwrite each other's notes.
+Return `Done(..., write=NOT_SENT)` only when nothing went out. Raise `Fail(..., write=SENT)` when a change went out without a matching read-back, such as `verification-failed`, or `Fail(..., write=NOT_SENT)` when nothing went out. When a change may have happened, never say `NOT_SENT`, because callers treat it as safe to retry.
+
+Under `neurokit mcp`, `lock="write"` runs `save-note` alone, so two saves cannot overwrite each other's notes. In the app, `lock` has no effect, as [Where a tool runs](#where-a-tool-runs) says.
 
 ## Test it
 
@@ -157,9 +159,35 @@ uv add --dev pytest
 uv run python -m pytest test_notes.py
 ```
 
+## What the model sees
+
+The model picks a command from its name, its description and its input schema, which the tools file holds.
+
+- The description is the docstring, with its lines joined into one. `neurokit tools` warns when one passes 400 characters, since every model call carries it.
+- The input schema holds each argument's type, its limits and whether it is required. A `Field(description=...)` and a default value stay out of it, so the docstring says what each argument means and what it defaults to.
+- An argument is text, a whole number, true or false, a list or a `TypedDict`. neurokit refuses a `float` or a `Literal` when it loads the tool, so a price goes in as whole cents, and the function checks a word against its own list.
+- A list takes `Field(max_length=...)`, and neurokit refuses `min_length` on it.
+- The model may leave out an argument typed `X | None = None`. neurokit refuses an explicit `null` for it as `invalid-request`, before the function runs.
+- The model reads a command's `title` too: each refusal and error message that neurokit writes quotes it, such as `"Save a note" was not run: ...`, and an MCP tool list holds it. The approval question that the person sees shows only the title, without the call's arguments.
+
+## Where a tool runs
+
+A tool runs in the app, or behind `neurokit mcp` in its own container. In the app, it runs inside Hermes, the chat agent that `neurokit gateway start` runs in the gateway container. Some settings work in only one of the two places.
+
+- In the app, a tool can keep one JSON value in `kit.db` for each chat, person or app: `Tool(..., state="chat")`, `"user"` or `"install"`. Each command that reads or writes the value sets `max_state_bytes` and takes a parameter typed `Call`.
+- `call.state.get()` returns the value, or None before the first save, and `call.state.set(value)` replaces it. neurokit saves a new value when the command returns or raises `Fail`, and drops it after a crash.
+- `chat` keeps one value per Hermes session, `user` one per person, and `install` one for the app. Calls on the same value take turns from read to save, and `call.conversation` names the session.
+- `neurokit gateway start` runs Hermes with only `PATH`, `HOME`, `LANG`, `HERMES_HOME` and each MCP server's URL and token variables. So a tool in the app cannot read a variable of its own, such as a data folder's path.
+- `approval=True` works only in the app. `neurokit mcp` refuses a tool that sets `state` or has such a command, and starts a new process for each call, so its tool keeps data in files or in a service.
+- `max_handlers` and `lock="write"` take effect only under `neurokit mcp`. So do two checks on what a command returns: a `Fail` code that is neither shared nor in `errors` becomes `unexpected`, and a wrong pairing of `Done` or `Fail` with `write` becomes `change-unknown`. So a test of a tool in the app checks each code and each pairing.
+- neurokit imports a tool file by its path and adds no folder to `sys.path`. So the file can import only packages installed in the Python that runs it.
+- In the app, that Python is Hermes's own, `/opt/hermes/.venv/bin/python` in NeuroKit's gateway image, to which `docker/gateway/Dockerfile` adds only neurokit and fastmcp. So a tool in the app is one file that imports only neurokit, pydantic and the standard library.
+- Under `neurokit mcp`, the Python is neurokit's environment, and `--with` adds a package to it, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows. So a tool there may import an installed package of its own.
+
 ## Add it to an app
 
 An app's model calls the tool once the app lists it. First give each command a `title`, such as `@tool.command(title="Save a note", ...)`, which the tools file needs.
 
-- A tool that holds no secret runs inside the app. Write its tools file with `uv run neurokit tools notes.py`, then add a `[[tools]]` entry to `app.toml`, as [Set up and check an app](check-an-app.md) shows.
-- A tool that holds a secret runs behind `neurokit mcp` in its own container, so the model never reads the secret. [Serve a tool over MCP](serve-a-tool-over-mcp.md) builds and starts that server.
+- A tool with no secret, no variable of its own and no third-party package runs inside the app. Write its tools file with `uv run neurokit tools notes.py`, then add a `[[tools]]` entry to `app.toml`, as [Set up and check an app](check-an-app.md) shows.
+- The app passes no variable of its own to a tool inside it, as [Where a tool runs](#where-a-tool-runs) says, so `notes` never gets `NOTES_DIR` there. Run `notes` behind `neurokit mcp`, whose service sets the variable, or keep its notes in tool state.
+- A tool that holds a secret, or needs a variable or third-party package of its own, runs behind `neurokit mcp` in its own container. [Serve a tool over MCP](serve-a-tool-over-mcp.md) builds and starts that server.
