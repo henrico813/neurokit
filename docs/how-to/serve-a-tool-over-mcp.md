@@ -264,7 +264,7 @@ services:
 
 ## When the server stops
 
-Each call's process ends at the call's deadline. If the server itself stops, the container stops with it and takes any running call's process along. A started server prints nothing until its first call; `docker compose ps tv-server` shows whether it runs.
+Each call's process ends at the call's deadline, or sooner when the client cancels the call. If the server itself stops, the container stops with it and takes any running call's process along. A started server prints nothing until its first call; `docker compose ps tv-server` shows whether it runs.
 
 ## List it in app.toml
 

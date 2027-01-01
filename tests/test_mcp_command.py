@@ -303,6 +303,54 @@ def _read_audit(db_path):
         ).fetchall()
 
 
+def _start_hang(server, pid_file, state):
+    """Starts a hang call with 10 s to finish, as a task to cancel."""
+    return asyncio.create_task(
+        call_server_command(
+            "hang",
+            {"pid_file": str(pid_file)},
+            REQUEST,
+            tool=server,
+            deadline=time.monotonic() + 10,
+            state=state,
+        )
+    )
+
+
+async def _wait_for_handler(pid_file, task):
+    """Returns once the call's handler wrote pid_file; fails if task ends."""
+    while not pid_file.exists():
+        assert not task.done(), "the call ended before its handler ran"
+        await asyncio.sleep(0.05)
+
+
+async def _cancel_and_wait(task):
+    """Cancels task, as a client that gives up on a call does, and waits."""
+    task.cancel()
+    await asyncio.wait([task])
+
+
+async def _wait_for_log_entry(log_path, msg):
+    """Returns once log_path holds an entry with msg; fails after 5 s."""
+    entry_text = f'"msg":"{msg}"'
+    give_up = time.monotonic() + 5
+    while entry_text not in log_path.read_text(errors="replace"):
+        assert time.monotonic() < give_up, f"the server never logged {msg}"
+        await asyncio.sleep(0.05)
+
+
+def _wait_for_exit(pid, limit):
+    """True once pid is gone, or False if it still runs after limit seconds."""
+    give_up = time.monotonic() + limit
+    while time.monotonic() < give_up:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 class TestMcpCommand:
     """``neurokit mcp`` called through ``call_server_command``."""
 
@@ -565,6 +613,84 @@ class TestMcpCommand:
                 "unknown",
             )
         ]
+
+
+class TestMcpCancel:
+    """A call the client cancels before it ends."""
+
+    def test_cancelled_call_stops_running_handler(self, tv_server, tmp_path):
+        """Cancelling a call ends its running handler within seconds.
+
+        Without the stop, a hung handler would keep running, and hold
+        every slot, until the command's 10 s deadline.
+        """
+        state = StateStore(tmp_path / "kit.db")
+        pid_file = tmp_path / "hang.pid"
+
+        async def cancel_running_hang():
+            """Cancels hang once its handler runs."""
+            hang = _start_hang(tv_server, pid_file, state)
+            await _wait_for_handler(pid_file, hang)
+            await _cancel_and_wait(hang)
+
+        asyncio.run(cancel_running_hang())
+        stopped = _wait_for_exit(int(pid_file.read_text()), GRACE_SECONDS + 2)
+
+        assert stopped
+
+    def test_cancelled_waiting_call_leaves_slot_queue(
+        self, tv_server, tmp_path
+    ):
+        """A cancelled call that waits for slots leaves their line at once.
+
+        It then never takes slots or starts its handler, so it acts on
+        nothing the person gave up, and calls behind it are not held up.
+        """
+        state = StateStore(tmp_path / "kit.db")
+        server_log = tmp_path / "server.log"
+        holder_pid = tmp_path / "holder.pid"
+        waiting_pid = tmp_path / "waiting.pid"
+
+        async def cancel_waiting_hang_then_read():
+            """Cancels a hang that waits for slots, then calls read_env."""
+            # change_slowly holds one of the two slots, and hang needs both.
+            holder = asyncio.create_task(
+                call_server_command(
+                    "change_slowly",
+                    {"pid_file": str(holder_pid)},
+                    REQUEST,
+                    tool=tv_server,
+                    deadline=time.monotonic() + 10,
+                    state=state,
+                )
+            )
+            await _wait_for_handler(holder_pid, holder)
+            waiting = _start_hang(tv_server, waiting_pid, state)
+            # The server logs nothing while a call waits, so this pause
+            # lets hang reach its slot wait.
+            await asyncio.sleep(1)
+            await _cancel_and_wait(waiting)
+            # run logs this only once the cancel reached the server, just
+            # after it sets hang's stop.
+            await _wait_for_log_entry(server_log, "call cancelled")
+            try:
+                # Slots go out in order, so read_env gets the free slot
+                # before its 3 s run out only if hang left the line.
+                return await call_server_command(
+                    "read_env",
+                    {},
+                    REQUEST,
+                    tool=tv_server,
+                    deadline=time.monotonic() + 3,
+                    state=state,
+                )
+            finally:
+                await _cancel_and_wait(holder)
+
+        result = asyncio.run(cancel_waiting_hang_then_read())
+
+        assert result["key"] == "key-only-on-server"
+        assert not waiting_pid.exists()
 
 
 class TestMcpFiles:

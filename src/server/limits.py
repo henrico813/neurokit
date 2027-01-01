@@ -61,7 +61,8 @@ class HandlerSlots:
         ``release_slots`` only then; any other result holds no slots.
         Only the request at the front of the line may take slots, so a
         queued write that needs them all is not jumped by reads. The stop
-        check comes before the take test, as Go's done base context does.
+        check comes before the take test, so a cancelled call never takes
+        slots.
         A hang-up is checked only once the request must wait, because
         Python reads the socket here while Go's read loop notices the
         close on another goroutine, usually after the slots were taken.
@@ -69,7 +70,7 @@ class HandlerSlots:
         Args:
             count: The number of slots the request needs.
             deadline: The time.monotonic() value at which the wait gives up.
-            is_stopped: Returns True once the server is stopping.
+            is_stopped: Returns True once the call is cancelled.
             is_client_gone: Returns True when the caller has hung up.
 
         Returns:
