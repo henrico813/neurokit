@@ -330,6 +330,26 @@ class TestStart:
         lines = (profile / ".env").read_text().splitlines()
         assert "DISCORD_HOME_CHANNEL=444" in lines
 
+    def test_start_turns_off_hermes_background_tasks(self, tmp_path, capsys):
+        """The config turns off Hermes title generation and skill review.
+
+        On a model server with one slot, each new chat's title request
+        holds up the reply. Skill review after a reply tries to edit the
+        app's skills, which the plugin blocks.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        profile = tmp_path / "data" / "hermes"
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        config = json.loads((profile / "config.yaml").read_text())
+        assert config["auxiliary"] == {
+            "title_generation": {"enabled": False},
+            "background_review": {"enabled": False},
+        }
+
     def test_start_refuses_channel_with_line_break(self, tmp_path, capsys):
         """A channel ID with a line break is refused before .env is written.
 
