@@ -122,6 +122,12 @@ def _build_config(
         "memory": {"memory_enabled": False, "user_profile_enabled": False},
         # Hermes would offer to build a user profile on the first message.
         "onboarding": {"profile_build": "off"},
+        # A local model server may answer one request at a time, so a title
+        # request delays the reply. Skill review edits skills the plugin blocks.
+        "auxiliary": {
+            "title_generation": {"enabled": False},
+            "background_review": {"enabled": False},
+        },
         "display": {"busy_input_mode": "queue"},
         "approvals": {"mode": "manual"},
         # Hermes sends files only from the tools' output folders, resolved
