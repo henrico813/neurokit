@@ -15,6 +15,7 @@ from neurokit.app.config import (
     AppConfig,
     ChatAppInstall,
     ConfigError,
+    GatewayInstall,
     InstallConfig,
     People,
     read_answer_without_mention,
@@ -138,6 +139,7 @@ def _build_config(
         "thread_sessions_per_user": True,
         # A stranger's DM gets no answer, not a pairing code.
         "unauthorized_dm_behavior": "ignore",
+        "session_reset": _build_session_reset(install.gateway),
     }
     answer_without_mention = read_answer_without_mention(
         install.gateway, os.environ
@@ -158,6 +160,31 @@ def _build_config(
         for key, value in CHAT_APP_BLOCKS[name].extra_keys.items():
             _set_key(config, key, value)
     return config
+
+
+def _build_session_reset(gateway: GatewayInstall) -> dict:
+    """Returns the session_reset block, which says when a chat's history ends.
+
+    Hermes resets no chat without this block. Its reset notice tells chat
+    users to edit config.yaml, so notify is off. Hermes reads at_hour in
+    the gateway's local time.
+
+    Args:
+        gateway: The [gateway] table of install.toml.
+
+    Returns:
+        Mode "none" when resets are off. Otherwise mode "both", which
+        resets a chat on its first message after the idle minutes or after
+        each 4 AM, whichever comes first.
+    """
+    if not gateway.reset_sessions:
+        return {"mode": "none"}
+    return {
+        "mode": "both",
+        "idle_minutes": gateway.session_idle_minutes,
+        "at_hour": 4,
+        "notify": False,
+    }
 
 
 def _list_channels(

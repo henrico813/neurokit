@@ -475,6 +475,46 @@ class TestInstall:
             f"{path}: model_env: set model or model_env, not both"
         )
 
+    def test_idle_minutes_refused_with_resets_off(self, tmp_path):
+        """A file that sets idle minutes and turns resets off is refused.
+
+        The admin who set the minutes would expect chats to reset, but
+        reset_sessions = false turns resets off.
+        """
+        path = tmp_path / "install.toml"
+        path.write_text(
+            'format = 1\ndata_dir = "data"\n'
+            "\n[gateway]\nsession_idle_minutes = 60\nreset_sessions = false\n"
+        )
+
+        with pytest.raises(ConfigError) as refused:
+            load_install_config(path)
+
+        assert str(refused.value) == (
+            f"{path}: gateway: set session_idle_minutes or"
+            " reset_sessions = false, not both"
+        )
+
+    def test_idle_minutes_over_one_year_refused(self, tmp_path):
+        """An idle time over 525600 minutes, one year, is refused.
+
+        Hermes adds the idle time to a date on every message, so a value
+        with a few extra zeros would make every message fail.
+        """
+        path = tmp_path / "install.toml"
+        path.write_text(
+            'format = 1\ndata_dir = "data"\n'
+            "\n[gateway]\nsession_idle_minutes = 5000000000\n"
+        )
+
+        with pytest.raises(ConfigError) as refused:
+            load_install_config(path)
+
+        assert str(refused.value) == (
+            f"{path}: gateway.session_idle_minutes: Input should be less"
+            " than or equal to 525600"
+        )
+
 
 class TestPeople:
     """The rules only people.toml has."""

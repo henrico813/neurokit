@@ -327,6 +327,32 @@ class GatewayInstall(_StrictModel):
     answer_without_mention_env: _TomlEnvName | None = None
     # Chat app name, such as "discord", to its token variable and channels.
     chat_apps: Mapping[str, ChatAppInstall] = {}
+    # A chat idle this long starts a new history on its next message, as
+    # does its first message after each 4 AM. The cap is one year, since
+    # Hermes fails on every message once its date sum passes year 9999.
+    session_idle_minutes: Annotated[PositiveInt, Field(le=525_600)] = 1440
+    # False keeps each chat's history with no idle or daily reset.
+    reset_sessions: bool = True
+
+    @model_validator(mode="after")
+    def refuse_idle_minutes_without_resets(self) -> "GatewayInstall":
+        """Refuses ``session_idle_minutes`` when ``reset_sessions`` is false.
+
+        With both set, the admin could not tell whether chats reset.
+
+        Returns:
+            The table itself, when it is valid.
+
+        Raises:
+            ValueError: When session_idle_minutes is set and reset_sessions
+                is false.
+        """
+        idle_minutes_set = "session_idle_minutes" in self.model_fields_set
+        if idle_minutes_set and not self.reset_sessions:
+            raise ValueError(
+                "set session_idle_minutes or reset_sessions = false, not both"
+            )
+        return self
 
 
 class InstallConfig(_StrictModel):
