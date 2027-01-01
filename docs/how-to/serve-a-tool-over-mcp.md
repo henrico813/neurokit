@@ -184,7 +184,7 @@ WORKDIR /opt/tv
 
 - The `mcp` extra brings fastmcp, which the server needs.
 - The `ENV` lines put neurokit's environment under `/opt` and use the image's Python. The server runs as `nobody`, which cannot read anything under `/root`.
-- Keep the tool in one file, since the server imports only `tv.py`. Each call's process runs in neurokit's environment, so add `--with <package>` to the `uv tool install` line for each package `tv.py` imports. `tv.py` needs none, since neurokit brings pydantic.
+- The server imports only `tv.py`, so keep the tool in one file, or put the rest in a package of your own that `tv.py` imports. Each call's process runs in neurokit's environment, so add `--with <package>` to the `uv tool install` line for each package `tv.py` imports. `tv.py` needs none, since neurokit brings pydantic.
 
 ## Start it in its own container
 

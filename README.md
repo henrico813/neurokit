@@ -15,8 +15,8 @@ In `2.0.0` the `neurokit` command looks after NeuroKit apps, and drops the broke
 - **Handler:** the process that `neurokit mcp` starts for one call of a command. It reads its arguments as one JSON object on stdin and writes its answer on file descriptor 3, the answer pipe.
 - **Manifest:** a tool's commands, their arguments and their limits, which neurokit builds from the tool file: `max_handlers`, the most handlers that run at once, for the whole tool, and `deadline_ms`, `max_body_bytes` and `max_response_bytes` for each command.
 - **Slot:** each handler uses memory, about 67 MiB for a real one, so a tool runs at most `max_handlers` handlers at once, one per slot. A command takes one slot while its handler runs and waits when none is free; a `lock: write` command takes every slot, so it runs alone.
-- **`mutating` and `lock: write`** are separate settings: `mutating: true` means the command changes something outside the tool, so its replies carry a `write` field. `lock: write` means the command runs alone, with no other handler running. A mutating command without `lock: write` runs beside reads.
-- **`write`** says whether a mutating command's change reached the provider, the outside service the tool talks to: `verified` (the provider is confirmed to match the request), `sent` (the request reached the provider, but its state is not confirmed), `not-sent` (nothing reached the provider) or `unknown`.
+- **`mutating` and `lock: write`** are separate settings: `mutating: true` means the command changes something outside the tool or a person's data in tool state, so its replies carry a `write` field. `lock: write` means the command runs alone, with no other handler running. A mutating command without `lock: write` runs beside reads.
+- **`write`** says how far a mutating command's change got: `verified` (confirmed on the outside service or saved to tool state), `sent` (sent to the service, but not confirmed), `not-sent` (nothing went out) or `unknown`.
 - **`change-unknown`** is the error code that comes with `write: unknown`: the change may or may not have happened, so read the provider's state before doing anything else.
 - **`not-sent` must never be a guess.** Callers treat it as safe to retry, so neurokit sends it only when it refused a call before any handler ran, or when the handler itself reported it.
 
@@ -63,11 +63,11 @@ Import `Done`, `Fail` and the `write` values from `neurokit`.
 
 A function returns its result, or raises `Fail(code, message)` for a failure the caller should understand. Any other exception is a crash: the caller gets `unexpected` (`change-unknown` for a mutating command), and the traceback goes only to the log of the process that ran the command.
 
-`code` must be a shared code, one of `invalid-request`, `forbidden`, `not-found`, `unexpected`, `provider-unavailable`, `provider-rejected`, `change-unknown` and `verification-failed`, or one listed in the command's `errors=[...]`. Any other code reaches the caller as `unexpected`.
+`code` must be a shared code, one of `invalid-request`, `forbidden`, `not-found`, `unexpected`, `provider-unavailable`, `provider-rejected`, `change-unknown` and `verification-failed`, or one listed in the command's `errors=[...]`. Under `neurokit mcp`, any other code reaches the caller as `unexpected`.
 
 A mutating command (`mutating=True`) returns `Done(result, write=VERIFIED)` once it has confirmed the change, or `Done(result, write=NOT_SENT)` when it sent nothing, such as for a preview. A failure raises `Fail(..., write=NOT_SENT)` or `Fail(..., write=SENT)`, and `verification-failed` needs `SENT`.
 
-Any other pairing reaches the caller as `change-unknown`: a plain return value, a `Done` with `SENT` or no `write`, a `Fail` with `VERIFIED` or no `write`, or `verification-failed` without `SENT`.
+Under `neurokit mcp`, any other pairing reaches the caller as `change-unknown`: a plain return value, a `Done` with `SENT` or no `write`, a `Fail` with `VERIFIED` or no `write`, or `verification-failed` without `SENT`.
 
 A limit that neurokit cannot check, such as `Field(pattern=...)`, is refused with one line naming the parameter when the tool is loaded.
 
@@ -123,7 +123,7 @@ Modules import in one direction only. `tests/test_imports.py` has a row for ever
 
 ## Agent skills
 
-The [skills](skills/README.md) folder holds skills that help a coding agent build an app on neurokit: wrap a tool, keep its secret, start a Discord bot, host the app and find out why it won't start. Its README says which skill to load for each task and how an app's repository installs them.
+The [skills](skills/README.md) folder holds skills that help a coding agent build an app on neurokit: design the app, wrap a tool, keep its secret, start a Discord bot, host the app and find out why it won't start. Its README says which skill to load for each task and how an app's repository installs them.
 
 ## Development
 

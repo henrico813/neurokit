@@ -23,6 +23,9 @@ Not for: keeping a secret away from the model, which
 
 - The script, or the functions, to wrap.
 - What the people in the chat should be able to ask for.
+- The design from the `design-neurokit-app` skill, when the app has
+  one: its repository layout, its list of commands and where each
+  tool runs.
 - The app folder. When there is none yet, make it with
   `neurokit init`, as `host-neurokit-app` says,
   before you add the tool to `app.toml`.
@@ -31,47 +34,62 @@ Not for: keeping a secret away from the model, which
 
 1. List what the script does, in the words a person in the chat would
    use, such as "list my files" or "delete this file". Each action
-   becomes one command. Note each one that changes something outside
-   the tool, such as a file, a download or a message. Step 4 marks
-   those `mutating=True`.
+   becomes one command. Note each one that counts as `mutating=True`
+   under "Write the commands" in
+   [Write a Python tool][write-a-python-tool], for step 4. Take this
+   list from the design when you have one.
 2. Decide where the tool runs:
-   - It holds no secret: it runs inside the app, and `app.toml` names
-     its file with `path`. A command that deletes or sends something
-     can then ask a person for a yes first: mark it `approval=True`,
-     as the `approve` bullets of "Edit app.toml" in
+   - It holds no secret and needs no environment variable or
+     third-party package of its own: it runs inside the app, and
+     `app.toml` names its file with `path`. A command that deletes or
+     sends something can then ask a person for a yes first: mark it
+     `approval=True`, as the `approve` bullets of "Edit app.toml" in
      [Set up and check an app][check-an-app] say.
-   - It needs a login, a key or a file the model must not read: it
+   - It holds a login, a key or a file the model must not read: it
      runs behind an MCP server, a separate server that holds the
      secret. Load `keep-neurokit-secret` now. It says what such a
      tool may not use, so write the module with that in mind.
+   - It holds no secret, but needs its own environment variable or a
+     third-party package: it also runs behind an MCP server, by
+     following [Serve a tool over MCP][serve-a-tool-over-mcp].
 3. Clone <https://github.com/henrico813/neurokit> once, and install
    both parts from that clone, so the command and the library match.
    The clone's root holds the library:
    - The `neurokit` command: follow the Install section of
      [Set up and check an app][check-an-app].
-   - The library, for the tool's tests: in the folder that will hold
+   - In a repository created with `design-neurokit-app`, skip the
+     bullet below and install neurokit at the root as "Build one
+     slice, then the next" in that skill says.
+   - Otherwise, for the tool's tests: in the folder that will hold
      the tool's module, run `uv init --bare --python 3.12 .` unless
-     a `pyproject.toml` is there already, then
-     `uv add <clone>`, where `<clone>` is that clone's folder.
-     This replaces the release URL in the Install section of
+     a `pyproject.toml` is there already, then `uv add <clone>`,
+     where `<clone>` is the folder you cloned neurokit into. A
+     `pyproject.toml` in a parent folder does not count here. This
+     replaces the release URL in the Install section of
      [Write a Python tool][write-a-python-tool], so the library
      matches the command.
 4. Write the module by following "Write the commands" in
    [Write a Python tool][write-a-python-tool]. The "Python tools"
    section of the clone's `README.md` lists every rule on type hints,
    limits, `Fail`, `Done` and `title`.
-   - Mark each command that step 1 noted as changing something
-     `mutating=True`, as `save_note` on the page is, so it must say
-     how far its change got.
+   - Mark each command that step 1 noted as `mutating=True`, as
+     `save_note` on the page is, so it must say how far its change
+     got.
    - Give every command a `title`, as `tv.py` in
      [Serve a tool over MCP][serve-a-tool-over-mcp] does.
      `neurokit tools` refuses a command without one, and the notes
      example in Write a Python tool has none.
-   - Give every command a docstring. The model reads it as the
-     command's description, so say what the command returns, such as
-     `Returns the notes as [{"number": 1, "text": "buy milk"}].`
-   - Keep the tool in one file, since an MCP server imports only
-     that file.
+   - Give every command a docstring, written for the model as "What
+     the model sees" in [Write a Python tool][write-a-python-tool]
+     says. Beyond that page:
+     - Say what the command returns, such as
+       `Returns the notes as [{"number": 1, "text": "buy milk"}].`
+     - Name each word an argument allows.
+     - Put the order of calls in the app's skill for the chat model,
+       from step 8, not in a docstring.
+   - Keep a tool that runs in the app in one file; "Where a tool
+     runs" on that same page explains why. A tool behind an MCP
+     server may import an installed package.
 5. Write the tools file, the list of commands the app reads, next to
    the module. For a module named `notes.py`:
 
@@ -79,14 +97,16 @@ Not for: keeping a secret away from the model, which
    uv run neurokit tools notes.py
    ```
 
-   Run it in the module's folder, so it imports the module with the
-   packages that folder's project installs. It writes
+   Run it in the module's folder, so `uv run` uses the project that
+   step 3 installed neurokit into: that folder's own, or the root's
+   in a repository created with `design-neurokit-app`. It writes
    `notes.tools.json`. Run it again after each change to a command.
    Otherwise the app offers the model the old commands.
 6. Add a `[[tools]]` entry to `app.toml`, by following "Edit
    app.toml" in [Set up and check an app][check-an-app]. A tool
    behind an MCP server takes its entry from `keep-neurokit-secret`
-   instead.
+   (when it holds a secret) or "List it in app.toml" in
+   [Serve a tool over MCP][serve-a-tool-over-mcp].
 7. Test the tool's commands by following "Test it" in
    [Write a Python tool][write-a-python-tool]. Run every command there
    with `uv run`, as the page's Install section says.
@@ -100,9 +120,9 @@ Not for: keeping a secret away from the model, which
 
 - Keep secrets out of the module, its tests and the tools file, as
   `keep-neurokit-secret` says. The tools file also goes to the model.
-- Follow "Write the commands" on `write=VERIFIED` and
-  `write=NOT_SENT` exactly. A wrong `NOT_SENT` makes callers repeat a
-  change, such as a second delete.
+- Follow "Write the commands" on `write=VERIFIED`, `write=SENT` on
+  `Fail`, and `write=NOT_SENT` exactly. A wrong `NOT_SENT` makes
+  callers repeat a change, such as a second delete.
 
 ## Final checks
 
