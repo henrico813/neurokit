@@ -377,6 +377,56 @@ class TestStart:
         config = json.loads((profile / "config.yaml").read_text())
         assert config[chat_app]["require_mention"] is require_mention
 
+    @pytest.mark.parametrize(
+        ("gateway_text", "session_reset"),
+        [
+            pytest.param(
+                "",
+                {
+                    "mode": "both",
+                    "idle_minutes": 1440,
+                    "at_hour": 4,
+                    "notify": False,
+                },
+                id="default",
+            ),
+            pytest.param(
+                "session_idle_minutes = 90\n",
+                {
+                    "mode": "both",
+                    "idle_minutes": 90,
+                    "at_hour": 4,
+                    "notify": False,
+                },
+                id="idle-minutes",
+            ),
+            pytest.param(
+                "reset_sessions = false\n",
+                {"mode": "none"},
+                id="resets-off",
+            ),
+        ],
+    )
+    def test_start_writes_session_reset_from_install(
+        self, tmp_path, capsys, gateway_text, session_reset
+    ):
+        """Start writes a silent session_reset block, or mode none if off.
+
+        Hermes resets no chat by default, so one chat's history grows for
+        weeks and slows the model. Its default notice tells chat users to
+        edit config.yaml, which they cannot reach.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        install.write_text(_INSTALL + "\n[gateway]\n" + gateway_text)
+        profile = tmp_path / "data" / "hermes"
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        config = json.loads((profile / "config.yaml").read_text())
+        assert config["session_reset"] == session_reset
+
     def test_start_turns_off_hermes_setup_prompts(self, tmp_path, capsys):
         """Hermes gets a home channel and no profile offer.
 
