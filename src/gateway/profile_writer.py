@@ -24,6 +24,14 @@ from neurokit.app.config import (
 from neurokit.gateway.profile import CHAT_APP_BLOCKS, CHAT_APPS, PLUGIN_NAME
 
 _PLUGIN_FILES = ("__init__.py", "plugin.yaml")
+# Hermes writes these boolean keys when a user chooses "always" on a
+# built-in prompt, so write_profile preserves them across restarts.
+_SAVED_APPROVAL_KEYS = ("destructive_slash_confirm", "mcp_reload_confirm")
+# One saved key as Hermes leaves it in the JSON file, quoted or bare, with
+# spaces or a line break before the value.
+_SAVED_APPROVAL = re.compile(
+    rf'(?<![\w-])"?({"|".join(_SAVED_APPROVAL_KEYS)})"?\s*:\s*(true|false)\b'
+)
 
 
 def write_profile(
@@ -38,8 +46,9 @@ def write_profile(
     """Replaces the profile's config.yaml, .env, plugin and skills folder.
 
     Secrets come from os.environ, by the names install.toml gives; .env is
-    mode 0600 before any is written. The skills folder is emptied, so the
-    model reads only the app's skills.
+    mode 0600 before any is written. Any saved Hermes prompt answers in an
+    existing config.yaml are preserved across restarts. The skills folder
+    is emptied, so the model reads only the app's skills.
 
     Args:
         profile_dir: The Hermes profile folder to replace.
@@ -68,6 +77,9 @@ def write_profile(
     _check_people_ids(install, people)
     # Build everything first, so a refusal leaves the folder as it was.
     config = _build_config(app, install, people)
+    config["approvals"].update(
+        _read_saved_approvals(profile_dir / "config.yaml")
+    )
     env_lines = _build_env(install, people)
     plugin_dir.mkdir(parents=True, exist_ok=True)
     # The mark goes first, so a failed write leaves a folder start owns.
@@ -129,7 +141,12 @@ def _build_config(
             "background_review": {"enabled": False},
         },
         "display": {"busy_input_mode": "queue"},
-        "approvals": {"mode": "manual"},
+        "approvals": {
+            "mode": "manual",
+            # /new asks for no confirmation unless the person saved
+            # another answer, which write_profile keeps.
+            "destructive_slash_confirm": False,
+        },
         # Hermes sends files only from the tools' output folders, resolved
         # as in the plugin's MEDIA lines. The plugin removes any file link
         # the model writes itself.
@@ -408,3 +425,29 @@ def _set_key(config: dict, dotted: str, value: object) -> None:
     for part in parents:
         table = table.setdefault(part, {})
     table[last] = value
+
+
+def _read_saved_approvals(config_path: Path) -> dict[str, bool]:
+    """Returns the saved answers to Hermes's prompts from an existing config.
+
+    Hermes saves an "always" answer by editing neurokit's JSON file in
+    place. It keeps the braces, adds the key without quotes and may wrap
+    long strings, so the file is often neither JSON nor block YAML. So
+    only the two keys are read, from the whole text, and a later match
+    wins. Returns an empty dict when the file is missing or unreadable.
+
+    Args:
+        config_path: The profile's existing config.yaml path.
+
+    Returns:
+        A mapping of preserved keys from ``_SAVED_APPROVAL_KEYS`` to their
+        saved boolean values.
+    """
+    try:
+        text = config_path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    return {
+        match[1]: match[2] == "true"
+        for match in _SAVED_APPROVAL.finditer(text)
+    }

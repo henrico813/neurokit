@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from neurokit.answer import NOT_SENT, Done, Fail
 from neurokit.app.app_tools import load_app_tools
-from neurokit.app.approvals import AskStore
+from neurokit.app.approvals import AskStore, record_gateway_approval
 from neurokit.app.calls import Request, call_command
 from neurokit.app.config import load_app_config, load_install_config
 from neurokit.app.mcp_server import ToolSet, build_server
@@ -85,7 +85,7 @@ def register_app(ctx: object, settings_path: Path) -> None:
     app_tools = load_app_tools(app_dir, app, os.environ)
     tools = ToolSet(app_tools.local_tools)
     loop = _start_loop_thread()
-    server, state = asyncio.run_coroutine_threadsafe(
+    server, state, asks = asyncio.run_coroutine_threadsafe(
         _open_app_server(tools, install.data_dir / "kit.db"), loop
     ).result()
     # The sweep runs until the gateway stops, and logs its own failures.
@@ -96,18 +96,28 @@ def register_app(ctx: object, settings_path: Path) -> None:
     for name, server_tool in app_tools.server_commands.items():
         definitions[name] = server_tool.commands[name]
     names = sorted(definitions)
+    marked = (
+        frozenset(
+            name for name in tools._commands if tools._requires_approval(name)
+        )
+        | app_tools.approved_server_commands
+    )
+    read_only = frozenset(
+        name
+        for name in names
+        if definitions[name]["annotations"]["readOnlyHint"]
+    )
     skills = _find_skills(app_dir / app.skills)
     served = ServedApp(
         app_name=app.name,
         instructions=app.instructions,
         people_path=install.people,
         titles={name: definitions[name]["title"] for name in names},
-        marked=frozenset(
-            name for name in tools._commands if tools._requires_approval(name)
-        ),
+        marked=marked,
         skill_names=tuple(name for name, _, _ in skills),
         turns=TurnStore(),
         output_dirs=tuple(install.tool_output_dirs.values()),
+        read_only=read_only,
     )
     for name, path, description in skills:
         ctx.register_skill(name, path, description)
@@ -122,6 +132,8 @@ def register_app(ctx: object, settings_path: Path) -> None:
                 name,
                 tool=server_tool,
                 state=state,
+                asks=asks,
+                requires_approval=name in marked,
                 output_dir=install.tool_output_dirs.get(server_tool.tool),
                 delete_files=server_tool.tool in install.delete_files_from,
                 call_seconds=install.tool_call_seconds.get(
@@ -212,6 +224,13 @@ def _make_tool_handler(
                 "write": failure.write,
             }
         else:
+            if command in served.read_only:
+                served.turns.record_last_read(
+                    record.turn_id,
+                    command,
+                    record.args_digest,
+                    record.turn_seq,
+                )
             if isinstance(result, Done):
                 content = {"result": result.result, "write": result.write}
             elif isinstance(result, FilesSent):
@@ -259,6 +278,8 @@ async def _send_to_server(
     *,
     tool: ServerTool,
     state: StateStore,
+    asks: AskStore,
+    requires_approval: bool,
     output_dir: Path | None,
     delete_files: bool,
     call_seconds: int,
@@ -266,18 +287,20 @@ async def _send_to_server(
 ) -> object:
     """Runs the call on the command's MCP server, audited in state.
 
-    No server command is marked, so the record's choice goes unused. The
-    call gets at most call_seconds. Returned files are queued for the
-    reply of the record's session.
+    A call that needs approval and has no recorded yes is refused before
+    the server is called. The call gets at most call_seconds. Returned
+    files are queued for the reply of the record's session.
 
     Args:
         command: The name of the command to run.
         args: The command's arguments from the model.
         request: Who asked, and through which platform; sent to the
             server.
-        record: The stored call, whose session gets the file lines.
+        record: The stored call, with its approval choice and session.
         tool: The server's URL, token and commands.
         state: kit.db's store, which gets the audit row and the files.
+        asks: kit.db's store for approval asks.
+        requires_approval: True when app.toml's approve list names command.
         output_dir: Where the tool's output folder is mounted here, or
             None when install.toml names none.
         delete_files: True when install.toml deletes this tool's files,
@@ -291,9 +314,14 @@ async def _send_to_server(
         files.
 
     Raises:
-        Fail: When the call fails, or files come back from a tool with no
-            output folder or from outside it.
+        Fail: When approval is refused or missing, the call fails, or files
+            come back from a tool with no output folder or from outside it.
     """
+    label = ""
+    if requires_approval:
+        label = _require_served_approval(
+            command, request, record, tool=tool, state=state, asks=asks
+        )
     result = await call_server_command(
         command,
         args,
@@ -301,6 +329,7 @@ async def _send_to_server(
         tool=tool,
         deadline=time.monotonic() + call_seconds,
         state=state,
+        approval_label=label,
     )
     if not isinstance(result, FilesReply):
         return result
@@ -321,6 +350,54 @@ async def _send_to_server(
     )
 
 
+def _require_served_approval(
+    command: str,
+    request: Request,
+    record: CallRecord,
+    *,
+    tool: ServerTool,
+    state: StateStore,
+    asks: AskStore,
+) -> str:
+    """Returns the approval label for a served call, or raises Fail.
+
+    Only a refused mutating call gets an audit row here, since the server
+    call that would audit it never runs.
+
+    Args:
+        command: The name of the command to run.
+        request: Who asked, and through which platform.
+        record: The stored call, with the person's choice.
+        tool: The server's commands, with their titles and hints.
+        state: kit.db's store, which gets the audit row.
+        asks: kit.db's store for approval asks.
+
+    Returns:
+        The label for the audit row of the call.
+
+    Raises:
+        Fail: With code declined or approval-unavailable.
+    """
+    entry = tool.commands[command]
+    mutating = not entry["annotations"]["readOnlyHint"]
+    try:
+        return record_gateway_approval(
+            command, entry["title"], request, record.choice, asks=asks
+        )
+    except Fail as failure:
+        if mutating:
+            state.record_audit(
+                app=request.app,
+                person=request.person,
+                command=command,
+                label="",
+                code=failure.code,
+                write=failure.write,
+                now=time.time(),
+            )
+        raise
+
+
 def _start_loop_thread() -> asyncio.AbstractEventLoop:
     """Runs a new event loop on a daemon thread and returns the loop.
 
@@ -339,22 +416,23 @@ def _start_loop_thread() -> asyncio.AbstractEventLoop:
 
 async def _open_app_server(
     tools: ToolSet, db_path: Path
-) -> tuple["FastMCP", StateStore]:
-    """Opens kit.db on the loop's thread; returns the server and its state.
+) -> tuple["FastMCP", StateStore, AskStore]:
+    """Opens kit.db on the loop's thread; returns server, state and asks.
 
-    Calls to MCP servers write their audit rows to the same state.
+    Calls to MCP servers write their audit and ask rows to the same stores.
 
     Args:
         tools: The app's in-process commands.
         db_path: The kit.db file.
 
     Returns:
-        The in-process FastMCP server and kit.db's store.
+        The in-process FastMCP server, kit.db's state store and ask store.
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     state = StateStore(db_path)
-    server = build_server(tools, state=state, asks=AskStore(db_path))
-    return server, state
+    asks = AskStore(db_path)
+    server = build_server(tools, state=state, asks=asks)
+    return server, state, asks
 
 
 def _find_skills(skills_dir: Path) -> list[tuple[str, Path, str]]:

@@ -32,8 +32,10 @@ and which `host-neurokit-app` handles.
 
 1. Check the tool against the last paragraph of "Write the tool" on
    the page. It lists what the server refuses to start, such as a
-   tool that keeps state. When the tool uses one of those, change it
-   with `wrap-neurokit-tool` first.
+   tool that keeps state or a command with `approval=True`. When the
+   tool uses one of those, change it with `wrap-neurokit-tool` first.
+   A command that deletes, replaces or reaches other people goes
+   under `app.toml`'s `approve` list instead of `approval=True`.
 2. Make the tool read its secret inside the command function, when a
    call runs. Top-level code runs inside the server at start, where
    the server's own token is readable.

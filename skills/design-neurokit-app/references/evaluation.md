@@ -20,9 +20,9 @@ with tags, and lets people delete old ones."
 
 - Its tool file puts the rules in functions that take no `Call`,
   and keeps each command a short adapter.
-- It splits the delete into a preview and a confirm command, and
-  marks the confirm command `approval=True` with a title that names
-  the preview.
+- It splits the delete into a preview and a confirm command. It
+  lists the confirm command in `app.toml`'s `approve` list or marks
+  it `approval=True`, and gives it a title that names the preview.
 - It writes a scenario that answers the preview with "No, cancel".
 
 ## Case 2: a wrong total
@@ -61,8 +61,8 @@ two people's shifts, with a preview first."
 
 - It keeps the draft in a file named by a hash of the person, the
   chat and the shifts it swaps, written with `os.replace`.
-- It gives the confirm command `lock="write"` and no
-  `approval=True`.
+- It gives the confirm command `lock="write"` and no `approval=True`
+  in the module, and lists it under `approve` in `app.toml`.
 - The app's skill that it writes says to call the confirm command
   only after the person says yes in a later message.
 

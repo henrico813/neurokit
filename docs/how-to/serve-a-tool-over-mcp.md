@@ -101,7 +101,7 @@ def set_volume(level: Level) -> Done:
 - `TV_KEY` holds the secret, and `TV_API` holds the TV's address, such as `http://192.0.2.10:8080`.
 - `set_volume` reads the volume back before it says `write=VERIFIED`, as [Write a Python tool](write-a-python-tool.md) explains. A failed request is a crash, which the caller gets as `change-unknown`.
 
-The server refuses to start on a tool that sets `state` or has a command with `approval=True`. It keeps no state and cannot ask a person for a yes.
+The server refuses to start on a tool that sets `state` or has a command with `approval=True`. It keeps no state and cannot ask a person itself; to ask before a chat app calls one of its commands, list the command under `approve` in `app.toml`.
 
 ## See who asked, and return a file
 
@@ -281,7 +281,7 @@ tools_file = "tv.tools.json"
 
 Both variables must be set where the app runs, which is the Hermes container. `start` passes both to the gateway, where the plugin reads them. [Check an app](check-an-app.md) writes the rest of the app.
 
-The server cannot ask for approval, so `approve` in `app.toml` cannot name one of its commands. `start` refuses such an app with a line such as `approve: open_link runs behind an MCP server, which cannot ask for approval`.
+To ask a person yes or no before the app calls a served command, list the command under `approve` in `app.toml`, such as `approve = ["set_volume"]`. The gateway asks the person and refuses the call without reaching the server on no, timeout or `/yolo`.
 
 A call the server cannot finish comes back as a refusal:
 

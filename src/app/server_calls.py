@@ -198,6 +198,7 @@ async def call_server_command(
     deadline: float,
     state: StateStore,
     clock: Callable[[], float] = time.time,
+    approval_label: str = "",
 ) -> object:
     """Runs a command on its server for the asking person, or raises Fail.
 
@@ -216,6 +217,8 @@ async def call_server_command(
             value.
         state: The store where the audit row is written.
         clock: Returns the current time in seconds, for the audit row.
+        approval_label: The approval label from the gateway, or "" when
+            the command needed no approval.
 
     Returns:
         The command's result, as Done when its reply carries a write, or
@@ -248,7 +251,7 @@ async def call_server_command(
                 app=ctx.app,
                 person=ctx.person,
                 command=command,
-                label="",
+                label=approval_label,
                 code=code,
                 write=write,
                 now=clock(),

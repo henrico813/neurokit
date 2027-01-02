@@ -390,7 +390,7 @@ async def _serve_call(
         if tools._requires_approval(command):
             if answers is None:
                 ask = ask_for_approval(
-                    definition, ctx, asks=kit.asks, clock=kit.clock
+                    definition, ctx, args, asks=kit.asks, clock=kit.clock
                 )
                 # Set once the ask is recorded, so a failed record still
                 # writes its audit row.

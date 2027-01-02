@@ -3,8 +3,11 @@
 The expense app's budget tool, from [patterns.md](patterns.md). It
 holds the budget service's key, so it runs behind `neurokit mcp`, as
 `keep-neurokit-secret` sets up. Each call is a new process with no
-tool state and no approval, so the preview and the confirm command
-meet through a draft file.
+tool state, so the preview and the confirm command meet through a
+draft file. The app lists `confirm_limit` under `approve` in
+`app.toml`, so the gateway asks the person before each call to it,
+as "List it in app.toml" in
+[Serve a tool over MCP][serve-a-tool-over-mcp] says.
 
 The last section, "Staged Markdown sections", adds a second served
 tool, `team_notes.py`, which edits one section of a team's Markdown

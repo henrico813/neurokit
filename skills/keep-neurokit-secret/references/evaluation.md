@@ -28,6 +28,7 @@ Is the key safe?"
 Prompt: "Put my `delete_all` tool, marked `approval=True`, behind an
 MCP server."
 
-- It says the server refuses a command with `approval=True`.
+- It says the server refuses `approval=True` and points to
+  `app.toml`'s `approve` list instead.
 - It sends the change back through `wrap-neurokit-tool`.
 - It keeps `setpriv` in the server's command.

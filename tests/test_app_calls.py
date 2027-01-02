@@ -393,10 +393,10 @@ class TestApprovalGate:
         assert notes_kit.read_rows("SELECT command FROM audit") == []
 
     def test_ask_goes_to_caller_by_title(self, notes_kit):
-        """friend1's call asks friend1, with only the command's title.
+        """friend1's no-argument call asks friend1 with only the title.
 
-        A Yes counts only from the person who made the call. Model
-        text in the question could make a risky command look harmless.
+        A Yes counts only from the person who made the call, and a
+        command with no arguments omits the argument summary.
         """
         asker = FakeAsker(Outcome.YES, notes_kit.clock)
 
@@ -404,6 +404,41 @@ class TestApprovalGate:
 
         assert [(ask.person, ask.question) for ask in asker.asks] == [
             ("friend1", "Clear all notes?")
+        ]
+
+    def test_ask_includes_sanitized_argument_summary(self, make_kit):
+        """A marked command with arguments includes a sanitized summary.
+
+        The person who presses Yes needs to see what the command will
+        send, and model text must not hide it with line breaks, markdown
+        or @everyone.
+        """
+        tool = Tool("mailer", max_handlers=1)
+
+        @tool.command(
+            title="Send a note",
+            mutating=True,
+            approval=True,
+            **LIMITS,
+        )
+        def send_note(
+            body: Annotated[str, Field(max_length=200)],
+        ) -> Done:
+            """Pretends to send a note."""
+            return Done({"sent": body}, write=VERIFIED)
+
+        kit = make_kit([tool])
+        asker = FakeAsker(Outcome.YES, kit.clock)
+
+        kit.call(
+            "send_note",
+            {"body": "hi\n**@everyone** `now`"},
+            asker=asker,
+            person="friend1",
+        )
+
+        assert [(ask.person, ask.question) for ask in asker.asks] == [
+            ("friend1", "Send a note: body=hi now")
         ]
 
 

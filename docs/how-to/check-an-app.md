@@ -89,8 +89,9 @@ tools_file = "notes.tools.json"
 - `instructions` is one paragraph that the model reads on every turn; replace init's placeholder. The check warns when it passes 8 KB, since every byte costs tokens on every message.
 - Each `[[tools]]` entry names one tool. An in-process tool sets `path`, its module file, and a tool behind an MCP server sets `server_url_env` and `server_token_env` instead, the variables that hold the server's URL and token.
 - Every entry also sets `tools_file`, the file `neurokit tools` writes. Both paths are relative to the app folder. The check reads neither file and never calls an MCP server.
-- `approve` is an optional list of command names that need a person's yes before they run, such as `approve = ["add-note"]`. This version reads the list but does not enforce it yet.
-- To ask for a yes today, mark the command `approval=True` in the tool module, as the sample app's `clear_notes` is. A tool behind an MCP server cannot ask.
+- `approve` is an optional list of command names that need a person's yes before they run, such as `approve = ["close_note"]`. It works for both in-process commands and commands behind an MCP server, and refuses a call without running it on no, timeout or `/yolo`.
+- An in-process command can also set `approval=True` in its tool module, as the sample app's `clear_notes` does. Each approval message shows the command's title and its arguments on one line, such as `Add a note: text=buy milk`.
+- The approval message removes line breaks, markdown and `@everyone` or `@here`, and cuts the arguments at 200 characters. A call with no arguments shows only the title.
 - `skills` names the folder of skills the model reads, by default `skills` in the app folder. Each skill is a folder that holds a `SKILL.md`, such as `skills/notes/SKILL.md`. The model can read these skills but not change them.
 
 ### Edit people.toml

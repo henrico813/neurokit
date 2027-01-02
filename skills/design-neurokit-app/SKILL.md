@@ -25,7 +25,7 @@ the real work, and an AI model talks to the person.
 - **Framework (NeuroKit):** NeuroKit checks tool inputs before your
   code runs and saves tool data between messages. It runs tools that
   hold secrets in separate containers so the model never sees logins or
-  keys, and asks the person yes or no for risky tools inside the bot.
+  keys, and asks the person yes or no before risky commands run.
 - **Your tools (Python):** Your Python functions pick defaults, do date
   and number math, store drafts, and return short fact lines.
 - **Your prompts (`app.toml` and `skills/`):** `app.toml` holds app
@@ -79,8 +79,8 @@ when the model picks a command.
    a read crash never looks like an uncertain save. Change one setting
    per command, keep drafts in code rather than chat history, and
    preview before saving. Be honest about what code proves: an approval
-   prompt proves the person said yes, while a version check proves only
-   that the preview is still current.
+   message proves the person said yes, while a version check proves
+   only that the preview is still current.
 4. **Add missing options.** Give the model a parameter or edit command
    so it can use its reasoning to fill in the blanks when a person asks
    to adjust a result or setting. Adding another "never do X" rule to
@@ -127,8 +127,8 @@ each step.
 - `errors=[...]` lists a command's own `Fail` codes. Leave out the
   shared codes that "Python tools" in neurokit's
   [README][readme-tools] lists, such as `invalid-request`.
-  `approval=True` makes the app ask the person before the command
-  runs.
+  `approval=True` or `app.toml`'s `approve` list makes NeuroKit ask
+  the person before the command runs. Step 3 says which to use.
 - Say lines and `next_actions`: the reply fields of step 5. The model
   sends the say lines word for word, and `next_actions` names the
   commands it may call next.
@@ -237,11 +237,16 @@ allows, and these choices follow from it:
 
 - In the app: keep the data in tool state, one JSON value per person
   with `Tool(..., state="user")`, since the tool gets no variable for
-  a data folder. Ask the person with `approval=True`.
+  a data folder.
 - Served: keep the data in the service, or in files under a folder
   that a variable in the server's Compose service names. Give a
   command that must run alone `lock="write"`, so no other call
   changes the data between its check and its write.
+- Approval: guard each command that deletes, replaces or reaches
+  other people. In the app, either `approval=True` on the command or
+  `app.toml`'s `approve` list works. `approval=True` works only in
+  the app, so a served command goes in the `approve` list, as "Edit
+  app.toml" in [Set up and check an app][check-an-app] says.
 - The test date: the clock function reads `EXPENSES_TEST_NOW`. Only
   the unit tests and the replay harness set it, in their own
   process, so a real call uses today's date.
@@ -260,6 +265,10 @@ allows, and these choices follow from it:
   `change-unknown`, which tells the model the change may have
   happened. A crashed read or `stage_*` command returns
   `unexpected`.
+- Before the app's skill tells the model to call a read again, read
+  "Where a tool runs" in [Write a Python tool][write-a-python-tool].
+  It says what happens when a read or `stage_*` command repeats
+  with the same arguments in one turn.
 - Give a command at most four arguments, each required or with a
   default, since each extra argument is one more a small model can
   get wrong.
@@ -317,19 +326,18 @@ allows, and these choices follow from it:
   commands. `stage_*` saves a draft and returns its say lines and a
   version. The `mutating=True` confirm command takes that version,
   and changes only what the draft holds.
-- In the app, mark the confirm command `approval=True`. The approval
-  question shows only the title, so name the preview in it, such as
-  "Delete the expenses shown above". Keep the draft in tool state,
-  under `call.conversation`.
-- The app's skill still has the model ask "Delete these?" under the
-  preview. The approval question cannot show the staged items, so
-  the chat is where the person sees them. `approval=True` is the
+- Guard the confirm command as the Approval bullet of step 3 says.
+  The approval message does not show the staged items, so name the
+  preview in the title, such as "Delete the expenses shown above".
+  In the app, keep the draft in tool state, under
+  `call.conversation`.
+- The app's skill has the model send the preview, ask "Delete
+  these?", and call the confirm command only after the person says
+  yes in a later message. The chat is where the person sees the
+  staged items. The person's answer to the approval message is the
   check that code enforces, even when the model skips the question.
-- Served, nothing asks the person. The confirm command checks that
-  the version is fresh and the data unchanged. Those checks prove
-  the preview is current, not that the person agreed. So the app's
-  skill tells the model to call it only after the person says yes in
-  a later message, and a scenario checks that "No, cancel" stops it.
+- The confirm command also checks that the version is fresh and the
+  data unchanged, and a scenario checks that "No, cancel" stops it.
 
 `stage_delete` and `delete_staged` in patterns.md show the app kind.
 [references/mcp-drafts.md](references/mcp-drafts.md) shows the served
@@ -433,9 +441,9 @@ Both kinds follow three staging rules:
 
 - `neurokit tools` printed no warning for any tool file.
 - Each change that deletes, replaces or reaches other people has a
-  preview and a confirm command. In the app, the confirm command has
-  `approval=True` and a title that names the preview. For a served
-  one, the app's skill calls it only after a yes in a later message.
+  preview and a confirm command whose title names the preview. The
+  confirm command is guarded as the Approval bullet of step 3 says,
+  and the app's skill calls it only after a yes in a later message.
 - A scenario answers a preview with "No, cancel", and the smoke tier
   passes. Your report names the tiers that ran and the model.
 - `instructions` holds no date, name or setting.
