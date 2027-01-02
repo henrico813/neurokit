@@ -177,7 +177,6 @@ Hermes's `/yolo` command skips the approval message, so `clear_notes` is then re
 ## When start refuses
 
 - `hermes is not on PATH`: you ran `start` outside the Hermes container.
-- `runs behind an MCP server, which cannot ask for approval`: remove that command from `approve` in `app.toml`.
 - `model is not set`: add `model`, or `model_env`, to `install.toml`.
 - `set model or model_env, not both`: delete one of the two lines from `install.toml`.
 - `is unset or empty`: export the variable the line names in this shell, then start again.

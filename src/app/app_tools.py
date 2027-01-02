@@ -23,11 +23,13 @@ class AppTools:
     """The app's in-process tools and its commands behind MCP servers.
 
     ``server_commands`` maps each such command, such as ``open_link``, to
-    the server tool that runs it.
+    the server tool that runs it. ``approved_server_commands`` holds the
+    server command names listed under ``approve`` in app.toml.
     """
 
     local_tools: list[Tool]
     server_commands: Mapping[str, "ServerTool"]
+    approved_server_commands: frozenset[str] = frozenset()
 
 
 def load_app_tools(
@@ -36,8 +38,8 @@ def load_app_tools(
     """Loads the app's tools, with app.toml's approve marks.
 
     A tool behind an MCP server loads from its tools file. Each name in
-    approve, such as ``clear_notes``, marks that in-process command for
-    approval.
+    approve, such as ``clear_notes`` or ``open_link``, marks that
+    in-process or server command for approval.
 
     Args:
         app_dir: The app folder that holds app.toml and the tool files.
@@ -45,13 +47,13 @@ def load_app_tools(
         environ: The variables that hold each server's URL and token.
 
     Returns:
-        The in-process tools, in app.toml order, and each command behind
-        an MCP server.
+        The in-process tools, in app.toml order, each command behind an
+        MCP server, and the server commands listed in approve.
 
     Raises:
         ConfigError: A tool does not load, two tools share a command name,
             an in-process command returns files, or an approve name is no
-            in-process command.
+            command of the app.
     """
     app_toml = app_dir / "app.toml"
     local_tools = []
@@ -88,18 +90,18 @@ def load_app_tools(
                 settings = {**command.settings, "approval": True}
                 local_tool.commands[name] = Command(command.function, settings)
                 unknown.discard(command.function.__name__)
-    on_server = sorted(unknown & server_commands.keys())
-    if on_server:
-        raise ConfigError(
-            f"{app_toml}: approve: {', '.join(on_server)} runs behind an "
-            "MCP server, which cannot ask for approval"
-        )
+    approved_server = frozenset(unknown & server_commands.keys())
+    unknown -= approved_server
     if unknown:
         raise ConfigError(
             f"{app_toml}: approve: no command is named "
             f"{', '.join(sorted(unknown))}"
         )
-    return AppTools(local_tools=local_tools, server_commands=server_commands)
+    return AppTools(
+        local_tools=local_tools,
+        server_commands=server_commands,
+        approved_server_commands=approved_server,
+    )
 
 
 def _load_server_tool(

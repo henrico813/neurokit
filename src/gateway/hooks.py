@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from neurokit.app.approvals import format_approval_prompt
 from neurokit.app.people import find_person
 from neurokit.gateway.profile import PLUGIN_NAME
 
@@ -57,6 +58,8 @@ class CallRecord:
 
     tool_call_id: str
     session_id: str
+    turn_id: str
+    turn_seq: int
     command: str
     args_digest: str
     turn: TurnInfo
@@ -64,10 +67,11 @@ class CallRecord:
 
 
 class TurnStore:
-    """The turns and calls the hooks stored in the last hour, and reply lines.
+    """The turns, calls, last reads and reply lines stored in the last hour.
 
     A session's reply lines wait for its turn's end; the next turn's start
-    drops any left over.
+    drops any left over. Each turn's last successful read is kept so
+    consecutive identical read-only calls can be refused.
 
     Hermes runs hooks and tool bodies on several agent threads, so each
     method holds one lock.
@@ -88,6 +92,8 @@ class TurnStore:
         self._turns: dict[str, tuple[float, TurnInfo]] = {}
         self._calls: dict[tuple[str, str, str], tuple[float, CallRecord]] = {}
         self._reply_lines: dict[str, list[str]] = {}
+        self._last_read: dict[str, tuple[float, tuple[str, str]]] = {}
+        self._turn_seq: dict[str, tuple[float, int]] = {}
 
     def add_turn(self, turn_id: str, turn: TurnInfo) -> None:
         """Stores the sender of the turn.
@@ -206,11 +212,80 @@ class TurnStore:
         with self._lock:
             return self._reply_lines.pop(session_id, [])
 
-    def _drop_old(self, now: float) -> None:
-        """Drops each turn and call stored over _RECORD_SECONDS ago.
+    def start_turn_call(self, turn_id: str) -> int:
+        """Advances the turn's call sequence and clears its last read.
 
-        add_turn and add_call call it before each write, so old entries
-        leave as new ones arrive.
+        check_tool_call calls this for each non-repeat app call so a
+        slower earlier read that finishes out of order cannot record
+        itself after a later call has started. Clearing the last read here
+        lets the same read run again after any other call, even a denied
+        one whose body never runs.
+
+        Args:
+            turn_id: The Hermes turn ID that the call belongs to.
+
+        Returns:
+            The new sequence number for this call within the turn.
+        """
+        with self._lock:
+            now = self._clock()
+            self._drop_old(now)
+            previous = self._turn_seq.get(turn_id)
+            seq = 1 if previous is None else previous[1] + 1
+            self._turn_seq[turn_id] = (now, seq)
+            self._last_read.pop(turn_id, None)
+            return seq
+
+    def record_last_read(
+        self, turn_id: str, command: str, args_digest: str, turn_seq: int
+    ) -> None:
+        """Stores the turn's last successful read when no newer call started.
+
+        plugin.py calls it only after a read-only command succeeds, so a
+        failed or denied call never blocks a retry. Comparing turn_seq
+        skips recording when a later call in the same turn already began.
+
+        Args:
+            turn_id: The Hermes turn ID to key the entry under.
+            command: The name of the read-only command that succeeded.
+            args_digest: The digest from digest_call_args.
+            turn_seq: The sequence number from start_turn_call for this call.
+        """
+        with self._lock:
+            current = self._turn_seq.get(turn_id)
+            if current is None:
+                return
+            if current[1] != turn_seq:
+                return
+            now = self._clock()
+            self._drop_old(now)
+            self._last_read[turn_id] = (now, (command, args_digest))
+
+    def is_last_read(
+        self, turn_id: str, command: str, args_digest: str
+    ) -> bool:
+        """Tells whether command and args_digest match the turn's last read.
+
+        Args:
+            turn_id: The Hermes turn ID to check.
+            command: The command name being checked.
+            args_digest: The digest from digest_call_args.
+
+        Returns:
+            True when the turn's last recorded read-only call had the same
+            command and argument digest.
+        """
+        with self._lock:
+            found = self._last_read.get(turn_id)
+        if found is None:
+            return False
+        return found[1] == (command, args_digest)
+
+    def _drop_old(self, now: float) -> None:
+        """Drops entries stored over _RECORD_SECONDS ago.
+
+        Writes to the store call it first, so old turns, calls, last reads
+        and turn sequences leave as new ones arrive.
 
         Args:
             now: The current clock reading, in the same units as the
@@ -227,15 +302,27 @@ class TurnStore:
             for key, entry in self._calls.items()
             if entry[0] >= cutoff
         }
+        self._last_read = {
+            turn_id: entry
+            for turn_id, entry in self._last_read.items()
+            if entry[0] >= cutoff
+        }
+        self._turn_seq = {
+            turn_id: entry
+            for turn_id, entry in self._turn_seq.items()
+            if entry[0] >= cutoff
+        }
 
 
 @dataclass(frozen=True)
 class ServedApp:
     """The one app the plugin serves, as the hooks and tool bodies see it.
 
-    ``titles`` maps each command to its title, and ``marked`` holds the
-    commands that run only after an approval message. ``output_dirs``
-    are the tools' output folders, as mounted in the gateway.
+    ``titles`` maps each command to its title, ``marked`` holds the
+    commands that run only after an approval message, and ``read_only``
+    holds the commands whose annotations mark them read-only.
+    ``output_dirs`` are the tools' output folders, as mounted in the
+    gateway.
     """
 
     app_name: str
@@ -246,6 +333,7 @@ class ServedApp:
     skill_names: tuple[str, ...]
     turns: TurnStore
     output_dirs: tuple[Path, ...] = ()
+    read_only: frozenset[str] = frozenset()
 
 
 def remember_sender(
@@ -297,10 +385,12 @@ def check_tool_call(
     turn_id: str,
     **_: object,
 ) -> dict | None:
-    """Blocks a tool outside the app, or asks for an approval message.
+    """Blocks outside tools or repeat reads, or asks for an approval message.
 
     The call's record is stored last, after every check that can fail,
-    so a body runs only a call this hook let through.
+    so a body runs only a call this hook let through. Consecutive repeat
+    calls to a read-only command with identical arguments in one turn are
+    blocked before any approval prompt or tool body runs.
 
     Args:
         served: The app's settings and turn store.
@@ -323,11 +413,27 @@ def check_tool_call(
     turn = served.turns.find_turn(turn_id)
     if turn is None:
         return {"action": "block", "message": _NOT_LISTED}
+    coerced = _coerce_like_hermes(tool_name, args)
+    args_digest = digest_call_args(coerced)
+    is_read_only = tool_name in served.read_only
+    is_repeat = served.turns.is_last_read(turn_id, tool_name, args_digest)
+    if is_read_only and is_repeat:
+        title = served.titles[tool_name]
+        return {
+            "action": "block",
+            "message": (
+                f'"{title}" already ran with these arguments in this turn;'
+                " reuse the earlier result instead of calling it again."
+            ),
+        }
+    turn_seq = served.turns.start_turn_call(turn_id)
     record = CallRecord(
         tool_call_id=tool_call_id,
         session_id=session_id,
+        turn_id=turn_id,
+        turn_seq=turn_seq,
         command=tool_name,
-        args_digest=digest_call_args(_coerce_like_hermes(tool_name, args)),
+        args_digest=args_digest,
         turn=turn,
     )
     served.turns.add_call(record)
@@ -335,7 +441,7 @@ def check_tool_call(
         return None
     return {
         "action": "approve",
-        "message": served.titles[tool_name],
+        "message": format_approval_prompt(served.titles[tool_name], coerced),
         "rule_key": _RULE_PREFIX + tool_call_id,
     }
 

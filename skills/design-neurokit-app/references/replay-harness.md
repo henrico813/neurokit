@@ -36,8 +36,11 @@ offers the app's commands to the model and runs each call.
   the words the app uses, so an explicit `null` fails as it would in
   the app. The command gets neurokit's
   `ScopedState`, so `max_state_bytes` holds as it does in the app.
-- A command that needs approval gets the scenario's answer. A No
-  returns the app's `declined` code and words.
+- A command that needs approval gets the scenario's answer.
+  `app.toml`'s `approve` list marks such a command, in the app or
+  behind `neurokit mcp`, and `approval=True` marks one in the app. A
+  No returns the app's `declined` code and words, and the command
+  does not run.
 - A command behind `neurokit mcp` runs on a real `neurokit mcp`
   process. Fixtures reach it through its environment: a draft folder
   and a fake service's URL.
@@ -240,6 +243,18 @@ DECLINED = (
 )
 
 
+def find_decline(command: dict, approval: str) -> dict | None:
+    """Returns the app's reply to a No, or None when the command may run.
+
+    approval is the scenario's answer, allow or deny.
+    """
+    answered_no = approval != "allow"
+    if command["approval"] and answered_no:
+        text = DECLINED.format(command["title"])
+        return {"error": text, "code": "declined", "write": NOT_SENT}
+    return None
+
+
 class LocalRunner:
     """Runs the commands of a tool in the app, with neurokit's checks."""
 
@@ -275,9 +290,9 @@ class LocalRunner:
         if problem:
             text = f'"{title}" was not run: {problem}.'
             return {"error": text, "code": "invalid-request", "write": None}
-        if command["approval"] and self.approval != "allow":
-            text = DECLINED.format(title)
-            return {"error": text, "code": "declined", "write": NOT_SENT}
+        declined = find_decline(command, self.approval)
+        if declined:
+            return declined
         found = self.tool.commands[key]
         cap = found.settings["max_state_bytes"] or None
         scoped = ScopedState(self.state, cap)  # the app's own state object
@@ -309,8 +324,9 @@ class LocalRunner:
 class McpRunner:
     """Runs a served tool's commands on a real neurokit mcp process."""
 
-    def __init__(self, path: Path, env: dict[str, str]):
-        """Starts neurokit mcp on a free port, with env added for the tool."""
+    def __init__(self, path: Path, env: dict[str, str], approval: str):
+        """Starts neurokit mcp on a free port, keeping one approval answer."""
+        self.approval = approval
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
@@ -334,6 +350,12 @@ class McpRunner:
 
     def run(self, command: dict, args: dict) -> dict:
         """Returns the reply the NeuroKit plugin would give the model."""
+        # The gateway asks before it calls the server, so a No never
+        # reaches neurokit mcp.
+        declined = find_decline(command, self.approval)
+        if declined:
+            return declined
+
         async def send():
             """Sends the call over MCP and returns its result."""
             async with Client(self.url, auth=self.token) as client:
@@ -411,6 +433,7 @@ SKILL_VIEW = {"type": "function", "function": {
 def load_app(app_dir: Path) -> dict:
     """Reads what the app reads: instructions, skills and tools files."""
     app = tomllib.loads((app_dir / "app.toml").read_text())
+    approve = set(app.get("approve", []))
     folder = app_dir / app.get("skills", "skills")
     skills = {p.parent.name: p.read_text()
               for p in sorted(folder.glob("*/SKILL.md"))}
@@ -418,7 +441,10 @@ def load_app(app_dir: Path) -> dict:
     for entry in app["tools"]:
         tools_file = json.loads((app_dir / entry["tools_file"]).read_text())
         for command in tools_file["commands"]:
-            commands[command["name"]] = {**command, "entry": entry}
+            # app.toml's approve list guards a command as approval=True does.
+            approval = command.get("approval") or command["name"] in approve
+            commands[command["name"]] = {**command, "approval": approval,
+                                         "entry": entry}
     names = ", ".join(f"neurokit:{name}" for name in skills)
     system = app["instructions"]
     if skills:  # the same line the NeuroKit plugin adds on each turn
@@ -465,9 +491,10 @@ def start_fake_budget(limits: dict) -> ThreadingHTTPServer:
 
 def start_runner(entry: dict, scenario: dict, folder: Path, stack):
     """Starts the runner for one [[tools]] entry, with its fixtures."""
+    approval = scenario.get("approval", "deny")
     if "path" in entry:
         return LocalRunner(APP / entry["path"], scenario.get("state"),
-                           scenario.get("approval", "deny"))
+                           approval)
     budget = start_fake_budget(dict(scenario.get("budget", {})))
     stack.callback(budget.server_close)
     stack.callback(budget.shutdown)
@@ -475,7 +502,7 @@ def start_runner(entry: dict, scenario: dict, folder: Path, stack):
            "BUDGET_API": f"http://127.0.0.1:{budget.server_port}"}
     # neurokit tools writes x.tools.json beside x.py.
     stem = Path(entry["tools_file"]).name.removesuffix(".tools.json")
-    return McpRunner(APP / "tools" / f"{stem}.py", env)
+    return McpRunner(APP / "tools" / f"{stem}.py", env, approval)
 
 
 def start_runners(app: dict, scenario: dict, folder: Path, stack) -> dict:
@@ -619,9 +646,10 @@ This test plays the model from a list, so it checks the harness
 itself: a turn that reads before it stages, the unsafe check, broken
 JSON arguments, neurokit's refusal of an explicit `null`, a No to an
 approval, and a real call to `neurokit mcp`. It also runs the served
-confirm command on `neurokit mcp`: a write, a used version, a budget
-changed after the preview, and a write the service drops. It needs
-neurokit's `mcp` extra and a free local port, but no model server.
+confirm command on `neurokit mcp`: a No, a write, a used version, a
+budget changed after the preview, and a write the service drops. It
+needs neurokit's `mcp` extra and a free local port, but no model
+server.
 
 ```python
 # tests/test_replay.py
@@ -745,7 +773,7 @@ def test_null_argument_is_refused_like_neurokit(monkeypatch):
 
 
 def test_approval_no_returns_declined(monkeypatch):
-    """A No to the approval question returns the app's declined code.
+    """A No to the approval message returns the app's declined code.
 
     Without it, a replay could not check what the model does after a
     person refuses.
@@ -879,4 +907,21 @@ def test_confirm_limit_flags_dropped_write_sent(monkeypatch):
 
     assert done["code"] == "verification-failed"
     assert done["write"] == "sent"
+
+
+def test_served_no_returns_declined(monkeypatch):
+    """A No stops a served command that app.toml's approve list names.
+
+    The gateway asks before a served call, so a replay that ran the
+    command anyway would not show what the model does after a No.
+    """
+    budget = serve_budget(monkeypatch, {"food": 20000})
+    app = run_replay.load_app(run_replay.APP)
+    refused = {**load_scenario(), "approval": "deny"}
+
+    with run_replay.started(app, refused) as runners:
+        done = confirm_food(app, runners, stage_food(app, runners))
+
+    assert done["code"] == "declined"
+    assert budget["food"] == 20000
 ```

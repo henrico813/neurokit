@@ -468,6 +468,65 @@ class TestStart:
             "background_review": {"enabled": False},
         }
 
+    def test_start_leaves_new_command_unprompted(self, tmp_path, capsys):
+        """A first start turns off the /new confirmation, in manual mode.
+
+        A person who moves an app to NeuroKit would otherwise confirm /new
+        in every chat, and approvals.mode must stay manual.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        config_path = tmp_path / "data" / "hermes" / "config.yaml"
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        assert json.loads(config_path.read_text())["approvals"] == {
+            "mode": "manual",
+            "destructive_slash_confirm": False,
+        }
+
+    @pytest.mark.parametrize(
+        "saved_config",
+        [
+            pytest.param(
+                '{"approvals": {"mode": "yolo",'
+                ' "destructive_slash_confirm": true,'
+                ' "mcp_reload_confirm": false}}',
+                id="json",
+            ),
+            pytest.param(
+                '{"approvals": {"mode": "yolo", "destructive_slash_confirm":'
+                ' true,\nmcp_reload_confirm: false}, "display":'
+                ' {"busy_input_mode": "queue"}}',
+                id="hermes-always-edit",
+            ),
+        ],
+    )
+    def test_restart_keeps_answers_resets_manual_mode(
+        self, tmp_path, capsys, saved_config
+    ):
+        """A restart keeps saved "always" answers and sets mode to manual.
+
+        Hermes saves an "always" answer by editing the JSON file in place.
+        It keeps the braces and adds the key without quotes, as in the
+        second case. Losing the answer undoes the person's choice.
+        """
+        _write_fake_hermes(tmp_path)
+        install = _write_install(tmp_path)
+        config_path = tmp_path / "data" / "hermes" / "config.yaml"
+        _run_start(_SAMPLE_APP, install, capsys)
+        config_path.write_text(saved_config)
+
+        code, err = _run_start(_SAMPLE_APP, install, capsys)
+
+        assert (code, err) == (0, "")
+        assert json.loads(config_path.read_text())["approvals"] == {
+            "mode": "manual",
+            "destructive_slash_confirm": True,
+            "mcp_reload_confirm": False,
+        }
+
     def test_start_refuses_channel_with_line_break(self, tmp_path, capsys):
         """A channel ID with a line break is refused before .env is written.
 
@@ -972,14 +1031,14 @@ class TestStart:
         allowed = config["gateway"]["media_delivery_allow_dirs"]
         assert allowed == [str(tmp_path / "out")]
 
-    def test_start_refuses_approve_on_server_command(
+    def test_start_accepts_approve_on_server_command(
         self, tmp_path, capsys, monkeypatch
     ):
-        """An approve name on a command behind an MCP server says why.
+        """An approve name on a served command starts the gateway cleanly.
 
-        The command exists, so the old refusal, no command is named
-        add_note, would send the admin looking for a typo that is not
-        there.
+        App authors list served commands under approve in app.toml so the
+        gateway asks before calling the server; refusing those names would
+        block every guarded server command at startup.
         """
         pytest.importorskip("fastmcp")
         _write_fake_hermes(tmp_path)
@@ -990,9 +1049,8 @@ class TestStart:
 
         code, err = _run_start(app_dir, install, capsys)
 
-        assert code == 1
-        assert "approve: add_note runs behind an MCP server" in err
-        assert not (tmp_path / "data" / "hermes" / "child.json").exists()
+        assert (code, err) == (0, "")
+        assert (tmp_path / "data" / "hermes" / "child.json").is_file()
 
     @pytest.mark.parametrize(
         ("other_tool", "refusal"),

@@ -84,7 +84,7 @@ A server with no auth trusts anyone who reaches it, so the network is its only b
 
 The server is not told how much time the call has left. NeuroKit waits up to three seconds past the call's deadline before it gives up. The deadline is 120 seconds, unless `[tool_call_seconds]` in `install.toml` names the tool, as [How a call travels](serve-a-tool-over-mcp.md#how-a-call-travels) shows.
 
-An imported command cannot wait for a person's approval. When the `approve` list in `app.toml` names one, the app does not start, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) says for any MCP server's command.
+To ask a person yes or no before the app calls an imported command, list its name under `approve` in `app.toml`. The gateway asks the person and refuses the call without reaching the server on no, timeout or `/yolo`, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows.
 
 ### Check what reaches the model
 

@@ -41,10 +41,11 @@ Not for: keeping a secret away from the model, which
 2. Decide where the tool runs:
    - It holds no secret and needs no environment variable or
      third-party package of its own: it runs inside the app, and
-     `app.toml` names its file with `path`. A command that deletes or
-     sends something can then ask a person for a yes first: mark it
-     `approval=True`, as the `approve` bullets of "Edit app.toml" in
-     [Set up and check an app][check-an-app] say.
+     `app.toml` names its file with `path`. To have a person say yes
+     before a command that deletes, replaces or reaches other people
+     runs, list it under `approve` in `app.toml` or set
+     `approval=True` on it, as the `approve` bullets of "Edit
+     app.toml" in [Set up and check an app][check-an-app] say.
    - It holds a login, a key or a file the model must not read: it
      runs behind an MCP server, a separate server that holds the
      secret. Load `keep-neurokit-secret` now. It says what such a
@@ -52,6 +53,11 @@ Not for: keeping a secret away from the model, which
    - It holds no secret, but needs its own environment variable or a
      third-party package: it also runs behind an MCP server, by
      following [Serve a tool over MCP][serve-a-tool-over-mcp].
+
+   Behind an MCP server, `neurokit mcp` refuses `approval=True`, so a
+   command that deletes, replaces or reaches other people goes under
+   `approve` in `app.toml`, as "List it in app.toml" in
+   [Serve a tool over MCP][serve-a-tool-over-mcp] says.
 3. Clone <https://github.com/henrico813/neurokit> once, and install
    both parts from that clone, so the command and the library match.
    The clone's root holds the library:

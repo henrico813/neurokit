@@ -274,6 +274,25 @@ def _write_approve_app(tmp_path: Path) -> Path:
     return app_dir
 
 
+def _enable_approve(app_dir: Path, *commands: str) -> Path:
+    """Adds an approve list to app_dir/app.toml before its first tool table.
+
+    Args:
+        app_dir: The app folder whose app.toml is updated.
+        commands: Command names to list under ``approve``.
+
+    Returns:
+        The same app folder, for chaining in tests.
+    """
+    app_toml = app_dir / "app.toml"
+    approve = json.dumps(list(commands))
+    updated = app_toml.read_text().replace(
+        "\n[[tools]]", f"\napprove = {approve}\n\n[[tools]]", 1
+    )
+    app_toml.write_text(updated)
+    return app_dir
+
+
 def _coerce_number_text(tool_name: str, args: dict) -> dict:
     """Hermes's coerce_tool_args, turning a number such as "1.0" into 1."""
     if "number" in args:
@@ -303,15 +322,25 @@ def _check(
     args: dict,
     tool_call_id: str,
     session_id: str = _SESSION,
+    turn_id: str = _TURN,
 ):
-    """Runs pre_tool_call for one call in the turn; returns its verdict."""
+    """Runs pre_tool_call for one call in the turn; returns its verdict.
+
+    Args:
+        ctx: The registered plugin context.
+        tool: The command name the model calls.
+        args: The model's arguments.
+        tool_call_id: The ID Hermes gives the call.
+        session_id: The Hermes session that makes the call.
+        turn_id: The Hermes turn the call belongs to.
+    """
     return ctx.hooks["pre_tool_call"](
         tool_name=tool,
         args=args,
         task_id="task-1",
         session_id=session_id,
         tool_call_id=tool_call_id,
-        turn_id=_TURN,
+        turn_id=turn_id,
         api_request_id="request-1",
         middleware_trace=[],
     )
@@ -326,15 +355,29 @@ def _run_body(
     return json.loads(text)
 
 
-def _call(ctx: FakeContext, tool: str, args: dict, choice=None):
+def _call(
+    ctx: FakeContext,
+    tool: str,
+    args: dict,
+    choice=None,
+    turn_id: str = _TURN,
+):
     """Runs one call through the hooks and the body, as Hermes would.
 
     A block returns its message. After an approve, a given choice goes
     to post_approval_response. The body runs even after Deny or no
     answer, so the tests check its own guard too.
+
+    Args:
+        ctx: The registered plugin context.
+        tool: The command name the model calls.
+        args: The model's arguments.
+        choice: The person's answer to an approval message, or None
+            when nobody answers, as under /yolo.
+        turn_id: The Hermes turn the call belongs to.
     """
     tool_call_id = uuid.uuid4().hex
-    verdict = _check(ctx, tool, args, tool_call_id)
+    verdict = _check(ctx, tool, args, tool_call_id, turn_id=turn_id)
     if verdict and verdict["action"] == "block":
         return verdict["message"]
     if verdict and choice is not None:
@@ -343,7 +386,7 @@ def _call(ctx: FakeContext, tool: str, args: dict, choice=None):
             choice=choice,
             session_key="key-1",
             surface="gateway",
-            turn_id=_TURN,
+            turn_id=turn_id,
             tool_call_id=tool_call_id,
             session_id=_SESSION,
         )
@@ -382,6 +425,37 @@ def _audit_rows(tmp_path: Path) -> list[tuple]:
     db = sqlite3.connect(tmp_path / "data" / "kit.db")
     query = "SELECT person, command, code, write FROM audit"
     rows = db.execute(query).fetchall()
+    db.close()
+    return rows
+
+
+def _read_audit_approvals(tmp_path: Path) -> list[tuple]:
+    """Reads kit.db's audit rows including each row's approval label.
+
+    Args:
+        tmp_path: The folder that holds data/kit.db.
+
+    Returns:
+        Each row's person, command, approval, code and write.
+    """
+    db = sqlite3.connect(tmp_path / "data" / "kit.db")
+    query = "SELECT person, command, approval, code, write FROM audit"
+    rows = db.execute(query).fetchall()
+    db.close()
+    return rows
+
+
+def _read_ask_rows(tmp_path: Path) -> list[tuple]:
+    """Reads kit.db's ask rows.
+
+    Args:
+        tmp_path: The folder that holds data/kit.db.
+
+    Returns:
+        Each row's person, command and status.
+    """
+    db = sqlite3.connect(tmp_path / "data" / "kit.db")
+    rows = db.execute("SELECT person, command, status FROM asks").fetchall()
     db.close()
     return rows
 
@@ -460,6 +534,82 @@ class TestApprovalMessage:
         assert first["code"] == "approval-unavailable"
         listed = _call(context, "list_notes", {})
         assert listed == {"result": [{"number": 1, "text": "buy eggs"}]}
+
+    def test_approval_prompt_omits_empty_arguments(self, ctx):
+        """A marked command with no arguments shows only its title.
+
+        Appending an empty separator would clutter no-argument prompts
+        like clear_notes.
+        """
+        _send(ctx, _FRIEND)
+
+        verdict = _check(ctx, "clear_notes", {}, "call-1")
+
+        assert verdict["action"] == "approve"
+        assert verdict["message"] == "Clear all notes"
+
+    def test_approval_prompt_shows_argument_summary(self, tv_app, tmp_path):
+        """In-app and served prompts show the title and argument summary.
+
+        A person needs to see what a command will save or send before
+        pressing Allow.
+        """
+        in_app_dir = tmp_path / "in-app"
+        in_app_dir.mkdir()
+        local_ctx = _register(in_app_dir, _write_approve_app(in_app_dir))
+        _send(local_ctx, _FRIEND)
+
+        served_ctx = _register(tmp_path, _enable_approve(tv_app, "open_link"))
+        _send(served_ctx, _FRIEND)
+
+        local_verdict = _check(
+            local_ctx, "add_note", {"text": "buy milk"}, "call-1"
+        )
+        served_verdict = _check(
+            served_ctx,
+            "open_link",
+            {"link": "https://example.com/my_page"},
+            "call-2",
+        )
+
+        assert local_verdict["message"] == "Add a note: text=buy milk"
+        assert served_verdict["message"] == (
+            "Open a link: link=https://example.com/my_page"
+        )
+
+    def test_approval_prompt_sanitizes_and_caps_summary(self, tmp_path):
+        """Prompts strip newlines, markdown, mentions, and cap at 200 chars.
+
+        Untrusted argument text must stay on one plain line and never
+        ping a channel. A mention between a link's parts must not leave a
+        live link, and a cut that ends inside "@herexxxx" must not leave
+        a new "@here".
+        """
+        context = _register(tmp_path, _write_approve_app(tmp_path))
+        _send(context, _FRIEND)
+        dirty = (
+            "# Title\n> **bold** _em_ __under__ ~~no~~ `code` ||hid||\r\n"
+            "[click](https://evil.test) @everyone @HERE @**everyone**"
+        )
+
+        sanitized = _check(context, "add_note", {"text": dirty}, "call-1")
+        long_text = "x" * 186 + " @herexxxx"
+        capped = _check(context, "add_note", {"text": long_text}, "call-2")
+        hidden_link = "[click]@here(https://evil.example)"
+        unlinked = _check(context, "add_note", {"text": hidden_link}, "call-3")
+
+        assert sanitized["message"] == (
+            "Add a note: text=Title bold em under no code hid"
+            " click (https://evil.test)"
+        )
+        assert unlinked["message"] == (
+            "Add a note: text=click (https://evil.example)"
+        )
+        summary = capped["message"].removeprefix("Add a note: ")
+        assert len(summary) <= 200
+        assert summary.endswith("...")
+        assert "\n" not in capped["message"]
+        assert "@here" not in summary.lower()
 
 
 class TestToolCalls:
@@ -682,6 +832,241 @@ class TestServerCommands:
             "result": {"opened": "https://example.com"},
             "write": "verified",
         }
+
+    def test_served_command_runs_once_audits_label(self, tv_app, tmp_path):
+        """A served command in approve runs once on yes, with its label.
+
+        Allowing the prompt lets the gateway call neurokit mcp and record
+        the approval label; replaying the body without a fresh check must
+        refuse. The choice words map to yes in the same code as for
+        in-process commands, which their own test covers.
+        """
+        context = _register(tmp_path, _enable_approve(tv_app, "open_link"))
+        _send(context, _FRIEND)
+
+        opened = _call(
+            context,
+            "open_link",
+            {"link": "https://example.com"},
+            choice="always",
+        )
+        again = _run_body(
+            context, "open_link", {"link": "https://example.com"}
+        )
+
+        assert opened == {
+            "result": {"opened": "https://example.com"},
+            "write": "verified",
+        }
+        assert again["code"] == "approval-unavailable"
+        [(person, command, label, code, write)] = _read_audit_approvals(
+            tmp_path
+        )
+        assert (person, command, code, write) == (
+            "friend1",
+            "open_link",
+            None,
+            "verified",
+        )
+        assert label.startswith("discord:friend1:ask-")
+
+    @pytest.mark.parametrize(
+        ("choice", "code"),
+        [
+            pytest.param("deny", "declined", id="deny"),
+            pytest.param("timeout", "approval-unavailable", id="timeout"),
+            pytest.param(None, "approval-unavailable", id="yolo-or-no-answer"),
+        ],
+    )
+    def test_served_command_refused_without_allow(
+        self, tv_app, tmp_path, choice, code
+    ):
+        """Deny, timeout, or /yolo refuses a served command before the server.
+
+        A guarded external action must never reach the MCP server without
+        a recorded yes, even when /yolo skips Hermes's prompt.
+        """
+        context = _register(tmp_path, _enable_approve(tv_app, "open_link"))
+        _send(context, _FRIEND)
+
+        refused = _call(
+            context,
+            "open_link",
+            {"link": "https://example.com"},
+            choice=choice,
+        )
+
+        assert refused["code"] == code
+        assert refused["write"] == "not-sent"
+        assert _read_audit_approvals(tmp_path) == [
+            ("friend1", "open_link", "", code, "not-sent")
+        ]
+
+    @pytest.mark.parametrize(
+        ("choice", "status"),
+        [
+            pytest.param("always", "yes", id="allow"),
+            pytest.param("deny", "no", id="deny"),
+            pytest.param(None, "unavailable", id="yolo-or-no-answer"),
+        ],
+    )
+    def test_served_ask_records_person_choice(
+        self, tv_app, tmp_path, choice, status
+    ):
+        """A served command's ask row records yes, no or unavailable.
+
+        The asks table is the record of what the person answered for a
+        served call. A wrong status there claims a yes the person never
+        gave, or hides a No or a missing answer.
+        """
+        context = _register(tmp_path, _enable_approve(tv_app, "open_link"))
+        _send(context, _FRIEND)
+
+        _call(
+            context,
+            "open_link",
+            {"link": "https://example.com"},
+            choice=choice,
+        )
+
+        assert _read_ask_rows(tmp_path) == [("friend1", "open_link", status)]
+
+
+class TestRepeatReadBlock:
+    """Consecutive repeat read-only calls refuse and advise reuse."""
+
+    def test_repeat_read_blocked_in_same_turn(self, fetch_app, tmp_path):
+        """Second and later identical read-only calls in one turn are refused.
+
+        Blocking consecutive identical reads stops stalled model loops for
+        both in-app and served commands. A block means the body never ran,
+        so the server is not called again.
+        """
+        local_dir = tmp_path / "local"
+        local_dir.mkdir()
+        local_ctx = _register(local_dir, _SAMPLE_APP)
+        _send(local_ctx, _FRIEND)
+
+        first = _call(local_ctx, "list_notes", {})
+        second = _call(local_ctx, "list_notes", {})
+        third = _call(local_ctx, "list_notes", {})
+
+        assert first == {"result": []}
+        assert '"List the notes"' in second
+        assert "reuse the earlier result" in second
+        assert third == second
+
+        served_ctx = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        _send(served_ctx, _FRIEND)
+        fetched = _call(served_ctx, "fetch_page", {"name": "page.txt"})
+        repeated = _call(served_ctx, "fetch_page", {"name": "page.txt"})
+
+        assert fetched["result"] == {"person": "friend1", "app": "fetch-app"}
+        assert '"Fetch a page"' in repeated
+        assert "reuse the earlier result" in repeated
+
+    def test_read_reruns_after_any_intervening_change(
+        self, fetch_app, tmp_path
+    ):
+        """Reads run again after a write, different arguments, or a new turn.
+
+        Repeat detection must not break list-after-add sequences, reading
+        another item and coming back, or asking again on the next turn.
+        """
+        local_dir = tmp_path / "local"
+        local_dir.mkdir()
+        local_ctx = _register(local_dir, _SAMPLE_APP)
+        _send(local_ctx, _FRIEND, turn_id="turn-1")
+
+        first = _call(local_ctx, "list_notes", {}, turn_id="turn-1")
+        _call(local_ctx, "add_note", {"text": "buy milk"}, turn_id="turn-1")
+        after_write = _call(local_ctx, "list_notes", {}, turn_id="turn-1")
+        _send(local_ctx, _FRIEND, turn_id="turn-2")
+        next_turn = _call(local_ctx, "list_notes", {}, turn_id="turn-2")
+
+        assert first == {"result": []}
+        assert after_write == {"result": [{"number": 1, "text": "buy milk"}]}
+        assert next_turn == after_write
+
+        served_ctx = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        _send(served_ctx, _FRIEND)
+        page_a = _call(served_ctx, "fetch_page", {"name": "a.txt"})
+        page_b = _call(served_ctx, "fetch_page", {"name": "b.txt"})
+        page_a_again = _call(served_ctx, "fetch_page", {"name": "a.txt"})
+
+        assert page_a["files"][0]["name"] == "a.txt"
+        assert page_b["files"][0]["name"] == "b.txt"
+        assert page_a_again["files"][0]["name"] == "a.txt"
+
+    def test_failed_or_denied_read_can_retry(self, fetch_app, tmp_path):
+        """A failed or denied read-only call can retry with the same args.
+
+        Only a successful read should be reused; refusing retries after a
+        failure or denied approval would trap the model with no result.
+        """
+        served_ctx = _register(tmp_path, fetch_app, _FETCH_INSTALL)
+        _send(served_ctx, _FRIEND)
+
+        failed_first = _call(served_ctx, "fetch_page", {"name": ""})
+        failed_retry = _call(served_ctx, "fetch_page", {"name": ""})
+
+        assert failed_first["code"] == "invalid-request"
+        assert failed_retry["code"] == "invalid-request"
+
+        approve_dir = tmp_path / "approve-read"
+        approve_dir.mkdir()
+        out_dir = tmp_path / "out"
+        install = _INSTALL + f'\n[tool_output_dirs]\nfetch = "{out_dir}"\n'
+        read_ctx = _register(
+            approve_dir, _enable_approve(fetch_app, "fetch_page"), install
+        )
+        _send(read_ctx, _FRIEND)
+
+        denied = _call(
+            read_ctx, "fetch_page", {"name": "page.txt"}, choice="deny"
+        )
+        retried = _call(
+            read_ctx, "fetch_page", {"name": "page.txt"}, choice="once"
+        )
+        blocked = _call(
+            read_ctx, "fetch_page", {"name": "page.txt"}, choice="once"
+        )
+
+        assert denied["code"] == "declined"
+        assert retried["result"] == {"person": "friend1", "app": "fetch-app"}
+        assert "reuse the earlier result" in blocked
+
+    def test_read_runs_after_denied_other_call(self, ctx):
+        """A read runs again after another call whose body never ran.
+
+        Hermes skips the body of a denied call, so only that call's check
+        ends the run of identical reads. Without it, the model gets the
+        reuse message for a read that is no longer consecutive.
+        """
+        _send(ctx, _FRIEND)
+        _call(ctx, "list_notes", {})
+        _check(ctx, "clear_notes", {}, "call-2")
+
+        again = _call(ctx, "list_notes", {})
+
+        assert again == {"result": []}
+
+    def test_late_read_does_not_block_next(self, ctx):
+        """A read checked before a write that finishes late does not block.
+
+        Hermes runs hooks and tool bodies on several threads, so a slower
+        read finishing after a newer write must not block the follow-up
+        read.
+        """
+        _send(ctx, _FRIEND)
+        _check(ctx, "list_notes", {}, "call-1")
+        _call(ctx, "add_note", {"text": "buy milk"})
+
+        late = _run_body(ctx, "list_notes", {})
+        after = _call(ctx, "list_notes", {})
+
+        assert late == {"result": [{"number": 1, "text": "buy milk"}]}
+        assert after == {"result": [{"number": 1, "text": "buy milk"}]}
 
 
 class TestReturnedFiles:

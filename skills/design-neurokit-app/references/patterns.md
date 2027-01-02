@@ -63,9 +63,11 @@ take plain values, so a test calls them with no `Call`.
 - Its version is a counter in the person's state. Calls on that state
   take turns, so each preview gets a new number. A served tool keeps
   no state, so [mcp-drafts.md](mcp-drafts.md) uses a random version.
-- The approval question shows only the title, so the title names the
-  preview. The skill's "Split each change into a preview and a yes"
-  says why the model still asks "Delete these?" in the chat.
+- The title names the preview, since the approval message that
+  [Set up and check an app][check-an-app] describes does not show
+  the staged items. The skill's "Split each change into a preview
+  and a yes" says why the model still asks "Delete these?" in the
+  chat.
 - `list_expenses` shows the newest 20 rows and says how many more
   there are. 400 rows would exceed `max_response_bytes`, which Terms
   in neurokit's [README][readme] defines. A small model also loses
@@ -395,6 +397,7 @@ You keep each person's expense log and the team's budget. \
 Use a command for every amount, date and total; never work one out \
 yourself. When a reply has say lines, send them word for word. \
 Before any change, read the skill for it with skill_view."""
+approve = ["confirm_limit"]
 
 [[tools]]
 path = "tools/expenses.py"
@@ -420,10 +423,10 @@ description: How to list, add and delete a person's expenses, and how to change 
 
 - For "what did I spend", call list_expenses. Leave out month for this month.
 - To add, call add_expense with the amount in whole cents: 12.50 is 1250.
-- To delete, call list_expenses, then stage_delete with the ids. Send its say lines and ask "Delete these?". Call delete_staged with its version only after the person says yes in their next message.
+- To delete, call list_expenses, then stage_delete with the ids. Send its say lines and ask "Delete these?". Call delete_staged with its version only after the person says yes in a later message.
 - To change a budget limit, call stage_limit, send its say line, and call confirm_limit only after the person says yes in a later message.
 - When the person says no, or asks for something else, call neither delete_staged nor confirm_limit.
-- When a reply has an error, follow its message, such as calling list_expenses again.
+- When a reply has an error, follow its message, such as calling list_expenses again after a failed delete_staged.
 ```
 
 ## Unit tests
@@ -590,3 +593,4 @@ uv run python -m pytest tests
 
 [readme]:https://github.com/henrico813/neurokit/blob/main/README.md#terms
 [write-a-python-tool]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/write-a-python-tool.md
+[check-an-app]:https://github.com/henrico813/neurokit/blob/main/docs/how-to/check-an-app.md

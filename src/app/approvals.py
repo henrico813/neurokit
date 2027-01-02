@@ -3,13 +3,17 @@
 The ask takes two rounds of one MCP tool call. The server records the ask
 and returns its question; the app's elicitation handler asks the person,
 and the client calls again with the answer. A No, a late answer or a missing asker
-is a refusal the model can read. Read ``ask_for_approval`` first.
+is a refusal the model can read. Read ``ask_for_approval`` first. The
+Hermes gateway asks the person itself, then records the answer with
+``record_gateway_approval``.
 """
 
 import asyncio
 import json
 import logging
+import re
 import sqlite3
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
@@ -31,6 +35,16 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 _ASK_SECONDS = 300.0
+_MAX_SUMMARY_CHARS = 200
+# Markdown and mass mentions removed from approval summaries, so model
+# text shows as one plain line in the chat.
+_LINE_PREFIX = re.compile(r"^\s*(?:#{1,6}\s+|>{1,3}\s*)+", re.MULTILINE)
+_ESCAPED_MARKDOWN = re.compile(r"\\([*_`~|\[\]()#>@\\])")
+_MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\(([^)]*)\)")
+_MARKDOWN_SYMBOLS = re.compile(r"[*`~|]")
+# Keeps a _ inside a word, such as my_page, and drops emphasis marks.
+_MARKDOWN_UNDERSCORE = re.compile(r"_{2,}|(?<!\w)_|_(?!\w)")
+_MENTIONS = re.compile(r"@(?:everyone|here)\b", re.IGNORECASE)
 # The key of the ask in the round's input requests and in the answers.
 _ASK_KEY = "approval"
 _YES_SCHEMA = {
@@ -174,24 +188,124 @@ class AskStore:
         self._db.close()
 
 
+def format_approval_prompt(title: str, args: Mapping[str, object]) -> str:
+    """Returns the approval prompt text for a command and its arguments.
+
+    Shows only the title when the call has no arguments, and appends a
+    sanitized single-line summary capped at 200 characters otherwise.
+
+    Args:
+        title: The command's title from its tool definition.
+        args: The call's arguments, keyed by parameter name.
+
+    Returns:
+        The prompt text to show the person.
+    """
+    summary = summarize_approval_args(args)
+    if not summary:
+        return title
+    return f"{title}: {summary}"
+
+
+def summarize_approval_args(args: Mapping[str, object]) -> str:
+    """Returns a sanitized single-line summary of call arguments.
+
+    Returns an empty string when args is empty. Summaries longer than
+    200 characters are cut and end with ``...``.
+
+    Args:
+        args: The call's arguments, keyed by parameter name.
+
+    Returns:
+        A single-line summary of at most 200 characters, or an empty
+        string when there are no arguments.
+    """
+    if not args:
+        return ""
+    parts = []
+    for key, value in args.items():
+        clean_key = _clean_summary_text(str(key))
+        clean_value = _clean_summary_text(_format_arg_value(value))
+        parts.append(f"{clean_key}={clean_value}")
+    summary = ", ".join(parts)
+    if len(summary) > _MAX_SUMMARY_CHARS:
+        cut = summary[: _MAX_SUMMARY_CHARS - 3].rstrip()
+        # A cut inside a word such as "@herexxxx" can leave a new "@here".
+        cut = " ".join(_repeat_until_stable(_strip_mentions, cut).split())
+        summary = f"{cut}..."
+    return summary
+
+
+def record_gateway_approval(
+    command: str,
+    title: str,
+    ctx: "Request",
+    choice: str | None,
+    *,
+    asks: AskStore,
+    clock: Callable[[], float] = time.time,
+) -> str:
+    """Records a gateway approval choice and returns its audit label.
+
+    The gateway uses this for served commands listed under ``approve``
+    in app.toml before sending the call to the MCP server. Hermes has
+    already asked the person, so the ask row opens and closes in this
+    one call. Only ``approved`` returns a label. ``denied`` raises
+    ``declined``, and any other choice, such as None after a timeout or
+    /yolo, raises ``approval-unavailable``.
+
+    Args:
+        command: The tools file name of the command, such as open_link.
+        title: The command's title, quoted in refusal messages.
+        ctx: The Request naming the person, app and platform.
+        choice: The recorded choice, ``approved``, ``denied`` or None.
+        asks: The store that records and closes the ask row.
+        clock: Returns the current time in seconds.
+
+    Returns:
+        The audit label joining platform, person and ask ID with colons.
+
+    Raises:
+        Fail: With code ``declined`` or ``approval-unavailable`` and
+            write ``NOT_SENT`` when choice is not ``approved``.
+    """
+    ask_id = f"ask-{uuid.uuid4().hex[:12]}"
+    asks._record_ask(ask_id, ctx.person, command, clock())
+    if choice == "approved":
+        asks._close_ask(ask_id, Outcome.YES.value)
+        return f"{ctx.platform}:{ctx.person}:{ask_id}"
+    if choice == "denied":
+        asks._close_ask(ask_id, Outcome.NO.value)
+        message = _build_refusal_message("declined", title=title)
+        raise Fail("declined", message, write=NOT_SENT)
+    asks._close_ask(ask_id, "unavailable")
+    message = _build_refusal_message("approval-unavailable", title=title)
+    raise Fail("approval-unavailable", message, write=NOT_SENT)
+
+
 def ask_for_approval(
     command: dict,
     ctx: "Request",
+    args: Mapping[str, object] | None = None,
     *,
     asks: AskStore,
     clock: Callable[[], float],
 ) -> InputRequiredResult:
     """Records a pending ask and returns the round that asks the person.
 
-    The question is the command's title, such as "Clear all notes?". Model
-    text never reaches it, so a misled model cannot make a risky action
-    look harmless. FastMCP seals the request state, so the app cannot
-    change it before the next round.
+    The question is the command's title, such as "Clear all notes?", or
+    the title and a one-line argument summary, such as "Send a note:
+    body=hi". The ``?`` is added only when the call has no arguments.
+    Model text reaches the summary, so it is cut to 200 characters with
+    line breaks, markdown and @everyone or @here removed. FastMCP seals
+    the request state, so the app cannot change it before the next
+    round.
 
     Args:
         command: The command's dict, with its name and title.
         ctx: The request that makes the ask. Its fields are saved with
             the ask state.
+        args: The call's arguments to summarize in the prompt, or None.
         asks: The store that records the pending ask.
         clock: Returns the current time in seconds.
 
@@ -202,8 +316,11 @@ def ask_for_approval(
     ask_id = f"ask-{uuid.uuid4().hex[:12]}"
     asked_at = clock()
     asks._record_ask(ask_id, ctx.person, command["name"], asked_at)
+    prompt = format_approval_prompt(command["title"], args or {})
+    has_arguments = bool(args)
+    question = prompt if has_arguments else f"{prompt}?"
     params = ElicitRequestFormParams(
-        message=f"{command['title']}?", requested_schema=_YES_SCHEMA
+        message=question, requested_schema=_YES_SCHEMA
     )
     request_state = {
         "ask_id": ask_id,
@@ -372,3 +489,106 @@ def _build_refusal_message(code: str, *, title: str) -> str:
             " not run and must not be done another way."
         )
     raise ValueError(f"no refusal message for {code}")
+
+
+def _format_arg_value(value: object) -> str:
+    """Returns one argument value as plain text before sanitization.
+
+    Args:
+        value: One value from the call's arguments.
+
+    Returns:
+        Strings unchanged, booleans and None as JSON words, numbers as
+        text, and containers as JSON.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _unwrap_link(match: re.Match[str]) -> str:
+    """Returns link text and URL without markdown bracket syntax.
+
+    Args:
+        match: A regex match with the label in group 1 and URL in group 2.
+
+    Returns:
+        The label followed by the URL in parentheses, or only the URL when
+        the label is empty.
+    """
+    label = match.group(1)
+    target = match.group(2)
+    if not label:
+        return target
+    return f"{label} ({target})"
+
+
+def _repeat_until_stable(clean: Callable[[str], str], text: str) -> str:
+    """Applies one cleaning pass until the text stops changing.
+
+    One pass can expose a new match. Removing the mention from
+    "@every@everyoneone" leaves "@everyone", and removing it from
+    "[click]@here(url)" leaves a link.
+
+    Args:
+        clean: One cleaning pass over the text.
+        text: The text to clean.
+
+    Returns:
+        The text once another pass would change nothing.
+    """
+    while True:
+        next_text = clean(text)
+        if next_text == text:
+            return text
+        text = next_text
+
+
+def _strip_mentions(text: str) -> str:
+    """Removes the @everyone and @here mentions that one pass finds.
+
+    Args:
+        text: The text to clean.
+
+    Returns:
+        The text without those mentions.
+    """
+    return _MENTIONS.sub("", text)
+
+
+def _clean_summary_text(text: str) -> str:
+    """Turns text into one plain line without markdown or mass mentions.
+
+    Args:
+        text: Raw argument text or JSON text from a tool call.
+
+    Returns:
+        A single-line string with newlines, markdown formatting, and
+        @everyone or @here mentions removed.
+    """
+    return _repeat_until_stable(_clean_summary_once, text)
+
+
+def _clean_summary_once(text: str) -> str:
+    """Runs each summary cleaning step once, in order.
+
+    Args:
+        text: Raw argument text or the result of an earlier pass.
+
+    Returns:
+        The text after one pass, which can still hold a new match.
+    """
+    cleaned = _LINE_PREFIX.sub("", text)
+    cleaned = " ".join(cleaned.split())
+    cleaned = _ESCAPED_MARKDOWN.sub(r"\1", cleaned)
+    cleaned = _MARKDOWN_LINK.sub(_unwrap_link, cleaned)
+    cleaned = _MARKDOWN_SYMBOLS.sub("", cleaned)
+    cleaned = _MARKDOWN_UNDERSCORE.sub("", cleaned)
+    cleaned = _strip_mentions(cleaned)
+    return " ".join(cleaned.split())
