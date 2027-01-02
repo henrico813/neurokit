@@ -59,7 +59,8 @@ file holds its own rules and replies above its commands. The rules
 take plain values, so a test calls them with no `Call`.
 
 - `stage_delete` saves the draft under `call.conversation`, so a
-  preview from one chat never confirms in another.
+  preview from one chat never confirms in another, and a new preview
+  in the same chat replaces any earlier unsaved draft.
 - Its version is a counter in the person's state. Calls on that state
   take turns, so each preview gets a new number. A served tool keeps
   no state, so [mcp-drafts.md](mcp-drafts.md) uses a random version.
@@ -571,6 +572,30 @@ def test_other_chat_confirm_deletes_nothing():
         expenses.delete_staged(staged["version"], make_call(state, "chat-2"))
 
     assert len(state.get()["expenses"]) == 1
+
+
+def test_stage_delete_replaces_earlier_draft():
+    """A second preview in the same chat replaces the first unsaved one.
+
+    If drafts queued up, a yes to the newest preview could also delete
+    the expenses of an earlier preview that the person turned down.
+    """
+    state = make_state()
+    expenses.add_expense(1250, "food", make_call(state))
+    expenses.add_expense(2500, "travel", make_call(state))
+    first = expenses.stage_delete([1], make_call(state))
+
+    second = expenses.stage_delete([2], make_call(state))
+    with pytest.raises(Fail) as stale:
+        expenses.delete_staged(first["version"], make_call(state))
+    done = expenses.delete_staged(second["version"], make_call(state))
+
+    assert stale.value.code == "stale-preview"
+    assert stale.value.write == NOT_SENT
+    assert done.write == VERIFIED
+    assert [row["id"] for row in state.get()["expenses"]] == [1]
+    assert any("#2 " in line for line in second["say"])
+    assert all("#1 " not in line for line in second["say"])
 
 
 def test_add_expense_docstring_names_categories():

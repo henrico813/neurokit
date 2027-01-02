@@ -52,6 +52,9 @@ Not for: keeping a secret away from the model, which
    - It holds no secret, but needs its own environment variable or a
      third-party package: it also runs behind an MCP server, by
      following [Serve a tool over MCP][serve-a-tool-over-mcp].
+   - It makes open web requests: keep it out of any app that holds
+     private data, as "Where a tool runs" in
+     [Write a Python tool][write-a-python-tool] says.
 3. Clone <https://github.com/henrico813/neurokit> once, and install
    both parts from that clone, so the command and the library match.
    The clone's root holds the library:

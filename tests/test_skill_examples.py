@@ -80,7 +80,7 @@ def example_app(tmp_path_factory):
     root = tmp_path_factory.mktemp("example-app")
     env = build_example_app(root)
     printed = {}
-    for tool in ("expenses", "budget"):
+    for tool in ("expenses", "budget", "team_notes"):
         tool_file = f"{APP}/tools/{tool}.py"
         printed[tool] = run_python(
             root, env, "-m", "neurokit.cli", "tools", tool_file
@@ -92,7 +92,7 @@ class TestDesignAppExamples:
     """The example app that the design-neurokit-app skill's pages hold."""
 
     def test_example_tools_build_without_warnings(self, example_app):
-        """Both tool files build with no warning from neurokit tools.
+        """All example tool files build with no warning from neurokit tools.
 
         The skill's Final checks allow no warning, so an example that
         printed one would teach agents to ship it.

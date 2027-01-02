@@ -147,6 +147,8 @@ def fetch_page(topic: Topic, call: Call) -> Files:
 - The caller gets each file's path, its name, its size in bytes and its sha256. The path is relative to the output folder, such as `req-0123456789abcdef/page.txt`, so the caller must be able to read that same folder, such as through a shared mount.
 - A call that returns no file leaves no folder behind. The server does not delete a call's folder that holds returned files.
 
+A real fetch tool that gets pages the model picks makes open web requests, so keep it out of an app that holds private data, as [Where a tool runs](write-a-python-tool.md#where-a-tool-runs) says.
+
 ## Write its tools file
 
 On your own machine, install neurokit from a clone, as the Install section of [Check an app](check-an-app.md) shows. Then write the tools file from the module:
