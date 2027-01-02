@@ -159,8 +159,8 @@ each step.
   own words.
 - For a change to a running app: the chat that went wrong, with the
   person's messages and the bot's replies.
-- The data each tool reads or changes, and whether a tool holds a
-  secret, such as a login or a key.
+- The data each tool reads or changes, whether any tool holds private
+  data or a secret, and whether any tool makes open web requests.
 - The model the app runs and the URL that serves it, so the replay
   harness runs the same model.
 
@@ -245,6 +245,9 @@ allows, and these choices follow from it:
 - The test date: the clock function reads `EXPENSES_TEST_NOW`. Only
   the unit tests and the replay harness set it, in their own
   process, so a real call uses today's date.
+- Private data and open web requests: keep them in separate apps, as
+  "Where a tool runs" in [Write a Python tool][write-a-python-tool]
+  says.
 
 ### 4. Pick the commands
 
@@ -271,9 +274,17 @@ allows, and these choices follow from it:
 - Make reads forgiving: a missing month means this month, and the
   reply says which dates it used. Code does every date, sum, count
   and sort, and the model copies the result.
-- Give each setting its own setter, such as `stage_limit` for one
-  budget limit, never one command that patches free text into a
-  file.
+- Give each structured field, such as a budget, date or flight, its
+  own typed setter, such as `stage_limit`. Never add a command that
+  patches free text into a file. The one exception is the
+  allowlisted Markdown section in the next bullet.
+- For human-written Markdown sections, such as notes or schedules,
+  stage one allowlisted section at a time. Refuse YAML frontmatter,
+  which typed setters own. Refuse code-owned sections too: code
+  rewrites them, so a hand edit there is lost. "Staged Markdown
+  sections" in [references/mcp-drafts.md](references/mcp-drafts.md)
+  shows a served tool, since a tool in the app gets no variable that
+  names the note's file.
 
 `list_expenses` and `add_expense` in patterns.md show each rule.
 
@@ -293,7 +304,8 @@ allows, and these choices follow from it:
   tables. Text from outside, such as a note the person typed or a
   name from a service, goes through `clean()` first: one line, no
   backticks, cut short. The model reads say lines as the app's own
-  words, so outside text must not look like more of them.
+  words, so outside text must not look like more of them. A staged
+  preview is the one exception, as Step 6 says.
 - Test each command's `write` and `Fail` code, as "Where a tool
   runs" in [Write a Python tool][write-a-python-tool] says. Only
   `neurokit mcp` checks `Fail` codes and `write` pairings, so in the
@@ -322,6 +334,29 @@ allows, and these choices follow from it:
 `stage_delete` and `delete_staged` in patterns.md show the app kind.
 [references/mcp-drafts.md](references/mcp-drafts.md) shows the served
 kind: its draft file, its random version and its lock.
+
+Both kinds follow three staging rules:
+
+- Keep one live draft per chat and target. The target is the note,
+  record or value that the confirm command writes, such as the
+  person's expenses, one budget category or a team note. So staging
+  another section of the same note replaces the earlier draft for
+  that note. Each `stage_*` call replaces the earlier unsaved draft
+  for its target instead of adding to a queue, since a yes to the
+  newest preview could also save a queued draft the person turned
+  down. A confirm saves only the draft whose version it names.
+- Each preview's `say` lines show the whole pending change, old and
+  new, before asking yes or no, so nothing saves unseen. Keep them
+  compact for a phone. When the whole change is too long to show,
+  refuse to stage it and say why, as the section example in
+  [references/mcp-drafts.md](references/mcp-drafts.md) does. A cut
+  preview would let a yes save text the person never saw.
+- A preview of outside text, such as a note's lines, keeps each line
+  whole, unlike Step 5's `clean()`, since the person must see each
+  line a yes saves. It still swaps backticks for `'`. Labels such as
+  `Now:` and `After:`, and the indent before each line, mark the
+  lines as quoted text, so they do not read as more of the app's own
+  words.
 
 ### 7. Write the instructions and the app's skill
 
@@ -404,6 +439,9 @@ kind: its draft file, its random version and its lock.
 - A scenario answers a preview with "No, cancel", and the smoke tier
   passes. Your report names the tiers that ran and the model.
 - `instructions` holds no date, name or setting.
+- Each `stage_*` command follows the three staging rules in Step 6.
+- No app holds both private data and open web requests, as Step 3
+  says.
 
 ## References
 
@@ -411,8 +449,8 @@ kind: its draft file, its random version and its lock.
   write a tool in the app, the instructions, the app's skill or the
   unit tests.
 - [references/mcp-drafts.md](references/mcp-drafts.md): read when a
-  served tool needs a preview and a confirm command, or imports the
-  core package.
+  served tool needs a preview and a confirm command, stages a
+  Markdown section, or imports the core package.
 - [references/replay-harness.md](references/replay-harness.md): read
   when you write scenarios or run the harness.
 - [references/evaluation.md](references/evaluation.md): read only
