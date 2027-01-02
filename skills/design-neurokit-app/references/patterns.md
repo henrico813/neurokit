@@ -271,8 +271,8 @@ def load(call: Call) -> dict:
 def list_expenses(call: Call, month: Month | None = None) -> dict:
     """Lists a month's total and its newest 20 expenses.
 
-    month is "YYYY-MM", default this month; leave it out, never send
-    null. Send the say lines word for word.
+    month is "YYYY-MM", default this month. Send the say lines word for
+    word.
     """
     try:
         first, last = find_month_range(month, read_today())
@@ -306,8 +306,8 @@ def add_expense(
     """Adds one expense and returns its id.
 
     cents is whole cents: 12.50 is 1250. category is food, travel,
-    office or other. day is "YYYY-MM-DD", default today. Leave out what
-    the person did not say; never send null.
+    office or other. day is "YYYY-MM-DD", default today. Leave out note
+    when the person gave none, and never send null for it.
     """
     try:
         when = pick_day(day, read_today())
@@ -518,7 +518,9 @@ def fixed_today(monkeypatch):
 def test_added_expense_is_verified_and_listed():
     """A new expense reports VERIFIED and shows up in the month's list.
 
-    In the app nothing checks a wrong write, so this test is the check.
+    A missing or invalid write becomes change-unknown, and a wrong
+    NOT_SENT makes the model repeat the change, so this test checks for
+    VERIFIED.
     """
     state = make_state()
 
@@ -579,7 +581,8 @@ def test_other_chat_confirm_deletes_nothing():
 def test_add_expense_docstring_names_categories():
     """The add_expense docstring names every category word.
 
-    The model learns the words only from it, since the schema holds none.
+    category is a str for case-insensitive matching, so the schema holds
+    no enum choices.
     """
     for word in expenses.CATEGORIES:
         assert word in expenses.add_expense.__doc__

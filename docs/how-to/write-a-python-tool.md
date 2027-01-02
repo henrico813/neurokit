@@ -164,10 +164,10 @@ uv run python -m pytest test_notes.py
 The model picks a command from its name, its description and its input schema, which the tools file holds.
 
 - The description is the docstring, with its lines joined into one. `neurokit tools` warns when one passes 400 characters, since every model call carries it.
-- The input schema holds each argument's type, its limits and whether it is required. A `Field(description=...)` and a default value stay out of it, so the docstring says what each argument means and what it defaults to.
-- An argument is text, a whole number, true or false, a list or a `TypedDict`. neurokit refuses a `float` or a `Literal` when it loads the tool, so a price goes in as whole cents, and the function checks a word against its own list.
+- The input schema holds each argument's type, its limits, its choices, whether it is required, any `Field(description=...)`, and any Python default, which must be a JSON value. `Field(default=...)` is still refused, because Python uses the parameter's own default when the argument is left out.
+- An argument is text, a whole number, true or false, a `Literal` of one of those three types, a list or a `TypedDict`. neurokit refuses a `float` or a mixed `Literal` when it loads the tool, so a price goes in as whole cents.
 - A list takes `Field(max_length=...)`, and neurokit refuses `min_length` on it.
-- The model may leave out an argument typed `X | None = None`. neurokit refuses an explicit `null` for it as `invalid-request`, before the function runs.
+- For an argument typed `X | None = None`, the model may leave it out or send JSON `null`, and the function gets `None`. For a non-`None` default such as `limit: int = 10`, neurokit still refuses `null` as `invalid-request`.
 - The model reads a command's `title` too: each refusal and error message that neurokit writes quotes it, such as `"Save a note" was not run: ...`, and an MCP tool list holds it.
 - An approval message shows the title and the call's arguments on one line, such as `Add a note: text=buy milk`. It removes line breaks, markdown and `@everyone` or `@here`, and cuts the arguments at 200 characters. A call with no arguments shows only the title.
 
@@ -181,7 +181,7 @@ A tool runs in the app, or behind `neurokit mcp` in its own container. In the ap
 - `neurokit gateway start` runs Hermes with only `PATH`, `HOME`, `LANG`, `HERMES_HOME` and each MCP server's URL and token variables. So a tool in the app cannot read a variable of its own, such as a data folder's path.
 - `approval=True` in the module works only in the app; to ask before a served command runs, list it under `approve` in `app.toml`. `neurokit mcp` refuses `state` and `approval=True`, and starts a new process per call, so its tool keeps data in files or in a service.
 - In a chat app, once a command with `mutating=False` succeeds, the same command with the same arguments is refused until another call runs in that turn. The refusal tells the model to reuse the earlier result. A failed or denied call can run again.
-- `max_handlers` and `lock="write"` take effect only under `neurokit mcp`. So do two checks on what a command returns: a `Fail` code that is neither shared nor in `errors` becomes `unexpected`, and a wrong pairing of `Done` or `Fail` with `write` becomes `change-unknown`. So a test of a tool in the app checks each code and each pairing.
+- `max_handlers` and `lock="write"` take effect only under `neurokit mcp`. Both the app and `neurokit mcp` turn an undeclared `Fail` code into `unexpected` and a wrong `Done` or `Fail` write pairing into `change-unknown`. A test still checks each code and pairing, since the model gets only `unexpected` or `change-unknown` for a wrong one.
 - neurokit imports a tool file by its path and adds no folder to `sys.path`. So the file can import only packages installed in the Python that runs it.
 - In the app, that Python is Hermes's own, `/opt/hermes/.venv/bin/python` in NeuroKit's gateway image, to which `docker/gateway/Dockerfile` adds only neurokit and fastmcp. So a tool in the app is one file that imports only neurokit, pydantic and the standard library.
 - Under `neurokit mcp`, the Python is neurokit's environment, and `--with` adds a package to it, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows. So a tool there may import an installed package of its own.

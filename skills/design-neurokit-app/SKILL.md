@@ -269,14 +269,19 @@ allows, and these choices follow from it:
 - Give a command at most four arguments, each required or with a
   default, since each extra argument is one more a small model can
   get wrong.
-- Write each docstring for the model, as `wrap-neurokit-tool` says.
-  For optional arguments, follow "What the model sees" so the model
-  leaves them out instead of sending `null`, which neurokit refuses.
+- Write each docstring and `Field(description=...)` for the model, as
+  `wrap-neurokit-tool` and "What the model sees" say.
+- Type an optional argument `X | None = None`, since small models
+  often send `null` for one. Keep a non-`None` default, which refuses
+  `null`, only when the function needs that value in place of `None`,
+  such as `""` for a note it stores as text.
 - Pass money and time as whole numbers, such as cents and minutes,
   since neurokit refuses a `float` and the model slips on decimals.
-  Pass a choice of words as a `str` that the rules check against a
-  table, name every allowed word in the error, and add a unit test
-  that checks the docstring lists them.
+- Use `Literal[...]` for fixed choices. Use a plain `str` checked by
+  rules only for case-insensitive matching, or for a `Fail` message
+  that names the repair. Such a `str` still names each allowed word
+  in its docstring, while a `Literal` needs no list, since the tools
+  file already lists its choices.
 - Make reads forgiving: a missing month means this month, and the
   reply says which dates it used. Code does every date, sum, count
   and sort, and the model copies the result.
@@ -303,10 +308,11 @@ allows, and these choices follow from it:
   name from a service, goes through `clean()` first: one line, no
   backticks, cut short. The model reads say lines as the app's own
   words, so outside text must not look like more of them.
-- Test each command's `write` and `Fail` code, as "Where a tool
-  runs" in [Write a Python tool][write-a-python-tool] says. Only
-  `neurokit mcp` checks `Fail` codes and `write` pairings, so in the
-  app a wrong one reaches the model as it is.
+- Test each command's `write` and `Fail` code, as "Where a tool runs"
+  in [Write a Python tool][write-a-python-tool] says. The replay
+  passes a wrong one on as it is, as
+  [What it runs](references/replay-harness.md#what-it-runs-and-what-it-leaves-out)
+  says.
 
 ### 6. Split each change into a preview and a yes
 

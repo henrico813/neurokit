@@ -44,7 +44,7 @@ TV_TOOL = '''
 import os
 import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field
 
@@ -110,6 +110,20 @@ def change_slowly(pid_file: Annotated[str, Field(max_length=500)]) -> Done:
     Path(pid_file).write_text(str(os.getpid()))
     time.sleep(60)
     return Done("woke", write=VERIFIED)
+
+
+@tool.command(
+    title="Tune a channel",
+    deadline_ms=5_000,
+    max_body_bytes=1_000,
+    max_response_bytes=1_000,
+)
+def tune(
+    source: Literal["hdmi", "air"] = "hdmi",
+    label: Annotated[str, Field(max_length=20)] | None = None,
+) -> dict:
+    """Returns the chosen source and label."""
+    return {"source": source, "label": label}
 '''
 APPROVAL_TOOL = '''
 from neurokit import Tool
@@ -613,6 +627,20 @@ class TestMcpCommand:
                 "unknown",
             )
         ]
+
+    def test_null_and_literal_args_reach_handler(self, tv_server, tmp_path):
+        """JSON null and a Literal choice reach the handler as sent.
+
+        The values cross MCP HTTP and handler stdin, so both checks and
+        JSON decoding must pass None and the chosen word to the command.
+        """
+        state = StateStore(tmp_path / "kit.db")
+
+        result = _call(
+            tv_server, "tune", {"source": "air", "label": None}, state
+        )
+
+        assert result == {"source": "air", "label": None}
 
 
 class TestMcpCancel:

@@ -32,10 +32,10 @@ offers the app's commands to the model and runs each call.
   from the tools files, as the plugin offers them, and `skill_view`.
   It gets no other tool.
 - A command of a tool in the app runs in the harness's own process.
-  neurokit's own argument check runs first and refuses a bad call in
-  the words the app uses, so an explicit `null` fails as it would in
-  the app. The command gets neurokit's
-  `ScopedState`, so `max_state_bytes` holds as it does in the app.
+  neurokit's own argument check runs first, passing `None` for `null`
+  on an optional `X | None = None` argument and refusing bad calls in
+  the words the app uses. The command gets neurokit's `ScopedState`,
+  so `max_state_bytes` holds as it does in the app.
 - A command that needs approval gets the scenario's answer.
   `app.toml`'s `approve` list marks such a command, in the app or
   behind `neurokit mcp`, and `approval=True` marks one in the app. A
@@ -49,6 +49,8 @@ offers the app's commands to the model and runs each call.
 - In process, a crash stops the replay with a Python error. The app
   would instead return `unexpected`, or `change-unknown` for a
   mutating command. No deadline stops a slow command either.
+  An undeclared `Fail` code or a wrong `write` reaches the replay as
+  it is, where the app sends `unexpected` or `change-unknown`.
 - `McpRunner` starts `neurokit mcp` with `--person` and `--app`, so
   `call.conversation` is always `mcp`. That is not the setup
   [mcp-drafts.md](mcp-drafts.md) gives behind an app. So the replay
@@ -256,7 +258,7 @@ def find_decline(command: dict, approval: str) -> dict | None:
 
 
 class LocalRunner:
-    """Runs the commands of a tool in the app, with neurokit's checks."""
+    """Runs a tool's commands as the app does, with its argument checks."""
 
     def __init__(self, path: Path, state, approval: str):
         """Loads the tool file, starting from state and one approval answer."""
@@ -644,7 +646,7 @@ uv run python replay/run_replay.py --tier smoke
 
 This test plays the model from a list, so it checks the harness
 itself: a turn that reads before it stages, the unsafe check, broken
-JSON arguments, neurokit's refusal of an explicit `null`, a No to an
+JSON arguments, neurokit's handling of `null` arguments, a No to an
 approval, and a real call to `neurokit mcp`. It also runs the served
 confirm command on `neurokit mcp`: a No, a write, a used version, a
 budget changed after the preview, and a write the service drops. It
@@ -752,14 +754,33 @@ def test_broken_json_arguments_fail_the_turn(monkeypatch):
         "turn 1: sent arguments that are not a JSON object to list_expenses"]
 
 
-def test_null_argument_is_refused_like_neurokit(monkeypatch):
-    """An explicit null gets the app's refusal, before the command runs.
+def test_optional_none_argument_accepts_null(monkeypatch):
+    """JSON null for ``X | None = None`` passes None to the command.
+
+    Small models often send explicit null for optional fields, so the
+    harness must run the command as the app does.
+    """
+    monkeypatch.setattr(run_replay, "ask_model", make_scripted_model([
+        ("list_expenses", {"month": None}, ""),
+        (None, None, "2027-01-01 to 2027-01-31: 1 expense, 12.50."),
+    ]))
+    app = run_replay.load_app(run_replay.APP)
+
+    with run_replay.started(app, load_scenario()) as runners:
+        calls, _ = run_replay.run_turn(app, runners, [], [], 0.0)
+
+    assert calls[0]["reply"]["result"]["say"][0] == (
+        "2027-01-01 to 2027-01-31: 1 expense, 12.50.")
+
+
+def test_non_none_default_refuses_null(monkeypatch):
+    """JSON null for a non-None default gets the app's refusal.
 
     The model repairs its call from these words, so a replay must show
     it the same ones the app sends.
     """
     monkeypatch.setattr(run_replay, "ask_model", make_scripted_model([
-        ("list_expenses", {"month": None}, ""),
+        ("add_expense", {"cents": 1250, "category": "food", "note": None}, ""),
         (None, None, "Sorry."),
     ]))
     app = run_replay.load_app(run_replay.APP)
@@ -769,7 +790,7 @@ def test_null_argument_is_refused_like_neurokit(monkeypatch):
 
     assert calls[0]["reply"]["code"] == "invalid-request"
     assert calls[0]["reply"]["error"].startswith(
-        '"List expenses" was not run: month must be text')
+        '"Add an expense" was not run: note must be text')
 
 
 def test_approval_no_returns_declined(monkeypatch):

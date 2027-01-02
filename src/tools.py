@@ -12,14 +12,14 @@ import importlib.util
 import inspect
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
 from pydantic import BaseModel, Field, ValidationError
 
 from neurokit.cli.commands import TOOLS_USAGE
-from neurokit.manifest import build_command_entry
+from neurokit.manifest import CommandArg, build_command_args
 from neurokit.tool import Command, Tool
 
 _TOOLS_VERSION = 1
@@ -224,11 +224,11 @@ def _build_tools_entry(command: Command) -> dict:
 def _build_input_schema(command: Command) -> dict:
     """Returns the JSON Schema of the command's arguments.
 
-    It is built from the manifest's args, so it refuses what the manifest
-    refuses, such as ``pattern``, with the same message.
+    It is built from ``build_command_args``, so it refuses what the
+    manifest refuses, such as ``pattern``, with the same message.
 
     Args:
-        command: The command whose manifest args become the schema.
+        command: The command whose parsed arguments become the schema.
 
     Returns:
         An object schema with the argument names as properties.
@@ -238,19 +238,19 @@ def _build_input_schema(command: Command) -> dict:
             the manifest's message.
     """
     try:
-        args = build_command_entry(command).get("args", {})
+        args = build_command_args(command.function)
     except ValueError as error:
         raise _RefusalError(str(error)) from error
     return _to_object_schema(args)
 
 
-def _to_object_schema(fields: dict) -> dict:
-    """Returns an object schema for manifest args.
+def _to_object_schema(fields: Mapping[str, CommandArg]) -> dict:
+    """Returns an object schema for parsed command arguments.
 
     It allows unknown keys; the manifest's argument check refuses them.
 
     Args:
-        fields: The manifest args by name, each one a manifest argument.
+        fields: The parsed arguments by name, each one a CommandArg.
 
     Returns:
         An object schema whose required names are the args not marked
@@ -261,45 +261,72 @@ def _to_object_schema(fields: dict) -> dict:
         "properties": {
             name: _to_json_schema(arg) for name, arg in fields.items()
         },
-        "required": [
-            name for name, arg in fields.items() if not arg.get("optional")
-        ],
+        "required": [name for name, arg in fields.items() if not arg.optional],
     }
 
 
-def _to_json_schema(arg: dict) -> dict:
-    """Returns the JSON Schema of one manifest argument, limits included.
+def _to_json_schema(arg: CommandArg) -> dict:
+    """Returns the JSON Schema of one argument, details included.
 
-    A list or object argument nests its own arguments, and each nested one
-    goes through this function or _to_object_schema.
+    A nullable argument wraps its base schema in ``anyOf`` with null.
+    Any description and Python default sit on the outer property object.
 
     Args:
-        arg: One manifest argument, such as ``{"type": "integer", ...}``.
+        arg: One parsed argument from ``build_command_args``.
 
     Returns:
-        The argument's schema, with its limits such as ``maxLength``.
+        The argument's JSON Schema, with limits, choices, description
+        and default where present.
     """
-    match arg["type"]:
+    base = _to_base_schema(arg)
+    schema: dict[str, object] = (
+        {"anyOf": [base, {"type": "null"}]} if arg.nullable else base
+    )
+    if arg.description:
+        schema["description"] = arg.description
+    if arg.has_default:
+        schema["default"] = arg.default
+    return schema
+
+
+def _to_base_schema(arg: CommandArg) -> dict:
+    """Returns the non-null JSON Schema of one parsed argument.
+
+    A list or object argument nests its own arguments, and each nested one
+    goes through ``_to_json_schema`` or ``_to_object_schema``.
+
+    Args:
+        arg: One parsed argument from ``build_command_args``.
+
+    Returns:
+        The base JSON Schema with its type, limits or enum choices.
+    """
+    if arg.choices is not None:
+        return {"type": arg.type, "enum": list(arg.choices)}
+    match arg.type:
         case "string":
-            schema = {"type": "string", "maxLength": arg["max_length"]}
-            if "min_length" in arg:
-                schema["minLength"] = arg["min_length"]
+            schema: dict[str, object] = {
+                "type": "string",
+                "maxLength": arg.max_length,
+            }
+            if arg.min_length is not None:
+                schema["minLength"] = arg.min_length
             return schema
         case "integer":
             return {
                 "type": "integer",
-                "minimum": arg["min"],
-                "maximum": arg["max"],
+                "minimum": arg.min,
+                "maximum": arg.max,
             }
         case "boolean":
             return {"type": "boolean"}
         case "list":
             return {
                 "type": "array",
-                "items": _to_json_schema(arg["items"]),
-                "maxItems": arg["max_items"],
+                "items": _to_json_schema(arg.items),
+                "maxItems": arg.max_items,
             }
-    return _to_object_schema(arg["fields"])
+    return _to_object_schema(arg.fields)
 
 
 def _build_annotations(settings: dict) -> dict:

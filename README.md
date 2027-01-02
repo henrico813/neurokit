@@ -32,9 +32,11 @@ A tool module defines one `Tool`. Each command is a function. The command's name
 
 Every argument needs a type hint. A `str` needs `Field(max_length=...)`, an `int` needs `Field(ge=..., le=...)`, and a list needs `Field(max_length=...)`, because neurokit checks these limits before your code runs. An object argument is a `TypedDict`, and the function gets a dict.
 
+A `Literal[...]` of strings, whole numbers or booleans needs no `Field` limit; neurokit checks each call against those choices. `Field(description=...)` and Python defaults go into the tools file for the model.
+
 `Field(min_length=1)` on a `str` makes neurokit refuse empty text. Text of only spaces still passes, so a function that needs non-blank text checks for that itself.
 
-A default value on the parameter makes the argument optional; `Field(default=...)` is refused. A parameter typed `X | None = None` is an optional `X`, so the function gets a value or `None`; any other union is refused.
+A default value on the parameter makes the argument optional. It must be a JSON value, such as `10`, `"all"` or `()`, and `Field(default=...)` is refused. A parameter typed `X | None = None` accepts an omitted argument or JSON `null` and passes `None`; a `None` default on any other type, and any other union, is refused.
 
 ```python
 from typing import Annotated
@@ -63,11 +65,11 @@ Import `Done`, `Fail` and the `write` values from `neurokit`.
 
 A function returns its result, or raises `Fail(code, message)` for a failure the caller should understand. Any other exception is a crash: the caller gets `unexpected` (`change-unknown` for a mutating command), and the traceback goes only to the log of the process that ran the command.
 
-`code` must be a shared code, one of `invalid-request`, `forbidden`, `not-found`, `unexpected`, `provider-unavailable`, `provider-rejected`, `change-unknown` and `verification-failed`, or one listed in the command's `errors=[...]`. Under `neurokit mcp`, any other code reaches the caller as `unexpected`.
+`code` must be a shared code, one of `invalid-request`, `forbidden`, `not-found`, `unexpected`, `provider-unavailable`, `provider-rejected`, `change-unknown` and `verification-failed`, or one listed in the command's `errors=[...]`. Any other code reaches the caller as `unexpected`.
 
 A mutating command (`mutating=True`) returns `Done(result, write=VERIFIED)` once it has confirmed the change, or `Done(result, write=NOT_SENT)` when it sent nothing, such as for a preview. A failure raises `Fail(..., write=NOT_SENT)` or `Fail(..., write=SENT)`, and `verification-failed` needs `SENT`.
 
-Under `neurokit mcp`, any other pairing reaches the caller as `change-unknown`: a plain return value, a `Done` with `SENT` or no `write`, a `Fail` with `VERIFIED` or no `write`, or `verification-failed` without `SENT`.
+Any other pairing reaches the caller as `change-unknown`: a plain return value, a `Done` with `SENT` or no `write`, a `Fail` with `VERIFIED` or no `write`, or `verification-failed` without `SENT`.
 
 A limit that neurokit cannot check, such as `Field(pattern=...)`, is refused with one line naming the parameter when the tool is loaded.
 

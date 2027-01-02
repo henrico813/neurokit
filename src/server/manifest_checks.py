@@ -32,6 +32,11 @@ _INT_TEXT = re.compile(r"-?[0-9]+")
 _COMMAND_NAME = re.compile(r"[a-z][a-z0-9-]*")
 _ARG_NAME = re.compile(r"[a-z][a-z0-9_]*")
 _CODE_NAME = re.compile(r"[a-z]+(-[a-z]+)*")
+_CHOICE_TYPES: Mapping[str, type] = {
+    "string": str,
+    "integer": int,
+    "boolean": bool,
+}
 
 
 @dataclass(frozen=True)
@@ -39,14 +44,18 @@ class Arg:
     """One declared argument, as the manifest's ``args`` map holds it.
 
     ``min`` and ``max`` are an integer's bounds, None when undeclared;
-    validation requires both for an integer. ``min_length`` 0 means no
-    lower text bound, while ``max_length`` and ``max_items`` must be
-    positive for a string and a list. ``optional`` lets the argument be
-    absent.
+    validation requires both for an integer without ``choices``.
+    ``min_length`` 0 means no lower text bound, while ``max_length`` and
+    ``max_items`` must be positive for a string without ``choices`` and
+    a list. ``optional`` lets the argument be absent, ``nullable`` lets
+    an optional argument accept JSON null, and ``choices`` lists the
+    exact values a Literal argument allows.
     """
 
     type: str
     optional: bool = False
+    nullable: bool = False
+    choices: tuple[str | int | bool, ...] | None = None
     min_length: int = 0
     max_length: int = 0
     min: Optional[int] = None
@@ -594,6 +603,8 @@ def _read_arg(path: str, value: Mapping[str, object]) -> Arg:
         (
             "type",
             "optional",
+            "nullable",
+            "choices",
             "min_length",
             "max_length",
             "min",
@@ -606,6 +617,8 @@ def _read_arg(path: str, value: Mapping[str, object]) -> Arg:
     return Arg(
         type=_want_str(path, "type", given),
         optional=_want_bool(path, "optional", given),
+        nullable=_want_bool(path, "nullable", given),
+        choices=_read_choices(path, given),
         min_length=_want_int(path, "min_length", given),
         max_length=_want_int(path, "max_length", given),
         min=_read_optional_int(path, "min", given),
@@ -614,6 +627,52 @@ def _read_arg(path: str, value: Mapping[str, object]) -> Arg:
         max_items=_want_int(path, "max_items", given),
         fields=_read_arg_fields(path, given),
     )
+
+
+def _read_choices(
+    path: str, given: Mapping[str, object]
+) -> tuple[str | int | bool, ...] | None:
+    """Reads one choices list; a missing key or null leaves None.
+
+    An empty list stays an empty tuple so validation refuses it instead
+    of treating it as undeclared.
+
+    Args:
+        path: The dotted path of the argument, used in error messages.
+        given: The argument's lower-cased keys and decoded values.
+
+    Returns:
+        The parsed choices tuple, or None when choices is absent or null.
+
+    Raises:
+        ManifestError: When choices is not a list or holds a value other
+            than a string, int64 integer or boolean.
+    """
+    value = given.get("choices")
+    if value is None:
+        return None
+    if not isinstance(value, (list, tuple)):
+        field_path = _join_path(path, "choices")
+        raise ManifestError(
+            f'field "{field_path}" must be list, '
+            f"not {_describe_json_kind(value)}"
+        )
+    parsed: list[str | int | bool] = []
+    for index, item in enumerate(value):
+        if isinstance(item, bool):
+            parsed.append(item)
+        elif is_json_text(item):
+            parsed.append(item)
+        else:
+            number = _parse_int(item)
+            if number is None:
+                item_path = _join_path(_join_path(path, "choices"), str(index))
+                raise ManifestError(
+                    f'field "{item_path}" must be string, integer or boolean, '
+                    f"not {_describe_json_kind(item)}"
+                )
+            parsed.append(number)
+    return tuple(parsed)
 
 
 def _read_items(path: str, given: Mapping[str, object]) -> Optional[Arg]:
@@ -782,7 +841,7 @@ def _validate_declared_args(fields: Mapping[str, Arg]) -> None:
 
 
 def _validate_arg_type_and_bounds(arg: Arg) -> None:
-    """Raises ManifestError when an argument's type lacks its bounds.
+    """Raises ManifestError when an argument's declaration breaks a rule.
 
     It runs once when the manifest loads, so _validate_arg_value can use
     each bound without checking it.
@@ -791,9 +850,15 @@ def _validate_arg_type_and_bounds(arg: Arg) -> None:
         arg: The declared argument, with its type and bounds.
 
     Raises:
-        ManifestError: When the type is unknown, or its bounds are missing
-            or inconsistent.
+        ManifestError: When the type is unknown, its bounds are missing or
+            inconsistent, its choices break a rule, or it is nullable but
+            not optional.
     """
+    if arg.nullable and not arg.optional:
+        raise ManifestError("nullable is allowed only on an optional argument")
+    if arg.choices is not None:
+        _validate_arg_choices(arg)
+        return
     match arg.type:
         case "string":
             if arg.max_length <= 0:
@@ -821,6 +886,38 @@ def _validate_arg_type_and_bounds(arg: Arg) -> None:
             _validate_declared_args(arg.fields)
         case _:
             raise ManifestError(f"unsupported type {quote_like_go(arg.type)}")
+
+
+def _validate_arg_choices(arg: Arg) -> None:
+    """Raises ManifestError when declared choices break a manifest rule.
+
+    Choices replace length and numeric bounds, so combining them with
+    either is refused.
+
+    Args:
+        arg: The declared argument whose choices are checked.
+
+    Raises:
+        ManifestError: When the type cannot hold choices, choices is
+            empty, an item has the wrong type, or bounds are also set.
+    """
+    if arg.type not in _CHOICE_TYPES:
+        raise ManifestError(
+            "choices is allowed only on string, integer or boolean"
+        )
+    if not arg.choices:
+        raise ManifestError("choices must not be empty")
+    expected = _CHOICE_TYPES[arg.type]
+    if any(type(choice) is not expected for choice in arg.choices):
+        raise ManifestError(f"choices must all be {arg.type}")
+    is_string = arg.type == "string"
+    has_length_bounds = arg.min_length != 0 or arg.max_length != 0
+    if is_string and has_length_bounds:
+        raise ManifestError("choices cannot be combined with length limits")
+    is_integer = arg.type == "integer"
+    has_number_bounds = arg.min is not None or arg.max is not None
+    if is_integer and has_number_bounds:
+        raise ManifestError("choices cannot be combined with min or max")
 
 
 def validate_args_against_fields(
@@ -852,11 +949,14 @@ def validate_args_against_fields(
 
 
 def _validate_arg_value(name: str, arg: Arg, value: object) -> None:
-    """Raises ManifestError when one value breaks its argument's bounds.
+    """Raises ManifestError when one value breaks its argument's rules.
 
     An integer argument takes a RawNumber that holds a whole number. It
     refuses a bool and a float text, as Go refuses ``true``, ``1.0`` and
     ``1e2``.
+
+    JSON null passes only on a nullable argument. An argument with
+    choices takes only one of them, with its exact JSON type.
 
     Args:
         name: The argument's name, used in the error message.
@@ -864,8 +964,20 @@ def _validate_arg_value(name: str, arg: Arg, value: object) -> None:
         value: The decoded JSON value that was given.
 
     Raises:
-        ManifestError: When the value breaks the argument's type or bounds.
+        ManifestError: When the value breaks the argument's type, bounds or
+            choices.
     """
+    is_null = value is None
+    if is_null and arg.nullable:
+        return
+    if arg.choices is not None:
+        if not _is_allowed_choice(arg, value):
+            allowed = ", ".join(
+                json.dumps(choice, ensure_ascii=False)
+                for choice in arg.choices
+            )
+            raise ManifestError(f"{name} must be one of {allowed}")
+        return
     match arg.type:
         case "string":
             if not _is_text_within(value, arg.min_length, arg.max_length):
@@ -897,6 +1009,29 @@ def _validate_arg_value(name: str, arg: Arg, value: object) -> None:
             raise ManifestError(
                 f"{name} has unsupported type {quote_like_go(arg.type)}"
             )
+
+
+def _is_allowed_choice(arg: Arg, value: object) -> bool:
+    """Tells whether value matches one of arg's declared choices.
+
+    Checks the exact JSON type before membership so Python's ``True == 1``
+    never lets a boolean match an integer choice.
+
+    Args:
+        arg: The declared argument with non-empty ``choices``.
+        value: The decoded JSON value to test.
+
+    Returns:
+        True when value has the argument's type and is in choices.
+    """
+    if arg.type == "string":
+        return is_json_text(value) and value in arg.choices
+    if arg.type == "integer":
+        number = _parse_int(value)
+        return number is not None and number in arg.choices
+    if arg.type == "boolean":
+        return isinstance(value, bool) and value in arg.choices
+    return False
 
 
 def _is_text_within(value: object, min_length: int, max_length: int) -> bool:
