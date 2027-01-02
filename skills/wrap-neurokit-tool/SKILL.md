@@ -53,6 +53,9 @@ Not for: keeping a secret away from the model, which
    - It holds no secret, but needs its own environment variable or a
      third-party package: it also runs behind an MCP server, by
      following [Serve a tool over MCP][serve-a-tool-over-mcp].
+   - It makes open web requests: keep it out of any app that holds
+     private data, as "Where a tool runs" in
+     [Write a Python tool][write-a-python-tool] says.
 
    Behind an MCP server, `neurokit mcp` refuses `approval=True`, so a
    command that deletes, replaces or reaches other people goes under

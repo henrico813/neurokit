@@ -96,6 +96,8 @@ The model gets these as the server wrote them.
 
 A server that reads web pages can return text that the page's author wrote, including instructions aimed at the model. A refusal's text can also hold anything the server put in it. Import only servers whose output you are willing to show the model, and read the descriptions in the tools file before you commit it.
 
+A server that fetches pages the model picks makes open web requests, so keep it out of an app that holds private data, as [Where a tool runs](write-a-python-tool.md#where-a-tool-runs) says.
+
 ## Conclusion
 
 The app now offers the server's commands to the model, as your committed tools file declares them. When the server ships a rename or a schema change, run the import again as "Import the tool list" says.

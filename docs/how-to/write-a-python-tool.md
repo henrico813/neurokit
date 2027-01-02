@@ -185,6 +185,11 @@ A tool runs in the app, or behind `neurokit mcp` in its own container. In the ap
 - neurokit imports a tool file by its path and adds no folder to `sys.path`. So the file can import only packages installed in the Python that runs it.
 - In the app, that Python is Hermes's own, `/opt/hermes/.venv/bin/python` in NeuroKit's gateway image, to which `docker/gateway/Dockerfile` adds only neurokit and fastmcp. So a tool in the app is one file that imports only neurokit, pydantic and the standard library.
 - Under `neurokit mcp`, the Python is neurokit's environment, and `--with` adds a package to it, as [Serve a tool over MCP](serve-a-tool-over-mcp.md) shows. So a tool there may import an installed package of its own.
+- Do not mix private data with open web requests in one app. An open web request is one whose host, URL or query the model picks, or that reads a page or reply someone outside the app wrote. Text in that page or reply can tell the model to put private data into a web query or URL.
+- A call to one fixed service that the app's owner runs, at an address the tool reads from its environment, is not an open web request. It is one when the service returns text that people outside the app wrote, such as a public forum's posts.
+- Private data is anything the app's tools read or keep that its people would not make public, such as a person's expense log, a team budget or team notes. The chat counts too, since the model reads each message. So in an app with open web requests, a person types only what they would search the web for.
+- Put tools that make open web requests in a separate app that holds no private data. A separate app has its own app folder and `app.toml`, and its own `neurokit gateway start`, so its model calls only the tools its own `app.toml` lists.
+- Approval is not enough today, since the approval question shows no arguments. Once it shows a call's arguments, a command that makes an open web request may instead require approval. Then cap its query or URL with `Field(max_length=...)`, so the person can read the whole query before saying yes.
 
 ## Add it to an app
 
