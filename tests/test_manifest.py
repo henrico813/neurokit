@@ -1,12 +1,20 @@
 """Tests for building a manifest from a tool's type hints."""
 
-from typing import Annotated, NotRequired, TypedDict
+from enum import Enum
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 import pytest
 from pydantic import Field
 
 from neurokit import Tool
 from neurokit.manifest import build_manifest
+
+
+class Color(Enum):
+    """An Enum class, which the manifest refuses as a hint."""
+
+    RED = "red"
+    BLUE = "blue"
 
 
 class Slot(TypedDict):
@@ -38,9 +46,13 @@ class TestManifest:
         """
 
         def plan(
-            name: Annotated[str, Field(min_length=1, max_length=20)],
+            name: Annotated[
+                str, Field(min_length=1, max_length=20, description="Plan")
+            ],
             count: Annotated[int, Field(ge=1, le=50)],
-            slots: Annotated[list[Slot], Field(max_length=7)],
+            mode: Literal["fast", "full"],
+            only: Literal[1] = 1,
+            slots: Annotated[list[Slot], Field(max_length=7)] = (),
             dry_run: bool = False,
             label: Annotated[str, Field(max_length=30)] | None = None,
         ):
@@ -51,6 +63,8 @@ class TestManifest:
         assert args == {
             "name": {"type": "string", "max_length": 20, "min_length": 1},
             "count": {"type": "integer", "min": 1, "max": 50},
+            "mode": {"type": "string", "choices": ["fast", "full"]},
+            "only": {"type": "integer", "choices": [1], "optional": True},
             "slots": {
                 "type": "list",
                 "items": {
@@ -65,9 +79,15 @@ class TestManifest:
                     },
                 },
                 "max_items": 7,
+                "optional": True,
             },
             "dry_run": {"type": "boolean", "optional": True},
-            "label": {"type": "string", "max_length": 30, "optional": True},
+            "label": {
+                "type": "string",
+                "max_length": 30,
+                "optional": True,
+                "nullable": True,
+            },
         }
 
     @pytest.mark.parametrize(
@@ -92,6 +112,36 @@ class TestManifest:
                 Annotated[str | None, Field(default="x", max_length=5)],
                 "the manifest cannot hold ['default']",
                 id="union-with-field-default",
+            ),
+            pytest.param(
+                Literal["a", 1],
+                "the manifest has no type for {'enum': ['a', 1]}",
+                id="mixed-literal",
+            ),
+            pytest.param(
+                Annotated[Literal["a", "b"], Field(max_length=5)],
+                "the manifest cannot hold ['maxLength']",
+                id="literal-with-field-limit",
+            ),
+            pytest.param(
+                Annotated[Slot, Field(default={"day": "2027-01-01"})],
+                "the manifest cannot hold ['default']",
+                id="ref-with-field-default",
+            ),
+            pytest.param(
+                Color,
+                "the manifest cannot hold ['enum']",
+                id="enum-class",
+            ),
+            pytest.param(
+                Annotated[list[Color], Field(max_length=2)],
+                "the manifest cannot hold ['enum']",
+                id="enum-class-in-list",
+            ),
+            pytest.param(
+                Literal[Color.RED, Color.BLUE],
+                "the manifest cannot hold ['enum']",
+                id="enum-member-literal",
             ),
         ],
     )
@@ -154,4 +204,22 @@ class TestManifest:
 
         assert str(raised.value) == (
             "plan(name): a union must be X | None = None"
+        )
+
+    def test_refuses_none_default_without_union(self):
+        """A None default on a hint without ``| None`` fails at load.
+
+        Writing that default into the tools file would offer the model
+        null, which the argument check then refuses.
+        """
+
+        def run_plan(name: Annotated[int, Field(ge=1, le=5)] = None):
+            """A one-argument function with a None default and no union."""
+            ...
+
+        with pytest.raises(ValueError) as raised:
+            build_args(run_plan)
+
+        assert str(raised.value) == (
+            "run_plan(name): default None needs X | None = None"
         )

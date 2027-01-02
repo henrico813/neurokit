@@ -1,5 +1,6 @@
 """Tests for ``neurokit tools``, which writes a tool's tools file."""
 
+import json
 import shutil
 from pathlib import Path
 
@@ -80,3 +81,122 @@ class TestToolsCommand:
         written = (tmp_path / "notes.tools.json").read_text()
         committed = (SAMPLE_TOOLS / "notes.tools.json").read_text()
         assert written == committed
+
+    def test_writes_argument_details_choices_and_nulls(self, tmp_path, capsys):
+        """Tools files include Literal choices, descriptions, defaults, null.
+
+        Small models guess wrong formats and values when the input schema
+        omits descriptions, default values, allowed choices or nullability.
+        A nullable Literal needs anyOf, since a type list beside enum would
+        still refuse null.
+        """
+        path = tmp_path / "plan.py"
+        path.write_text(
+            "from typing import Annotated, Literal, TypedDict\n"
+            "from pydantic import Field\n"
+            "from neurokit import Tool\n"
+            "\n"
+            "class Slot(TypedDict):\n"
+            '    """One slot."""\n'
+            "    day: Annotated[str, Field(max_length=10, description='Day')]\n"
+            "\n"
+            'tool = Tool("plan", max_handlers=1)\n'
+            "\n"
+            "@tool.command(\n"
+            '    title="Book a slot",\n'
+            "    deadline_ms=1, max_body_bytes=1, max_response_bytes=1,\n"
+            ")\n"
+            "def book(\n"
+            "    category: Annotated[\n"
+            '        Literal["food", "travel"], Field(description="Category")\n'
+            "    ],\n"
+            '    only: Literal["yes"],\n'
+            '    slot: Annotated[Slot, Field(description="Slot to book")],\n'
+            "    level: Literal[1, 2] = 1,\n"
+            '    dry_run: Annotated[bool, Field(description="Preview")] = False,\n'
+            "    month: Annotated[\n"
+            '        str, Field(min_length=7, max_length=7, description="Month")\n'
+            "    ] | None = None,\n"
+            "    note: Annotated[\n"
+            "        Annotated[str, Field(max_length=20)] | None,\n"
+            '        Field(description="Note"),\n'
+            "    ] = None,\n"
+            '    mode: Literal["a", "b"] | None = None,\n'
+            "    tags: Annotated[\n"
+            '        list[Literal["a", "b"]],\n'
+            '        Field(max_length=3, description="Tags"),\n'
+            "    ] = (),\n"
+            "):\n"
+            '    """Books a slot."""\n'
+        )
+
+        code = main(["tools", str(path)])
+
+        assert code == 0
+        assert capsys.readouterr().err == ""
+        written = json.loads((tmp_path / "plan.tools.json").read_text())
+        schema = written["commands"][0]["inputSchema"]
+        assert schema == {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": ["food", "travel"],
+                    "description": "Category",
+                },
+                "only": {"type": "string", "enum": ["yes"]},
+                "slot": {
+                    "type": "object",
+                    "properties": {
+                        "day": {
+                            "type": "string",
+                            "maxLength": 10,
+                            "description": "Day",
+                        }
+                    },
+                    "required": ["day"],
+                    "description": "Slot to book",
+                },
+                "level": {
+                    "type": "integer",
+                    "enum": [1, 2],
+                    "default": 1,
+                },
+                "dry_run": {
+                    "type": "boolean",
+                    "description": "Preview",
+                    "default": False,
+                },
+                "month": {
+                    "anyOf": [
+                        {"type": "string", "maxLength": 7, "minLength": 7},
+                        {"type": "null"},
+                    ],
+                    "description": "Month",
+                    "default": None,
+                },
+                "note": {
+                    "anyOf": [
+                        {"type": "string", "maxLength": 20},
+                        {"type": "null"},
+                    ],
+                    "description": "Note",
+                    "default": None,
+                },
+                "mode": {
+                    "anyOf": [
+                        {"type": "string", "enum": ["a", "b"]},
+                        {"type": "null"},
+                    ],
+                    "default": None,
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["a", "b"]},
+                    "maxItems": 3,
+                    "description": "Tags",
+                    "default": [],
+                },
+            },
+            "required": ["category", "only", "slot"],
+        }

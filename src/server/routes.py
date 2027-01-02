@@ -185,7 +185,7 @@ def _choose_reply_for_handler_run(
             message=answer.error.message,
             write=answer.write,
         )
-        if not _is_allowed_handler_code(command, reply.code or ""):
+        if not is_allowed_handler_code(command, reply.code or ""):
             return replace(
                 reply,
                 code="unexpected",
@@ -238,14 +238,15 @@ def _replace_unclear_change(reply: CallerReply) -> CallerReply:
     )
 
 
-def _is_allowed_handler_code(command: Command, code: str) -> bool:
-    """Tells whether a handler may send this code.
+def is_allowed_handler_code(command: Command, code: str) -> bool:
+    """Tells whether a command may send this Fail code.
 
-    A shared code the handler can know, or one its manifest declares.
+    Both ``neurokit mcp`` and the in-app server use this check, allowing
+    a shared code the command can know or one its manifest declares.
 
     Args:
         command: The command's entry in the manifest, with its declared codes.
-        code: The error code that the handler sent.
+        code: The error code that the command sent.
 
     Returns:
         True when the code is shared or declared, else False.

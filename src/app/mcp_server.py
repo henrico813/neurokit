@@ -32,7 +32,12 @@ from neurokit.server.manifest_checks import (
     parse_and_validate,
     validate_args_against_fields,
 )
-from neurokit.server.wire import decode_one_json_value
+from neurokit.server.routes import is_allowed_handler_code
+from neurokit.server.wire import (
+    WriteState,
+    decode_one_json_value,
+    mark_unclear_change_as_unknown,
+)
 from neurokit.tool import StateScope, Tool
 from neurokit.tools import build_tools_file
 
@@ -433,7 +438,8 @@ async def _run_with_tool_state(
 
     A crash or a passed deadline saves no state change and raises Fail. Its
     code is change-unknown for a mutating command, else unexpected or
-    deadline-exceeded.
+    deadline-exceeded. Once the command finishes, its Fail code and write
+    state are checked against the manifest as ``neurokit mcp`` does.
 
     Args:
         command: The tools file name of the command, such as add_note.
@@ -442,16 +448,18 @@ async def _run_with_tool_state(
         kit: The commands, stores and clock for the call.
 
     Returns:
-        What the command's function returned.
+        The plain result for a read-only command, or a checked Done for a
+        mutating one.
 
     Raises:
-        Fail: When the command raises Fail, which is re-raised after the
-            scope lock is released. Also when the command crashes or passes
-            its deadline. Its code is change-unknown for a mutating command,
-            else deadline-exceeded or unexpected.
+        Fail: When the command raises Fail, returns an invalid write state,
+            crashes or passes its deadline. Its code is change-unknown for
+            a mutating crash, deadline or invalid write state, else
+            deadline-exceeded, unexpected, or a declared or shared Fail code.
     """
     tools, state = kit.tools, kit.state
-    definition = tools._find_definition(command)
+    found = tools._commands[command]
+    definition = found.definition
     tool, scope = definition["tool"], definition["state"]
     max_bytes = definition.get("max_state_bytes")
     scope_key = _build_scope_key(scope, ctx) if max_bytes else ""
@@ -465,7 +473,8 @@ async def _run_with_tool_state(
         # Calls on one scope take turns from read to save, so no call saves
         # over the change of another.
         lock = state.lock_scope(tool, scope, scope_key)
-    failure = None
+    result: object = None
+    failure: Fail | None = None
     async with lock:
         value = None
         if max_bytes:
@@ -483,7 +492,7 @@ async def _run_with_tool_state(
         except Fail as error:
             failure = error
         except TimeoutError:
-            if tools._is_mutating(command):
+            if found.limits.mutating:
                 raise Fail(
                     "change-unknown", unknown_change, write=UNKNOWN
                 ) from None
@@ -492,7 +501,7 @@ async def _run_with_tool_state(
             ) from None
         except Exception:
             _logger.exception("%s raised an exception", command)
-            if tools._is_mutating(command):
+            if found.limits.mutating:
                 raise Fail(
                     "change-unknown", unknown_change, write=UNKNOWN
                 ) from None
@@ -503,9 +512,125 @@ async def _run_with_tool_state(
             state.write_state(
                 tool, scope, scope_key, scoped.get(), kit.clock()
             )
+    return _apply_outcome_rules(
+        command,
+        found.limits,
+        title,
+        result,
+        failure,
+        unknown_change=unknown_change,
+    )
+
+
+def _parse_optional_write(raw: object) -> WriteState | None:
+    """Returns raw as a WriteState, or None when raw is None.
+
+    Args:
+        raw: The write field from a command's Done or Fail.
+
+    Returns:
+        The matching WriteState, or None when raw is None.
+
+    Raises:
+        ValueError: When raw is not None and not a known write state.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"invalid write state {raw!r}")
+    return WriteState(raw)
+
+
+def _apply_outcome_rules(
+    command: str,
+    limits: Command,
+    title: str,
+    result: object,
+    failure: Fail | None,
+    *,
+    unknown_change: str,
+) -> object:
+    """Returns or raises a command's outcome under ``neurokit mcp``'s rules.
+
+    An undeclared Fail code becomes ``unexpected``, keeping a valid write
+    state for a mutation. An invalid write state or unclear pairing on a
+    mutating command becomes ``change-unknown`` with write ``unknown``. A
+    non-mutating command drops any valid write state, and an invalid one
+    becomes ``unexpected``.
+
+    Args:
+        command: The tools file name of the command, for log lines.
+        limits: The command's manifest entry, with mutating and errors.
+        title: The command's display title, quoted in replacement errors.
+        result: The value returned when failure is None.
+        failure: The Fail raised by the command, or None on return.
+        unknown_change: The caller message for change-unknown.
+
+    Returns:
+        The plain result for a read-only command, or a checked Done for
+        a mutating command.
+
+    Raises:
+        Fail: When the command raised Fail, or when its Fail code or
+            write state broke the rules.
+    """
+    stopped = f'"{title}" stopped with an error.'
     if failure is not None:
-        raise failure
-    return result
+        raw_result = None
+        code: str | None = failure.code
+        message = failure.message
+        raw_write: object = failure.write
+    elif isinstance(result, Done):
+        raw_result = result.result
+        code = None
+        message = ""
+        raw_write = result.write
+    else:
+        raw_result = result
+        code = None
+        message = ""
+        raw_write = None
+    try:
+        write_state = _parse_optional_write(raw_write)
+    except ValueError:
+        _logger.warning(
+            "%s returned invalid write state %r", command, raw_write
+        )
+        if limits.mutating:
+            raise Fail(
+                "change-unknown", unknown_change, write=UNKNOWN
+            ) from None
+        raise Fail("unexpected", stopped) from None
+    if failure is not None:
+        is_allowed_code = isinstance(code, str) and is_allowed_handler_code(
+            limits, code
+        )
+        if not is_allowed_code:
+            _logger.warning(
+                "%s raised undeclared error code %r", command, code
+            )
+            code = "unexpected"
+            message = stopped
+    if not limits.mutating:
+        if code is not None:
+            raise Fail(code, message)
+        return raw_result
+    checked_code, checked_write = mark_unclear_change_as_unknown(
+        code, write_state
+    )
+    code_changed = checked_code != code
+    write_changed = checked_write != write_state
+    if code_changed or write_changed:
+        _logger.warning(
+            "%s returned unclear write pair code=%r write=%r",
+            command,
+            code,
+            write_state,
+        )
+        raise Fail("change-unknown", unknown_change, write=UNKNOWN)
+    if code is not None:
+        raise Fail(code, message, write=str(checked_write))
+    return Done(raw_result, write=str(checked_write))
 
 
 def _build_scope_key(scope: StateScope, ctx: Request) -> str:

@@ -236,3 +236,103 @@ class TestValidateArgsAgainstFields:
             validate_args_against_fields(swap.args, decoded)
 
         assert want in str(caught.value)
+
+    @pytest.fixture()
+    def filter_command(self):
+        """A command with Literal choices and optional args, one nullable."""
+        manifest = """{
+          "name": "demo",
+          "spec": 1,
+          "max_handlers": 1,
+          "commands": {
+            "filter": {
+              "max_body_bytes": 1024,
+              "max_response_bytes": 1024,
+              "deadline_ms": 1000,
+              "args": {
+                "mode": {"type": "string", "choices": ["fast", "full"]},
+                "tier": {"type": "integer", "choices": [1, 2]},
+                "confirm": {"type": "boolean", "choices": [true]},
+                "level": {
+                  "type": "string",
+                  "choices": ["1", "2"],
+                  "optional": true
+                },
+                "note": {
+                  "type": "string",
+                  "max_length": 20,
+                  "optional": true,
+                  "nullable": true
+                },
+                "limit": {
+                  "type": "integer",
+                  "min": 1,
+                  "max": 10,
+                  "optional": true
+                }
+              }
+            }
+          }
+        }"""
+        return parse_and_validate(manifest.encode()).commands["filter"]
+
+    def test_choices_and_nullable_accept_valid_values(self, filter_command):
+        """Declared choices and JSON null on a nullable arg pass validation.
+
+        Small models send explicit null for optional fields and pick from
+        Literal choices, so valid values must reach the command.
+        """
+        body = '{"mode":"fast","tier":1,"confirm":true,"note":null}'
+        decoded = decode_one_json_value(
+            body.encode(), filter_command.max_body_bytes
+        )
+
+        validate_args_against_fields(filter_command.args, decoded)
+
+    @pytest.mark.parametrize(
+        ("body", "want"),
+        [
+            pytest.param(
+                '{"mode":"slow","tier":1,"confirm":true}',
+                'mode must be one of "fast", "full"',
+                id="unlisted-string-choice",
+            ),
+            pytest.param(
+                '{"mode":"fast","tier":true,"confirm":true}',
+                "tier must be one of 1, 2",
+                id="bool-for-int-choice",
+            ),
+            pytest.param(
+                '{"mode":"fast","tier":1,"confirm":1}',
+                "confirm must be one of true",
+                id="int-for-bool-choice",
+            ),
+            pytest.param(
+                '{"mode":"fast","tier":1,"confirm":true,"level":1}',
+                'level must be one of "1", "2"',
+                id="number-for-string-choice",
+            ),
+            pytest.param(
+                '{"mode":"fast","tier":1,"confirm":true,"limit":null}',
+                "limit must be a whole number from 1 to 10",
+                id="null-for-non-nullable-optional",
+            ),
+        ],
+    )
+    def test_invalid_choices_and_nulls_refused(
+        self, filter_command, body, want
+    ):
+        """Unlisted choices, type confusion and non-nullable null are refused.
+
+        Python treats True as equal to 1, number text can match a string
+        choice, and non-None defaults must not accept null, so the
+        argument check must reject each before a run.
+        """
+        decoded = decode_one_json_value(
+            body.encode(), filter_command.max_body_bytes
+        )
+
+        with pytest.raises(ValueError) as caught:
+            validate_args_against_fields(filter_command.args, decoded)
+
+        assert str(caught.value) == want

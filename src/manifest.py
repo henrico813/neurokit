@@ -6,7 +6,11 @@ the manifest cannot hold, such as ``pattern``, is refused, never dropped.
 """
 
 import inspect
+import json
 import typing
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from enum import Enum
 
 from pydantic import BaseModel, TypeAdapter
 
@@ -27,10 +31,41 @@ _REQUIRED_LIMITS = {
     "integer": {"minimum", "maximum"},
     "array": {"maxItems"},
 }
+# The primitive JSON Schema types that may declare Literal choices.
+_CHOICE_TYPES: Mapping[str, type] = {
+    "string": str,
+    "integer": int,
+    "boolean": bool,
+}
 # Keys that limit nothing. ``default`` is not listed, so
 # ``Field(default=...)`` is refused, while a Python default on the
 # parameter works and makes the argument optional.
 _IGNORED_KEYS = {"type", "title", "description", "$defs"}
+
+
+@dataclass(frozen=True)
+class CommandArg:
+    """One checked argument parsed from a command's type hints.
+
+    Both ``build_command_entry`` and ``neurokit tools`` read this shape,
+    so both enforce the same hint rules. ``description``, ``has_default``
+    and ``default`` go only into the tools file.
+    """
+
+    type: str
+    optional: bool = False
+    nullable: bool = False
+    choices: tuple[str | int | bool, ...] | None = None
+    min_length: int | None = None
+    max_length: int | None = None
+    min: int | None = None
+    max: int | None = None
+    items: "CommandArg | None" = None
+    max_items: int | None = None
+    fields: Mapping[str, "CommandArg"] = field(default_factory=dict)
+    description: str | None = None
+    has_default: bool = False
+    default: object = None
 
 
 class _ManifestCommand(BaseModel):
@@ -79,7 +114,10 @@ def build_manifest(tool):
 def build_command_entry(command):
     """Returns one command's manifest entry, with args from its type hints.
 
-    The parameter typed ``Call`` is left out, since the model never gives it.
+    The parameter typed ``Call`` is left out, since the model never gives it,
+    and settings left at their defaults stay out as in a hand-written
+    manifest. Any hint error from ``build_command_args`` passes through
+    unchanged.
 
     Args:
         command: The Command, with its function and its settings.
@@ -87,33 +125,72 @@ def build_command_entry(command):
     Returns:
         The command's entry. It has an args key only when the function
         takes parameters that the model fills in.
-
-    Raises:
-        ValueError: A parameter has no type hint.
     """
-    # Settings left at their defaults stay out, as in a hand-written manifest.
     entry = _ManifestCommand(**command.settings).model_dump(
         exclude_defaults=True
     )
-    hints = typing.get_type_hints(command.function, include_extras=True)
-    call_parameter = find_call_parameter(command.function)
-    args = {}
-    for param in inspect.signature(command.function).parameters.values():
+    parsed = build_command_args(command.function)
+    if parsed:
+        entry["args"] = {
+            name: _to_manifest_arg(arg) for name, arg in parsed.items()
+        }
+    return entry
+
+
+def build_command_args(
+    function: Callable[..., object],
+) -> dict[str, CommandArg]:
+    """Returns each non-Call parameter parsed into a checked CommandArg.
+
+    Args:
+        function: The command function whose parameters to inspect.
+
+    Returns:
+        Each parameter name mapped to its checked CommandArg, in
+        signature order.
+
+    Raises:
+        ValueError: A parameter has no type hint, uses an unsupported
+            hint or union, sets default None without ``| None``, or uses
+            a non-JSON default value.
+    """
+    hints = typing.get_type_hints(function, include_extras=True)
+    call_parameter = find_call_parameter(function)
+    args: dict[str, CommandArg] = {}
+    for param in inspect.signature(function).parameters.values():
         if param.name == call_parameter:
             continue
-        where = f"{command.function.__name__}({param.name})"
+        where = f"{function.__name__}({param.name})"
         if param.name not in hints:
             raise ValueError(f"{where}: needs a type hint")
-        schema = TypeAdapter(hints[param.name]).json_schema()
+        hint = hints[param.name]
+        is_enum_class = _is_enum_class(hint)
+        holds_enum_member = _holds_enum_literal(hint)
+        if is_enum_class or holds_enum_member:
+            raise ValueError(f"{where}: the manifest cannot hold ['enum']")
+        schema = TypeAdapter(hint).json_schema()
         defs = schema.get("$defs", {})
-        args[param.name] = _to_manifest_arg(
-            _drop_none_option(schema, param.default, where), defs, where
+        inner, nullable, outer_desc = _drop_none_option(
+            schema, param.default, where
         )
+        arg = _parse_arg_schema(inner, defs, where)
+        if outer_desc:
+            arg = replace(arg, description=outer_desc)
         if param.default is not param.empty:
-            args[param.name]["optional"] = True
-    if args:
-        entry["args"] = args
-    return entry
+            is_none_default = param.default is None
+            if is_none_default and not nullable:
+                raise ValueError(
+                    f"{where}: default None needs X | None = None"
+                )
+            arg = replace(
+                arg,
+                optional=True,
+                nullable=nullable,
+                has_default=True,
+                default=_normalize_default(param.default, where),
+            )
+        args[param.name] = arg
+    return args
 
 
 def find_call_parameter(function):
@@ -133,12 +210,49 @@ def find_call_parameter(function):
     return None
 
 
-def _drop_none_option(schema, default, where):
-    """Returns X's schema for a parameter typed ``X | None = None``.
+def _is_enum_class(hint: object) -> bool:
+    """Returns whether hint is an Enum class, which pydantic writes inline.
 
-    A schema that is not a union comes back as is. The manifest holds only
-    X, because the check refuses null; the function gets a value or its
-    default None.
+    Args:
+        hint: A parameter's type hint, with any Annotated extras.
+
+    Returns:
+        True for a bare Enum class such as ``Color``, else False.
+    """
+    return isinstance(hint, type) and issubclass(hint, Enum)
+
+
+def _holds_enum_literal(hint: object) -> bool:
+    """Returns whether a Literal inside hint holds an Enum member.
+
+    Pydantic writes ``Literal[Color.RED]`` inline as the plain value, so
+    the function would get ``"red"``, never ``Color.RED``.
+
+    Args:
+        hint: A parameter's type hint, with any Annotated extras.
+
+    Returns:
+        True when a Literal in hint, or in a union, list or TypedDict
+        field inside it, holds an Enum member, else False.
+    """
+    if typing.get_origin(hint) is typing.Literal:
+        values = typing.get_args(hint)
+        return any(isinstance(value, Enum) for value in values)
+    if typing.is_typeddict(hint):
+        field_hints = typing.get_type_hints(hint, include_extras=True)
+        return any(_holds_enum_literal(item) for item in field_hints.values())
+    return any(_holds_enum_literal(item) for item in typing.get_args(hint))
+
+
+def _drop_none_option(
+    schema: dict, default: object, where: str
+) -> tuple[dict, bool, str | None]:
+    """Returns X's schema, whether it is nullable, and its outer description.
+
+    A schema that is not a union comes back as is with nullable false. For
+    ``X | None = None``, the manifest marks the argument nullable so JSON
+    null passes None. Any other union, or a default other than None, is
+    refused.
 
     Args:
         schema: The JSON Schema of the parameter's type hint.
@@ -146,7 +260,8 @@ def _drop_none_option(schema, default, where):
         where: The function and parameter name, for error messages.
 
     Returns:
-        The schema of X, or schema itself when it is not a union.
+        A tuple of the unwrapped schema, whether the parameter accepts
+        null, and any description set on the outer union.
 
     Raises:
         ValueError: The parameter is any other union, ``X | None`` without
@@ -154,7 +269,7 @@ def _drop_none_option(schema, default, where):
             ``Field(default=...)``.
     """
     if "anyOf" not in schema:
-        return schema
+        return schema, False, None
     unmapped = set(schema) - {"anyOf"} - _IGNORED_KEYS
     if unmapped:
         raise ValueError(
@@ -163,15 +278,15 @@ def _drop_none_option(schema, default, where):
     options = [
         option for option in schema["anyOf"] if option != {"type": "null"}
     ]
-    if default is not None or len(options) != 1:
+    is_non_none_default = default is not None
+    is_not_single_option = len(options) != 1
+    if is_non_none_default or is_not_single_option:
         raise ValueError(f"{where}: a union must be X | None = None")
-    return options[0]
+    return options[0], True, _read_description(schema)
 
 
-def _to_manifest_arg(schema, defs, where):
-    """Returns the manifest argument for one JSON Schema.
-
-    The result is a dict with the argument's type and its limits.
+def _parse_arg_schema(schema: dict, defs: dict, where: str) -> CommandArg:
+    """Returns the checked CommandArg for one JSON Schema node.
 
     Args:
         schema: The JSON Schema to convert. A $ref is looked up in defs.
@@ -180,17 +295,35 @@ def _to_manifest_arg(schema, defs, where):
             for error messages.
 
     Returns:
-        The manifest argument as a dict.
+        The parsed CommandArg with type, limits, choices and description.
 
     Raises:
         ValueError: The schema has no manifest form; the message starts
             with where, such as ``plan(name)``.
     """
     if "$ref" in schema:
-        schema = defs[schema["$ref"].rsplit("/", 1)[-1]]
+        unmapped = set(schema) - {"$ref"} - _IGNORED_KEYS
+        if unmapped:
+            raise ValueError(
+                f"{where}: the manifest cannot hold {sorted(unmapped)}"
+            )
+        outer_desc = _read_description(schema)
+        target = defs[schema["$ref"].rsplit("/", 1)[-1]]
+        # Pydantic writes an Enum class as a $ref, except as a bare hint,
+        # which build_command_args refuses. The function would get the
+        # plain value, never the Enum member.
+        enum_keys = sorted({"enum", "const"} & set(target))
+        if enum_keys:
+            raise ValueError(f"{where}: the manifest cannot hold {enum_keys}")
+        arg = _parse_arg_schema(target, defs, where)
+        return replace(arg, description=outer_desc) if outer_desc else arg
     kind = schema.get("type")
     if kind not in _MAPPED_KEYS:
         raise ValueError(f"{where}: the manifest has no type for {schema}")
+    has_enum = "enum" in schema
+    has_const = "const" in schema
+    if has_enum or has_const:
+        return _parse_choice_arg(schema, kind, where)
     unmapped = set(schema) - _MAPPED_KEYS[kind] - _IGNORED_KEYS
     if unmapped:
         raise ValueError(
@@ -199,29 +332,155 @@ def _to_manifest_arg(schema, defs, where):
     missing = _REQUIRED_LIMITS.get(kind, set()) - set(schema)
     if missing:
         raise ValueError(f"{where}: needs a Field limit for {sorted(missing)}")
+    description = _read_description(schema)
     if kind == "string":
-        arg = {"type": "string", "max_length": schema["maxLength"]}
-        if "minLength" in schema:
-            arg["min_length"] = schema["minLength"]
-        return arg
+        return CommandArg(
+            type="string",
+            max_length=schema["maxLength"],
+            min_length=schema.get("minLength"),
+            description=description,
+        )
     if kind == "integer":
-        return {
-            "type": "integer",
-            "min": schema["minimum"],
-            "max": schema["maximum"],
-        }
+        return CommandArg(
+            type="integer",
+            min=schema["minimum"],
+            max=schema["maximum"],
+            description=description,
+        )
     if kind == "boolean":
-        return {"type": "boolean"}
+        return CommandArg(type="boolean", description=description)
     if kind == "array":
-        return {
-            "type": "list",
-            "items": _to_manifest_arg(schema["items"], defs, where),
-            "max_items": schema["maxItems"],
-        }
+        return CommandArg(
+            type="list",
+            items=_parse_arg_schema(schema["items"], defs, where),
+            max_items=schema["maxItems"],
+            description=description,
+        )
     required = set(schema.get("required", []))
     fields = {}
-    for name, field in schema["properties"].items():
-        fields[name] = _to_manifest_arg(field, defs, f"{where}.{name}")
+    for name, field_schema in schema["properties"].items():
+        parsed = _parse_arg_schema(field_schema, defs, f"{where}.{name}")
         if name not in required:
-            fields[name]["optional"] = True
-    return {"type": "object", "fields": fields}
+            parsed = replace(parsed, optional=True)
+        fields[name] = parsed
+    return CommandArg(type="object", fields=fields, description=description)
+
+
+def _parse_choice_arg(schema: dict, kind: str, where: str) -> CommandArg:
+    """Returns a CommandArg for a Literal schema with enum or const.
+
+    Args:
+        schema: The JSON Schema holding ``enum`` or ``const``.
+        kind: The schema's JSON type name.
+        where: The function and parameter path, for error messages.
+
+    Returns:
+        The parsed CommandArg with its choices tuple and description.
+
+    Raises:
+        ValueError: The type cannot hold choices, extra constraint keys
+            are present, or a choice has the wrong Python type.
+    """
+    if kind not in _CHOICE_TYPES:
+        bad = sorted({"enum", "const"} & set(schema))
+        raise ValueError(f"{where}: the manifest cannot hold {bad}")
+    choice_key = "enum" if "enum" in schema else "const"
+    unmapped = set(schema) - {choice_key} - _IGNORED_KEYS
+    if unmapped:
+        raise ValueError(
+            f"{where}: the manifest cannot hold {sorted(unmapped)}"
+        )
+    raw = schema["enum"] if choice_key == "enum" else [schema["const"]]
+    expected = _CHOICE_TYPES[kind]
+    is_empty = not raw
+    has_wrong_type = any(type(item) is not expected for item in raw)
+    if is_empty or has_wrong_type:
+        raise ValueError(f"{where}: the manifest has no type for {schema}")
+    return CommandArg(
+        type=kind,
+        choices=tuple(raw),
+        description=_read_description(schema),
+    )
+
+
+def _read_description(schema: dict) -> str | None:
+    """Returns a non-empty description from schema, or None.
+
+    Args:
+        schema: One JSON Schema node.
+
+    Returns:
+        The description string when non-empty, otherwise None.
+    """
+    description = schema.get("description")
+    is_text = isinstance(description, str)
+    if is_text and description:
+        return description
+    return None
+
+
+def _normalize_default(value: object, where: str) -> object:
+    """Returns value as a plain JSON value for the tools file.
+
+    Converts a tuple default such as ``()`` to a list and refuses
+    non-JSON defaults or NaN and Infinity.
+
+    Args:
+        value: The Python parameter default value.
+        where: The function and parameter name, for error messages.
+
+    Returns:
+        The default value decoded back from strict JSON.
+
+    Raises:
+        ValueError: When value cannot be written as strict JSON.
+    """
+    try:
+        encoded = json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{where}: default must be a JSON value") from error
+    return json.loads(encoded)
+
+
+def _to_manifest_arg(arg: CommandArg) -> dict:
+    """Returns one manifest argument dict from a parsed CommandArg.
+
+    Args:
+        arg: The checked argument parsed from a command's type hints.
+
+    Returns:
+        The manifest argument dict with type, limits, choices and
+        optional or nullable flags.
+    """
+    if arg.choices is not None:
+        result: dict[str, object] = {
+            "type": arg.type,
+            "choices": list(arg.choices),
+        }
+    elif arg.type == "string":
+        result = {"type": "string", "max_length": arg.max_length}
+        if arg.min_length is not None:
+            result["min_length"] = arg.min_length
+    elif arg.type == "integer":
+        result = {"type": "integer", "min": arg.min, "max": arg.max}
+    elif arg.type == "boolean":
+        result = {"type": "boolean"}
+    elif arg.type == "list":
+        result = {
+            "type": "list",
+            "items": _to_manifest_arg(arg.items),
+            "max_items": arg.max_items,
+        }
+    else:
+        result = {
+            "type": "object",
+            "fields": {
+                name: _to_manifest_arg(field_arg)
+                for name, field_arg in arg.fields.items()
+            },
+        }
+    if arg.optional:
+        result["optional"] = True
+    if arg.nullable:
+        result["nullable"] = True
+    return result

@@ -11,14 +11,14 @@ import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import pytest
 from fastmcp import Client
 from mcp.types import ElicitResult
 from pydantic import Field
 
-from neurokit import VERIFIED, Call, Done, Fail, Tool
+from neurokit import NOT_SENT, SENT, UNKNOWN, VERIFIED, Call, Done, Fail, Tool
 from neurokit.app.approvals import ApprovalUnavailable, AskStore, Outcome
 from neurokit.app.calls import REQUEST_META_KEY, Request, call_command
 from neurokit.app.mcp_server import ToolSet, build_server
@@ -590,6 +590,27 @@ class TestCallCommand:
 
         assert late.value.code == "deadline-exceeded"
 
+    def test_optional_union_accepts_null(self, make_kit):
+        """JSON null for ``X | None = None`` passes None to the command.
+
+        Small models often emit explicit null for optional fields, so
+        the in-app server must pass None instead of refusing the call.
+        """
+        tool = Tool("search", max_handlers=1)
+
+        @tool.command(title="Search items", **LIMITS)
+        def search_items(
+            month: Annotated[str, Field(max_length=7)] | None = None,
+        ) -> dict:
+            """Echoes the month argument as the command received it."""
+            return {"month": month}
+
+        kit = make_kit([tool])
+
+        result = kit.call("search_items", {"month": None})
+
+        assert result == {"month": None}
+
 
 class TestBuildServer:
     """The server serves each command as an MCP tool, for trusted callers."""
@@ -713,3 +734,181 @@ class TestToolState:
             )
             == "back at noon"
         )
+
+
+class TestOutcomeChecks:
+    """In-app command Fail codes and write states match ``neurokit mcp``."""
+
+    @pytest.mark.parametrize(
+        ("mutating", "raised", "want_code", "want_write", "want_audit"),
+        [
+            pytest.param(
+                False,
+                Fail("undeclared-code", "internal detail"),
+                "unexpected",
+                None,
+                [],
+                id="read-undeclared",
+            ),
+            pytest.param(
+                False,
+                Fail("deadline-exceeded", "fake timeout"),
+                "unexpected",
+                None,
+                [],
+                id="server-only-code",
+            ),
+            pytest.param(
+                True,
+                Fail("undeclared-code", "internal detail", write=NOT_SENT),
+                "unexpected",
+                "not-sent",
+                [("run_item", "unexpected", "not-sent")],
+                id="mutating-undeclared-not-sent",
+            ),
+        ],
+    )
+    def test_undeclared_code_becomes_unexpected_keeping_write(
+        self, make_kit, mutating, raised, want_code, want_write, want_audit
+    ):
+        """An undeclared or server-only code becomes unexpected, write kept.
+
+        Matching ``neurokit mcp`` stops undocumented codes and private
+        messages from reaching the model. A mutating command keeps its
+        valid write, so the model still knows whether to try again.
+        """
+        tool = Tool("check", max_handlers=1)
+
+        @tool.command(title="Run item", mutating=mutating, **LIMITS)
+        def run_item() -> object:
+            """Raises the test Fail."""
+            raise raised
+
+        kit = make_kit([tool])
+
+        with pytest.raises(Fail) as caught:
+            kit.call("run_item")
+
+        assert (caught.value.code, caught.value.write) == (
+            want_code,
+            want_write,
+        )
+        assert caught.value.message == '"Run item" stopped with an error.'
+        assert kit.read_rows("SELECT command, code, write FROM audit") == (
+            want_audit
+        )
+
+    def test_declared_and_shared_codes_pass_through(self, make_kit):
+        """Declared errors and shared handler codes keep code and message.
+
+        The model relies on documented codes and repair text to recover
+        from expected failures.
+        """
+        tool = Tool("check", max_handlers=1)
+
+        @tool.command(title="Read item", errors=["no-item"], **LIMITS)
+        def read_item(kind: Literal["declared", "shared"]) -> str:
+            """Raises a declared or shared Fail."""
+            if kind == "declared":
+                raise Fail("no-item", "call list first")
+            raise Fail("not-found", "item missing")
+
+        kit = make_kit([tool])
+
+        with pytest.raises(Fail) as declared:
+            kit.call("read_item", {"kind": "declared"})
+        with pytest.raises(Fail) as shared:
+            kit.call("read_item", {"kind": "shared"})
+
+        assert (declared.value.code, declared.value.message) == (
+            "no-item",
+            "call list first",
+        )
+        assert (shared.value.code, shared.value.message) == (
+            "not-found",
+            "item missing",
+        )
+
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            pytest.param({"ok": True}, id="plain-return"),
+            pytest.param(
+                Done({"ok": True}, write="bogus"), id="done-invalid-write"
+            ),
+            pytest.param(Fail("no-item", "missing"), id="fail-missing-write"),
+            pytest.param(
+                Fail("undeclared", "secret"), id="undeclared-without-write"
+            ),
+        ],
+    )
+    def test_mutating_unclear_write_becomes_change_unknown(
+        self, make_kit, outcome
+    ):
+        """A mutating reply with no valid write becomes change-unknown.
+
+        Callers retry not-sent and trust verified, so unclear mutating
+        outcomes must report change-unknown and audit as unknown.
+        """
+        tool = Tool("check", max_handlers=1)
+
+        @tool.command(
+            title="Change item", mutating=True, errors=["no-item"], **LIMITS
+        )
+        def change_item() -> object:
+            """Returns or raises the test outcome."""
+            if isinstance(outcome, Fail):
+                raise outcome
+            return outcome
+
+        kit = make_kit([tool])
+
+        with pytest.raises(Fail) as caught:
+            kit.call("change_item")
+
+        assert (caught.value.code, caught.value.write) == (
+            "change-unknown",
+            "unknown",
+        )
+        assert kit.read_rows("SELECT command, code, write FROM audit") == [
+            ("change_item", "change-unknown", "unknown")
+        ]
+
+    def test_valid_mutating_pairs_pass_through(self, make_kit):
+        """Valid mutating Done and Fail pairings keep their code and message.
+
+        A preview with NOT_SENT, verification-failed with SENT, and
+        change-unknown with UNKNOWN are valid mutating outcomes.
+        """
+        tool = Tool("check", max_handlers=1)
+
+        @tool.command(title="Change item", mutating=True, **LIMITS)
+        def change_item(kind: Literal["preview", "verify", "unknown"]) -> Done:
+            """Returns or raises one valid mutating outcome."""
+            if kind == "preview":
+                return Done({"preview": True}, write=NOT_SENT)
+            if kind == "verify":
+                raise Fail("verification-failed", "mismatch", write=SENT)
+            raise Fail("change-unknown", "timed out after post", write=UNKNOWN)
+
+        kit = make_kit([tool])
+
+        preview = kit.call("change_item", {"kind": "preview"})
+        with pytest.raises(Fail) as verify:
+            kit.call("change_item", {"kind": "verify"})
+        with pytest.raises(Fail) as unknown:
+            kit.call("change_item", {"kind": "unknown"})
+
+        assert (preview.result, preview.write) == (
+            {"preview": True},
+            "not-sent",
+        )
+        assert (verify.value.code, verify.value.write) == (
+            "verification-failed",
+            "sent",
+        )
+        assert (
+            unknown.value.code,
+            unknown.value.write,
+            unknown.value.message,
+        ) == ("change-unknown", "unknown", "timed out after post")
